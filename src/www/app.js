@@ -1,9 +1,9 @@
-/* KJT Finance 1.33 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.34 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.33';
+const APP_VERSION = '1.34';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -217,6 +217,9 @@ function prepareDb() { BALC = {};
   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'expires')) run('ALTER TABLE accounts ADD COLUMN expires TEXT');
   /* 1.19: an account can be hidden (still counted) or closed */
   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'status')) { run('ALTER TABLE accounts ADD COLUMN status TEXT'); run("UPDATE accounts SET status='closed' WHERE notes LIKE '%(closed in MMEX)%'"); }
+  /* 1.34: a yearly growth % for property and other assets; an icon and a colour for categories */
+  for (const [tb, col, ty] of [['properties', 'growth_pct', 'REAL'], ['other_assets', 'growth_pct', 'REAL'], ['categories', 'icon', 'TEXT'], ['categories', 'color', 'TEXT']])
+    if (!q(`PRAGMA table_info(${tb})`).some(r => r.name === col)) run(`ALTER TABLE ${tb} ADD COLUMN ${col} ${ty}`);
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
   if (+getSetting('schema', 1) < SCHEMA) setSetting('schema', SCHEMA);
 }
@@ -362,7 +365,19 @@ function propertyValues(p) {   /* [[date, value]]: the purchase, then your estim
   const an = [[p.purchase_date || '0000-01-01', p.purchase_price || 0]];
   for (const r of q('SELECT date, value FROM property_values WHERE property_id=? ORDER BY date, id', [p.id])) an.push([r.date, r.value]);
   if (an.length === 1 && p.current_value != null) an.push([today(), p.current_value]);   /* a value typed in before 1.4 */
-  return an.sort((x, z) => x[0] < z[0] ? -1 : x[0] > z[0] ? 1 : 0);
+  an.sort((x, z) => x[0] < z[0] ? -1 : x[0] > z[0] ? 1 : 0);
+  return growAnchors(an, p.growth_pct);
+}
+/* 1.34: a yearly growth (or loss) %: from the last value entered (or the price paid), compounded to today;
+   a point at the end of each year in between so values over time follow the same curve */
+function grown(v, from, to, g) { return v * Math.pow(1 + g / 100, Math.max(0, dnum(to) - dnum(from)) / 365.25); }
+function growAnchors(an, g) {
+  if (!g || !an.length) return an;
+  const [d0, v0] = an[an.length - 1], now = today(); if (d0 >= now || d0 < '1900') return an;
+  const out = an.slice();
+  for (let y = +d0.slice(0, 4); `${y}-12-31` < now; y++) if (`${y}-12-31` > d0) out.push([`${y}-12-31`, grown(v0, d0, `${y}-12-31`, g)]);
+  out.push([now, grown(v0, d0, now, g)]);
+  return out;
 }
 function propertyStats(p) {
   const periods = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date', [p.id]);
@@ -832,9 +847,12 @@ const ASSET_TYPES = {
 };
 const assetIcon = (t, size) => `<svg class="picon" viewBox="0 0 24 24" width="${size || 26}" height="${size || 26}" aria-hidden="true">${(ASSET_TYPES[t] || ASSET_TYPES.other)[1]}</svg>`;
 function assetValue(id) {   /* its latest value; 1.22: with none entered yet, what you paid for it (everywhere the same) */
-  const r = q('SELECT * FROM asset_values WHERE asset_id=? ORDER BY date DESC, id DESC LIMIT 1', [id]); if (r[0]) return r[0];
-  const a = q('SELECT purchase_price, purchase_date FROM other_assets WHERE id=?', [id])[0];
-  return a && a.purchase_price != null ? { value: a.purchase_price, date: a.purchase_date, note: 'price paid', paid: true } : null;
+  const r = q('SELECT * FROM asset_values WHERE asset_id=? ORDER BY date DESC, id DESC LIMIT 1', [id]);
+  const a = q('SELECT purchase_price, purchase_date, growth_pct FROM other_assets WHERE id=?', [id])[0];
+  const base = r[0] || (a && a.purchase_price != null ? { value: a.purchase_price, date: a.purchase_date, note: 'price paid', paid: true } : null);
+  if (base && a && a.growth_pct && base.date && base.date < today())   /* 1.34: grown by its yearly % since that value */
+    return { value: grown(base.value, base.date, today(), a.growth_pct), date: today(), note: `${a.growth_pct > 0 ? '+' : ''}${+a.growth_pct}% a year from ${fmtDate(base.date)}`, grownFrom: base };
+  return base;
 }
 
 function renderAssets() {
@@ -886,6 +904,8 @@ function assetForm(id, copyOf) {
     ${field('name', 'Name', a.name, 'autocomplete="off" placeholder="e.g. 2021 Toyota RAV4"')}
     <div class="f2">${field('purchase_date', 'Date bought', a.purchase_date, 'type="date"')}<label class="f"><span>Currency</span><select name="currency">${curOptions(a.currency || home())}</select></label></div>
     <div class="f2">${field('purchase_price', 'Price paid', a.purchase_price)}${id ? '' : field('value', 'Worth today (your estimate)', null)}</div>
+    ${field('growth_pct', 'Grows by (% a year, optional)', a.growth_pct, 'inputmode="decimal" placeholder="e.g. 3, or −15 for a car"')}
+    <p class="hint">With a %, today's value is worked out from your last value (or the price paid): each year it grows (or, with a minus, loses) that much. A new value you enter starts it again from there.</p>
     ${shareFields(a)}
     <label class="f"><span>Notes</span><textarea name="notes">${esc(a.notes)}</textarea></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
@@ -895,8 +915,9 @@ function assetForm(id, copyOf) {
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return assetForm(null, cp); }
       if (f === 'delete') { ask('Delete this asset and its value history?').then(y => { if (!y) return;
         run('DELETE FROM asset_values WHERE asset_id=?', [id]); run('DELETE FROM other_assets WHERE id=?', [id]); run('UPDATE transactions SET link=NULL WHERE link=?', ['asset:' + id]); run('UPDATE recurring SET link=NULL WHERE link=?', ['asset:' + id]); state.assetId = null; save(); closeSheet(); render(); }); return; }
-      const d = formData(box), pp = num(d.purchase_price), v = id ? null : num(d.value);
+      const d = formData(box), pp = num(d.purchase_price), v = id ? null : num(d.value), gp = readGrowth(d.growth_pct);
       if (!d.name.trim()) return bad('Give it a name.');
+      if (gp === false) return bad('The yearly % is a number between −90 and 100.');
       if (Number.isNaN(pp) || Number.isNaN(v)) return bad('Check the amounts.');
       const sh = readShare(d); if (!sh) return bad('Your share is a percentage from 1 to 100.');
       const vals = [d.name.trim(), d.type || 'other', d.purchase_date || null, pp, d.currency, sh[1], d.notes.trim(), sh[0], sh[2]];
@@ -904,8 +925,9 @@ function assetForm(id, copyOf) {
       else { run('INSERT INTO other_assets(name,type,purchase_date,purchase_price,currency,owners,notes,share_pct,co_owners) VALUES(?,?,?,?,?,?,?,?,?)', vals);
         const nid = q('SELECT last_insert_rowid() id')[0].id;
         const first = v != null ? v : pp;
-        if (first != null) run('INSERT INTO asset_values(asset_id,date,value,note) VALUES(?,?,?,?)', [nid, today(), first, v != null ? 'Your estimate' : 'Price paid']);
+        if (first != null) run('INSERT INTO asset_values(asset_id,date,value,note) VALUES(?,?,?,?)', [nid, v != null ? today() : d.purchase_date || today(), first, v != null ? 'Your estimate' : 'Price paid']);
         state.tab = 'assets'; state.assetId = nid; }
+      run('UPDATE other_assets SET growth_pct=? WHERE id=?', [gp, id || state.assetId]);
       save(); closeSheet(); render(); };
   });
 }
@@ -957,7 +979,7 @@ function worthModel0() {
   for (const a of q('SELECT * FROM other_assets')) { const k = shareOf(a), c = a.currency || H;
     const an = q('SELECT date, value FROM asset_values WHERE asset_id=? ORDER BY date, id', [a.id]).map(r => [r.date, r.value]);
     if (a.purchase_date && a.purchase_price != null && (!an.length || an[0][0] > a.purchase_date)) an.unshift([a.purchase_date, a.purchase_price]);
-    if (!an.length) continue;
+    if (!an.length) continue; const ga = growAnchors(an, a.growth_pct); an.length = 0; an.push(...ga);
     items.push({ kind: 'o', from: an[0][0], at: d => convOn(interp(an, d) * k, c, H, d), paid: d => convOn((a.purchase_price != null ? a.purchase_price : an[0][1]) * k, c, H, an[0][0]) }); }
   return items;
 }
@@ -1736,6 +1758,8 @@ function renderMore() {
     <label class="f"><span>Text size</span><select id="set-size">${[['', 'Normal'], ['large', 'Large'], ['larger', 'Larger']].map(([v, l]) => `<option value="${v}"${(PREFS.size || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="switch"><span>Show the total of a folded section or card</span><input type="checkbox" id="set-ftot"${getSetting('fold_totals', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide amounts when folded, for privacy.</p></div>`;
+  h += `<h2 class="sect">Transactions</h2><div class="card"><label class="f"><span>Colour coding in transaction lists</span><select id="set-txcolor">${[['cat', 'By category'], ['acct', 'By account'], ['off', 'No colours']].map(([k, l]) => `<option value="${k}"${txColorBy() === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="sub" style="margin:4px 0 0">Icons and colours of categories: Cash flow › Categories, tap a category.</p></div>`;
   h += `<h2 class="sect">Stewards</h2><div class="card"><p class="sub" style="margin-top:0">Also on the bottom bar (the cross). Bible verses on work, honesty and the right use of money (King James Version).</p>
     <div class="switch"><span>Show Bible verses around the app</span><input type="checkbox" id="set-verses"${versesOn() ? ' checked' : ''}></div>
     <p class="sub" style="margin:4px 0 0">A verse of the day on Overview, and a verse at the foot of some pages. The Stewards page is always here.</p>
@@ -1789,6 +1813,7 @@ function renderMore() {
   on('set-auto', e => { setSetting('auto_prices', e.target.checked ? '1' : '0'); save(); });
   on('set-theme', e => { PREFS.theme = e.target.value; applyLook(); savePrefs(); });
   on('set-size', e => { PREFS.size = e.target.value; applyLook(); savePrefs(); });
+  on('set-txcolor', e => { setSetting('txcolor', e.target.value); save(); });
   on('set-verses', e => { setSetting('verses', e.target.checked ? '1' : '0'); save(); });
   on('set-ftot', e => { setSetting('fold_totals', e.target.checked ? '1' : '0'); save(); });
   on('set-msrc', e => { setSetting('metal_source', e.target.value); applyQuotes(getSetting('prices_updated') || new Date().toISOString()); save(); render(); });
@@ -1888,6 +1913,8 @@ function metalForm(id, copyOf) {
       save(); closeSheet(); render(); };
   });
 }
+/* 1.34: '' = none; a number from −90 to 100; false = not valid */
+function readGrowth(x) { const t = String(x == null ? '' : x).trim().replace('−', '-').replace('%', '').replace(',', '.'); if (!t) return null; const g = +t; return Number.isFinite(g) && g >= -90 && g <= 100 ? (g || null) : false; }
 function propertyForm(id) {
   const p = id ? q('SELECT * FROM properties WHERE id=?', [id])[0] : { currency: home() };
   openSheet(`<h2>${id ? 'Edit' : 'Add'} property</h2>
@@ -1899,6 +1926,8 @@ function propertyForm(id) {
     <div class="f2">${field('purchase_price', 'Purchase price', p.purchase_price)}${field('purchase_costs', 'Purchase costs', p.purchase_costs)}</div>
     <p class="hint">Purchase costs: notary, transfer tax, inspection and the like.</p>
     ${id ? '' : field('current_value', 'What it is worth today (your estimate)', null)}
+    ${field('growth_pct', 'Grows by (% a year, optional)', p.growth_pct, 'inputmode="decimal" placeholder="e.g. 4"')}
+    <p class="hint">With a %, today's value is worked out from your last estimate (or the purchase price and date), growing that much each year. A new estimate starts it again from there.</p>
     ${shareFields(p)}
     <label class="f"><span>Notes</span><textarea name="notes">${esc(p.notes)}</textarea></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
@@ -1909,8 +1938,9 @@ function propertyForm(id) {
         for (const tb of ['property_years', 'rent_periods', 'property_items', 'property_values']) run(`DELETE FROM ${tb} WHERE property_id=?`, [id]);
         run('DELETE FROM properties WHERE id=?', [id]); run("UPDATE transactions SET link=NULL WHERE link=?", ['property:' + id]); run("UPDATE recurring SET link=NULL WHERE link=?", ['property:' + id]);
         state.propertyId = null; save(); closeSheet(); render(); }); return; }
-      const d = formData(box), pp = num(d.purchase_price), pc = num(d.purchase_costs), cv = id ? null : num(d.current_value);
+      const d = formData(box), pp = num(d.purchase_price), pc = num(d.purchase_costs), cv = id ? null : num(d.current_value), gp = readGrowth(d.growth_pct);
       if (!d.name.trim()) return bad('Give the property a name.');
+      if (gp === false) return bad('The yearly % is a number between −90 and 100.');
       if (!(pp > 0)) return bad('Enter the purchase price.');
       if (Number.isNaN(pc) || Number.isNaN(cv)) return bad('Check the amounts.');
       const ty = (box.querySelector('[name=type]:checked') || {}).value || 'house';
@@ -1920,6 +1950,7 @@ function propertyForm(id) {
       else { run('INSERT INTO properties(name,address,currency,purchase_date,purchase_price,purchase_costs,notes,owners,type,share_pct,co_owners) VALUES(?,?,?,?,?,?,?,?,?,?,?)', vals);
         state.propertyId = q('SELECT last_insert_rowid() id')[0].id; state.tab = 'property';
         if (cv > 0) run('INSERT INTO property_values(property_id,date,value,note) VALUES(?,?,?,?)', [state.propertyId, today(), cv, 'Your estimate']); }
+      run('UPDATE properties SET growth_pct=? WHERE id=?', [gp, id || state.propertyId]);
       save(); closeSheet(); render(); };
   });
 }
@@ -2020,7 +2051,9 @@ async function importDb() {
 function ask(msg, yes) {
   return new Promise(res => {
     const d = document.getElementById('dlg');
-    d.querySelector('p').textContent = msg; d.querySelector('[data-y]').textContent = yes || 'Delete'; d.hidden = false;
+    const yb = d.querySelector('[data-y]'); d.querySelector('p').textContent = msg; yb.textContent = yes || 'Delete';
+    yb.classList.toggle('danger', /^(delete|erase|yes, start fresh|replace|remove|write it off|turn off)/i.test(yb.textContent));   /* 1.34: red when it removes or replaces */
+    d.hidden = false;
     d.onclick = e => { const b = e.target.closest('button'); if (!b && !e.target.classList.contains('dlg-bg')) return;
       d.hidden = true; res(!!(b && b.hasAttribute('data-y'))); };
   });
@@ -2503,10 +2536,30 @@ function cats() {
   return TXCATS;
 }
 function clearCats() { TXCATS = null; }
+/* ---- 1.34: category icons and colours ----
+   Each category can have an emoji and a colour; a subcategory uses its main category's when it has none.
+   Without a chosen icon, a fitting one is guessed from the name. Colours: chosen, or a fixed one per main category. */
+const CAT_GUESS = [[/grocer|supermarket|food store|épicerie/i, '🛒'], [/restaurant|dining|eat|café|coffee|take.?out|fast food/i, '🍽️'], [/fuel|gas\b|petrol|essence/i, '⛽'],
+  [/car|auto|vehicle|parking|transport|transit|bus|taxi|uber/i, '🚗'], [/rent|mortgage|housing|home|house|condo/i, '🏠'], [/electric|hydro|utilit|water|heating/i, '💡'],
+  [/phone|mobile|internet|cable|tv/i, '📱'], [/insur/i, '🛡️'], [/health|medic|doctor|dental|pharm|drug/i, '🩺'], [/cloth|apparel|shoe/i, '👕'],
+  [/shop|amazon|store/i, '🛍️'], [/entertain|movie|cinema|music|game|hobby|sport|gym/i, '🎬'], [/travel|vacation|holiday|hotel|flight|air/i, '✈️'],
+  [/salary|wage|pay ?check|payroll|income|job|work/i, '💼'], [/gift/i, '🎁'], [/church|giving|charity|donat|tithe|alms/i, '☦️'], [/school|educat|tuition|book|course/i, '📚'],
+  [/child|kid|baby|daycare/i, '🧸'], [/pet|vet\b|dog|cat\b/i, '🐾'], [/tax/i, '🧾'], [/fee|bank charge|interest paid|commission/i, '💳'], [/interest|dividend/i, '📈'],
+  [/saving|deposit/i, '🏦'], [/invest|stock|metal|gold|silver/i, '📈'], [/transfer/i, '↔️'], [/correction|adjust/i, '⚖️'], [/loan/i, '🤝'], [/personal|beauty|hair|care/i, '🧴'],
+  [/subscri|membership/i, '🔁'], [/repair|maint|hardware|tools|garden/i, '🛠️'], [/cash|atm/i, '💵'], [/refund|rebate|cashback/i, '↩️'], [/property|real estate/i, '🏘️']];
+const CAT_EMOJI = ['🛒', '🍽️', '☕', '⛽', '🚗', '🚌', '🏠', '💡', '📱', '🛡️', '🩺', '💊', '👕', '🛍️', '🎬', '🎵', '✈️', '🏨', '💼', '🎁', '☦️', '🕯️', '📚', '🧸',
+  '🐾', '🧾', '💳', '🏦', '📈', '💰', '💵', '↔️', '⚖️', '🤝', '🧴', '🔁', '🛠️', '🌱', '🏘️', '🍷', '🎓', '⚽', '🧹', '📦', '❤️', '⭐'];
+const CAT_COLORS = ['#2f7ed8', '#e8743b', '#19a979', '#d64e8a', '#8e6bd6', '#c9a227', '#13a4b4', '#d64545', '#6c8a3c', '#8a6d5a'];
+function catIcon(id) { const C = cats(), c = C.byId[id]; if (!c) return ''; if (c.icon) return c.icon; const t = C.top(id); if (t && t !== c && t.icon) return t.icon;
+  for (const n of [c.name, t && t.name]) if (n) for (const [re, e] of CAT_GUESS) if (re.test(n)) return e; return ''; }
+function catColor(id) { const C = cats(), c = C.byId[id]; if (!c) return null; if (c.color) return c.color; const t = C.top(id) || c; return t.color || CAT_COLORS[t.id % CAT_COLORS.length]; }
+function acctColor(id) { return CAT_COLORS[(id || 0) % CAT_COLORS.length]; }
+const txColorBy = () => getSetting('txcolor', 'cat');   /* 'cat', 'acct' or 'off' */
+const catIco = id => { const i = catIcon(id); return i ? `<span class="cico" aria-hidden="true">${esc(i)}</span>` : ''; };
 function catOptions(kind, sel) {
   const C = cats(), tops = C.rows.filter(c => !c.parent_id && (kind === 'any' || c.kind === kind || (kind === 'out' && c.kind === 'save')));
-  return `<option value="">No category</option>` + tops.map(t => `<option value="${t.id}"${t.id === sel ? ' selected' : ''}>${esc(t.name)}</option>` +
-    C.rows.filter(c => c.parent_id === t.id).map(c => `<option value="${c.id}"${c.id === sel ? ' selected' : ''}>   ${esc(t.name)} › ${esc(c.name)}</option>`).join('')).join('');
+  return `<option value="">No category</option>` + tops.map(t => `<option value="${t.id}"${t.id === sel ? ' selected' : ''}>${esc((catIcon(t.id) ? catIcon(t.id) + ' ' : '') + t.name)}</option>` +
+    C.rows.filter(c => c.parent_id === t.id).map(c => `<option value="${c.id}"${c.id === sel ? ' selected' : ''}>   ${esc((catIcon(c.id) ? catIcon(c.id) + ' ' : '') + t.name + ' › ' + c.name)}</option>`).join('')).join('');
 }
 /* ---- balances ---- */
 function txEffect(t, accountId, cur) {   /* what one transaction does to one account's balance */
@@ -2653,7 +2706,8 @@ function txListHtml() {
   for (const t of txs) { if (t.kind === 'transfer') continue; if (t.kind === 'in') inn += hv(t); else out += hv(t); }
   const unsorted = q(`SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND date>=? AND date<=?${state.txAcct ? ' AND account_id=' + (+state.txAcct) : ''}`, [from, to])[0].n;
   const tops = C.rows.filter(c => !c.parent_id);
-  let h = `<h2 class="sect" data-ftot="${esc(sgnW(inn - out, home()))}">Transactions</h2><div class="card">
+  const lookAt = [state.txCat ? (state.txCat === 'none' ? 'No category' : cats().label(+state.txCat)) : '', state.txAcct ? (q('SELECT name FROM accounts WHERE id=?', [+state.txAcct])[0] || {}).name : '', state.txSearch ? '“' + state.txSearch + '”' : ''].filter(Boolean).join(' · ');
+  let h = `<h2 class="sect" data-ftot="${esc(sgnW(inn - out, home()))}">Transactions${lookAt ? ` <span class="sub">${state.txCat && state.txCat !== 'none' ? catIco(+state.txCat) : ''}${esc(lookAt)}</span>` : ''}</h2><div class="card">
     <div class="segs">${[['m', 'Month'], ['y', 'Year'], ['all', 'All']].map(([k, l]) => `<button class="seg${per === k ? ' on' : ''}" data-txper="${k}">${l}</button>`).join('')}</div>
     <div class="ysel">${prev ? `<button data-txm="${prev}" aria-label="Before">‹</button>` : '<span></span>'}<b>${label}</b>${next ? `<button data-txm="${next}" aria-label="After">›</button>` : '<span></span>'}</div>
     <div class="f2"><label class="f"><span>Account</span><select id="tx-acct"><option value="">All accounts</option>${accts.map(a => `<option value="${a.id}"${String(a.id) === String(state.txAcct || '') ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
@@ -2684,7 +2738,9 @@ function txRow(t, A, withDate) {
   const sign = t.kind === 'in' ? '+' : t.kind === 'out' ? '−' : '';
   const pk = state.sel ? `<span class="tick${state.sel.has(t.id) ? ' on' : ''}" aria-hidden="true"></span>` : '';
   const wait = isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Not in a bank file yet">not in bank yet</span>' : '';
-  return `<div class="txrow${state.sel && state.sel.has(t.id) ? ' picked' : ''}" data-tx="${t.id}">${pk}<div class="txl"><div class="txt">${title}${wait}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
+  const cb = txColorBy(), col = cb === 'off' ? null : cb === 'acct' ? acctColor(t.account_id) : t.kind === 'transfer' ? null : catColor(t.category_id);
+  const ico = t.kind === 'transfer' ? '<span class="cico" aria-hidden="true">↔️</span>' : catIco(t.category_id);
+  return `<div class="txrow${state.sel && state.sel.has(t.id) ? ' picked' : ''}${col ? ' tc' : ''}" data-tx="${t.id}"${col ? ` style="--txc:${col}"` : ''}>${pk}${ico}<div class="txl"><div class="txt">${title}${wait}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
     <div class="txa ${t.kind === 'in' ? 'up' : t.kind === 'out' ? 'down' : ''}">${sign}${money(t.amount, c)}</div></div>`;
 }
 function linkOptions(sel) {
@@ -2812,8 +2868,8 @@ function recForm(id) {
 function categoriesHtml() {
   const C = cats();
   const block = (kind, title) => { const tops = C.rows.filter(c => !c.parent_id && c.kind === kind);
-    return `<h2 class="sect">${title}</h2><div class="card"><div class="catlist">${tops.map(t => `<div class="cat"><button class="catn" data-cat="${t.id}">${esc(t.name)} <span class="sub">${q('SELECT COUNT(*) n FROM transactions WHERE category_id=?', [t.id])[0].n || ''}</span></button>
-      ${C.rows.filter(c => c.parent_id === t.id).map(c => `<button class="catn sub2" data-cat="${c.id}">› ${esc(c.name)}</button>`).join('')}
+    return `<h2 class="sect">${title}</h2><div class="card"><div class="catlist">${tops.map(t => `<div class="cat"><button class="catn" data-cat="${t.id}"><span class="cdot" style="background:${catColor(t.id)}"></span>${catIco(t.id)}${esc(t.name)} <span class="sub">${q('SELECT COUNT(*) n FROM transactions WHERE category_id=?', [t.id])[0].n || ''}</span></button>
+      ${C.rows.filter(c => c.parent_id === t.id).map(c => `<button class="catn sub2" data-cat="${c.id}">› ${catIco(c.id)}${esc(c.name)}</button>`).join('')}
       <button class="catadd" data-addsub="${t.id}">+ subcategory</button></div>`).join('')}</div>
       <div class="btns"><button class="btn light" data-addcat="${kind}">+ ${title.replace(/s$/, '')} category</button></div></div>`; };
   return block('out', 'Expenses') + block('in', 'Income') + block('save', 'Savings & investments') +
@@ -2855,8 +2911,11 @@ function ruleForm(id) {
 function catForm(id, parentId, kind) {
   const c = id ? q('SELECT * FROM categories WHERE id=?', [id])[0] : { parent_id: parentId || null, kind: kind || (parentId ? q('SELECT kind FROM categories WHERE id=?', [parentId])[0].kind : 'out') };
   const parent = c.parent_id ? q('SELECT name FROM categories WHERE id=?', [c.parent_id])[0] : null;
-  openSheet(`<h2>${id ? 'Rename' : 'New'} ${c.parent_id ? 'subcategory' : 'category'}${parent ? ' of ' + esc(parent.name) : ''}</h2>
+  openSheet(`<h2>${id ? 'Edit' : 'New'} ${c.parent_id ? 'subcategory' : 'category'}${parent ? ' of ' + esc(parent.name) : ''}</h2>
     ${field('name', 'Name', c.name, 'autocomplete="off"')}
+    <div class="f"><span class="flabel">Icon</span><div class="emojis">${['', ...CAT_EMOJI].map(e => `<label class="emo"><input type="radio" name="icon" value="${e}"${(c.icon || '') === e ? ' checked' : ''}><span>${e || '<small>auto</small>'}</span></label>`).join('')}</div>
+      <input name="icon2" placeholder="or type or paste any emoji" maxlength="8" value="${esc(c.icon && !CAT_EMOJI.includes(c.icon) ? c.icon : '')}" autocomplete="off"></div>
+    <div class="f"><span class="flabel">Colour${c.parent_id ? ' (empty: the main category\'s)' : ''}</span><div class="swatches">${['', ...CAT_COLORS].map(k => `<label class="swc"><input type="radio" name="color" value="${k}"${(c.color || '') === k ? ' checked' : ''}><span style="${k ? 'background:' + k : ''}">${k ? '' : 'auto'}</span></label>`).join('')}</div></div>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
     ${id ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div><p class="hint">Deleting moves its transactions to ' + (c.parent_id ? 'the main category' : '"No category"') + '.</p>' : ''}`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
@@ -2865,9 +2924,10 @@ function catForm(id, parentId, kind) {
         for (const tb of ['transactions', 'recurring']) run(`UPDATE ${tb} SET category_id=? WHERE category_id=?`, [c.parent_id || null, id]);
         for (const sub of q('SELECT id FROM categories WHERE parent_id=?', [id])) { for (const tb of ['transactions', 'recurring']) run(`UPDATE ${tb} SET category_id=NULL WHERE category_id=?`, [sub.id]); run('DELETE FROM categories WHERE id=?', [sub.id]); }
         run('DELETE FROM categories WHERE id=?', [id]); clearCats(); save(); closeSheet(); render(); }); return; }
-      const name = (formData(box).name || '').trim(); if (!name) return bad('Enter a name.');
-      if (id) run('UPDATE categories SET name=? WHERE id=?', [name, id]);
-      else run('INSERT INTO categories(name,parent_id,kind,sort) VALUES(?,?,?,?)', [name, c.parent_id, c.kind, 999]);
+      const fd = formData(box), name = (fd.name || '').trim(); if (!name) return bad('Enter a name.');
+      const icon = (fd.icon2 || '').trim() || (box.querySelector('[name=icon]:checked') || {}).value || null, color = (box.querySelector('[name=color]:checked') || {}).value || null;
+      if (id) run('UPDATE categories SET name=?, icon=?, color=? WHERE id=?', [name, icon, color, id]);
+      else run('INSERT INTO categories(name,parent_id,kind,sort,icon,color) VALUES(?,?,?,?,?,?)', [name, c.parent_id, c.kind, 999, icon, color]);
       clearCats(); save(); closeSheet(); render(); };
   });
 }
@@ -2943,7 +3003,8 @@ function reportsHtml() {
     ${notes.length ? `<ul class="notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : '<p class="sub">Add transactions to see your reports.</p>'}</div>`;
   h += breakdownHtml(a, b);
   if (sorted.length) h += `<h2 class="sect" data-ftot="${esc(whole(cur.total, H))}">Where the money goes</h2><div class="card"><div class="catbars">${sorted.map(([k, v]) => { const pv = prev.out[k] || 0, ch = pv ? v / pv - 1 : null;
-    return `<div class="cb"><div class="cbt"><span>${esc(k)}</span><span><b>${whole(v, H)}</b> <small class="sub">${Math.round(v / (cur.total || 1) * 100)}%${ch != null ? ` · <span class="${ch > 0 ? 'down' : 'up'}">${ch > 0 ? '+' : ''}${Math.round(ch * 100)}%</span>` : ''}</small></span></div><div class="cbb"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>
+    const cid = (cats().rows.find(c => !c.parent_id && c.name === k) || {}).id;
+    return `<div class="cb"${cid ? ` style="--c1:${catColor(cid)}"` : ''}><div class="cbt"><span>${cid ? catIco(cid) : ''}${esc(k)}</span><span><b>${whole(v, H)}</b> <small class="sub">${Math.round(v / (cur.total || 1) * 100)}%${ch != null ? ` · <span class="${ch > 0 ? 'down' : 'up'}">${ch > 0 ? '+' : ''}${Math.round(ch * 100)}%</span>` : ''}</small></span></div><div class="cbb"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>
     <p class="sub" style="margin:8px 0 0">The % after each one compares with the period before.</p></div>`;
   const inc = Object.entries(cur.inc).sort((x, y) => y[1] - x[1]);
   if (inc.length) h += `<h2 class="sect" data-ftot="${esc(whole(inc.reduce((t, x) => t + x[1], 0), H))}">Where the money comes from</h2><div class="card"><div class="alloc">${inc.map(([k, v]) => `<div class="arow ie"><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap">${Math.round(v / (cur.totalIn || 1) * 100)}%</span></div>`).join('')}</div></div>`;
@@ -4765,9 +4826,9 @@ function catUse(id) { return q('SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FRO
 function catManage(id) {
   const C = cats(), c = C.byId[id]; if (!c) return;
   const subs = C.rows.filter(x => x.parent_id === id), u = catUse(id), tops = C.rows.filter(x => !x.parent_id && x.id !== id && x.id !== c.parent_id);
-  openSheet(`<h2>${esc(C.label(id))}</h2><p class="sub">${u.n} transaction${u.n === 1 ? '' : 's'} · ${whole(u.s, home())}${subs.length ? ' · ' + subs.length + ' subcategories' : ''}</p>
+  openSheet(`<h2>${catIco(id)}${esc(C.label(id))}</h2><p class="sub">${u.n} transaction${u.n === 1 ? '' : 's'} · ${whole(u.s, home())}${subs.length ? ' · ' + subs.length + ' subcategories' : ''}</p>
     ${field('name', 'Name', c.name, 'autocomplete="off"')}
-    <div class="btns"><button class="btn" data-f="rename">Save the name</button><button class="btn light" data-f="cancel">Close</button></div>
+    <div class="btns"><button class="btn" data-f="rename">Save the name</button><button class="btn light" data-f="look">${catIcon(id) || '🎨'} Icon and colour</button><button class="btn light" data-f="cancel">Close</button></div>
     <h3 class="ieh">Merge into another category</h3><label class="f"><span>Its transactions, repeats and remembered payees go to</span><select name="into"><option value="">Choose…</option>${catOptions('any', null).replace('<option value="">No category</option>', '')}</select></label>
     <div class="btns"><button class="btn light" data-f="merge">Merge</button></div>
     ${subs.length ? '' : `<h3 class="ieh">Move</h3><label class="f"><span>${c.parent_id ? 'Move under' : 'Make it a subcategory of'}</span><select name="under">${c.parent_id ? '<option value="top">Make it a main category</option>' : '<option value="">Choose…</option>'}${tops.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>
@@ -4775,7 +4836,7 @@ function catManage(id) {
     <div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
-      if (f === 'delete') { closeSheet(); return catForm(id); }
+      if (f === 'delete' || f === 'look') { closeSheet(); return catForm(id); }
       if (f === 'rename') { const n = (formData(box).name || '').trim(); if (!n) return bad('Enter a name.');
         const same = C.rows.find(x => x.id !== id && (x.parent_id || null) === (c.parent_id || null) && low(x.name) === low(n));
         if (same) { ask(`"${same.name}" already exists. Merge "${c.name}" into it? All its transactions, repeats and remembered payees move there.`, 'Merge').then(y => { if (!y) return; mergeCat(id, same.id); save(); closeSheet(); toast('Merged into ' + cats().label(same.id)); render(); }); return; }
