@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.33",
+  "version": "1.34",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "4fe7d61d42888f5645980057ac969aee31d47762a02aa4fc1685b62e778e21c3",
-  "notes": "Folded sections show their total on every page."
+  "sha256": "4decfabb415fff97ee94d035d19aee730cb9524c5856c3e7705cc42ad078378c",
+  "notes": "Yearly growth % for property and assets, category icons and colours, headers that stay on top while scrolling, red erase buttons."
  },
  "linux": {
-  "version": "1.33",
+  "version": "1.34",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Folded sections show their total on every page.",
+  "notes": "Yearly growth % for property and assets, category icons and colours, headers that stay on top while scrolling, red erase buttons.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "2ca29af94a755817e3aa8a878ad1dc47df8c131728c87c1c580ae78ba9473bf4"
+   "sha256": "08ddf88bf7f7cb3298d0aede5f0285a5147a3018736b7d03ae33588a53967f5d"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "8ec5b5ff75e42ca353151411f785896b1abb2d324c2fde731ec578a98d4e7289"
+   "sha256": "4ee92fbdd01768856a773c8afc42e4d4abf4e0cf4802d1d5bf06a36d642f4fb9"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "b39af6d93cb99f45198ff8403f21af786e1ae4bde24756c2c021eb3d88d60d4e"
+   "sha256": "8b98399611a0960f8eae3d9f19db672a963920bb7317323c629c06c0bd6370eb"
   }
  }
 }
