@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.44",
+  "version": "1.45",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "6698d604c0b20a515724b4d0be4ef54c67da180b72d07cd51a31ef80f2f703b4",
-  "notes": "Price history charts for stocks, ETFs and funds (1 month to all), with your average cost, the change, the high and the low."
+  "sha256": "03c6bcbdfc670c48c593e9824a3c9da401d2c12d5485789c2440bc8b4c0457c3",
+  "notes": "Practice with play money: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund, in a practice world of its own."
  },
  "linux": {
-  "version": "1.44",
+  "version": "1.45",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Price history charts for stocks, ETFs and funds (1 month to all), with your average cost, the change, the high and the low.",
+  "notes": "Practice with play money: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund, in a practice world of its own.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "1bbfdfe9cb6c6ad4c67fbd76f87a7d48210bf921b5a8f0539a7c287a8d78247c"
+   "sha256": "336ef9d15a91ff1973445c15efd6440f9000551d12da2f08a9c2b11d582e956c"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "5344e2b0d382de94090cefa4904fba0d8611e8508b2b637b6d8a3ea876129793"
+   "sha256": "65d1fd608c5eb5e9b38a0eba499f6878a773b3dd4406ffdd10f98842613a728d"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "4fa28c209f5af3aee3753921298c00349755ed5104bbeeffdb0affcd9d19368b"
+   "sha256": "fddb5e7e89f2cf153bd3c3c5be97b9a0448659c6a562c52d2b9798c4f5a42733"
   }
  }
 }
