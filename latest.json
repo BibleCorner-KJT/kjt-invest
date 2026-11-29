@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.34",
+  "version": "1.35",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "4decfabb415fff97ee94d035d19aee730cb9524c5856c3e7705cc42ad078378c",
-  "notes": "Yearly growth % for property and assets, category icons and colours, headers that stay on top while scrolling, red erase buttons."
+  "sha256": "5232320b2f9f4eb07cee4d321b44cd0036282e3cb609ab362de9ac72c624ff1c",
+  "notes": "Where-you-stand report, rented badges, next 12 months estimate for properties, payee name learning."
  },
  "linux": {
-  "version": "1.34",
+  "version": "1.35",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Yearly growth % for property and assets, category icons and colours, headers that stay on top while scrolling, red erase buttons.",
+  "notes": "Where-you-stand report, rented badges, next 12 months estimate for properties, payee name learning.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "08ddf88bf7f7cb3298d0aede5f0285a5147a3018736b7d03ae33588a53967f5d"
+   "sha256": "db3746d22845be0e24ec4be4dc825b5ff61286c30e6df095e45135101c0ca4a7"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "4ee92fbdd01768856a773c8afc42e4d4abf4e0cf4802d1d5bf06a36d642f4fb9"
+   "sha256": "c7830153471a2a360f15c6ce086d33b4706404e98b04157fa6e5dd51c66398b3"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "8b98399611a0960f8eae3d9f19db672a963920bb7317323c629c06c0bd6370eb"
+   "sha256": "3a075ae18a07cb79274386d0102181976060d37de4a7209d3ae25c15e11e0146"
   }
  }
 }
