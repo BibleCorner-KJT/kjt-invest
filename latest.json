@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.46",
+  "version": "1.47",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "e8117967b61d21a4d9be9da6fcb2335f3be47464c54b160a7d05d98ebd0dead4",
-  "notes": "Practice with play money, now in a moonlit practice world of its own: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund."
+  "sha256": "b9222a409ea6b6f333ec11d5a71dec3225b5cc957e28b88d2e406f5c53b4f1a5",
+  "notes": "Practice world: a fun doorway, cartoon spy-and-newsroom music with sound effects (on or off), and buying by number of shares or ounces."
  },
  "linux": {
-  "version": "1.46",
+  "version": "1.47",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Practice with play money, now in a moonlit practice world of its own: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund.",
+  "notes": "Practice world: a fun doorway, cartoon spy-and-newsroom music with sound effects (on or off), and buying by number of shares or ounces.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "26b1edd2da9bfd300ea1b39f1ee4b6ccd414c75fb804d35354b7a08d52ac7fcd"
+   "sha256": "7817b2b815d47a0d020ffdddb10cf7e61b29fc12311fe8b986b184a825abcbb3"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "0ab6af5ebd07ccb24b2ac47f255c8130ac2bdcd8e124b7ccad0dbd622dd41f13"
+   "sha256": "0699588956885a5649efb64e8f162e04e40ca0954ac4acbb7b20bcd93dcd0f52"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "ac24918caeaaa3e79bc08de67f1cfee5d88342aa6ab5df634ec8c0e510d03eae"
+   "sha256": "e20127404a34c1a41553d872d9c192e9b15cbbb41c1d3173d546b9dd05911bee"
   }
  }
 }
