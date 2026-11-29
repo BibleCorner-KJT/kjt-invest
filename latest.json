@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.36",
+  "version": "1.38",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "a44ed777d190b5b1766fcaeefbb1d88a41ef484f31db44b5149697ebc9e3ad1b",
-  "notes": "Undo and redo for every change, safe with sync. Main home. Property forecasts 3 months to 10 years. Category sorting."
+  "sha256": "7600e78ab73a1f215e73a48f67b33420d5cefb65df88fc5dbbc3d4e59a06751a",
+  "notes": "Investments (stocks, ETFs, funds), one-page summary printout, Giving on the Stewards page."
  },
  "linux": {
-  "version": "1.36",
+  "version": "1.38",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Undo and redo for every change, safe with sync. Main home. Property forecasts 3 months to 10 years. Category sorting.",
+  "notes": "Investments (stocks, ETFs, funds), one-page summary printout, Giving on the Stewards page.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "5498c9925e1663185b5b1f83d45765e30709eabb0355d39a228e27474ddef64e"
+   "sha256": "1e76088e30c6c19a3b8151fc9dcf769ed9dc613809e8b9416ba9d8d90fcfe75b"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "98b345a84c36f832a38711779a4c269c30476e101748fde3909094e194ddc184"
+   "sha256": "cd1db1886b14abb738bc4db47670a0d5fae3e32b8918b307b99b0400c9651e48"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "70308cfb09de2c2fe7f86fade8415414902efe23c3bc61001b928503c3c43e64"
+   "sha256": "f31efe5add7c0b53246ad7f1c1e61042fb99eb80c0601a0d1c0ea438db9b98bc"
   }
  }
 }
