@@ -1,9 +1,9 @@
-/* KJT Finance 1.41 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.42 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.41';
+const APP_VERSION = '1.42';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -3040,9 +3040,13 @@ function txForm(id, copyOf, preset) {
     box.querySelectorAll('[name=kind]').forEach(r => r.onchange = sync); ['account_id', 'to_account_id'].forEach(n => { const e2 = box.querySelector(`[name=${n}]`); if (e2) e2.addEventListener('change', sync); }); const fr = box.querySelector('[name=freq]'); if (fr) fr.onchange = sync; sync();
     if (!id && !copyOf) { const am = box.querySelector('[name=amount]'); if (am && !am.value) setTimeout(() => am.focus(), 250); }
     const pe = box.querySelector('[name=payee]');   /* a payee you used before brings back its category */
-    if (pe && !id) pe.onchange = () => { const cs = box.querySelector('[name=category_id]'); if (cs.value) return;
-      const rl = matchRule(pe.value), last = rl && rl.category_id ? { category_id: rl.category_id, kind: (cats().byId[rl.category_id] || {}).kind === 'in' ? 'in' : 'out' } : q("SELECT category_id, kind FROM transactions WHERE payee=? AND category_id IS NOT NULL ORDER BY date DESC, id DESC LIMIT 1", [pe.value.trim()])[0];
-      if (!last) return; const kr = box.querySelector(`[name=kind][value="${last.kind}"]`); if (kr && !kr.checked) { kr.checked = true; sync(); } cs.value = String(last.category_id); };
+    /* 1.42: a payee used before brings its usual category (the one used most often, the latest on a tie), as soon as it is picked or typed */
+    if (pe && !id) { let auto = null; const fill = () => { const cs = box.querySelector('[name=category_id]'), v = pe.value.trim(); if (!v || (cs.value && cs.value !== auto)) return;
+        const rl = matchRule(v), last = rl && rl.category_id ? { category_id: rl.category_id, kind: (cats().byId[rl.category_id] || {}).kind === 'in' ? 'in' : 'out' }
+          : q("SELECT category_id, kind, COUNT(*) n, MAX(date) d FROM transactions WHERE lower(trim(payee))=lower(?) AND category_id IS NOT NULL AND kind<>'transfer' GROUP BY category_id, kind ORDER BY n DESC, d DESC LIMIT 1", [v])[0];
+        if (!last) return; const kr = box.querySelector(`[name=kind][value="${last.kind}"]`); if (kr && !kr.checked) { kr.checked = true; sync(); }
+        cs.value = String(last.category_id); auto = cs.value; cs.dispatchEvent(new Event('change', { bubbles: true })); };
+      pe.addEventListener('change', fill); pe.addEventListener('input', () => { const v = pe.value.trim(); if (v.length > 1 && q('SELECT 1 FROM transactions WHERE lower(trim(payee))=lower(?) LIMIT 1', [v]).length) fill(); }); }
     if (pe) pe.addEventListener('change', () => {   /* 1.35: a name you taught it, or one that looks like a payee you already have */
       const v = pe.value.trim(), old = box.querySelector('.didmean'); if (old) old.remove(); if (!v) return;
       const nr = matchRule(v, null, 'name'); if (nr && nr.name && nr.name !== v) { pe.value = nr.name; return; }
@@ -3725,6 +3729,24 @@ function payeeMemory() {   /* the category you chose most recently for each paye
     full[normPayee(t.payee)] = t.category_id; const w = firstWord(t.payee); if (w) first[w] = t.category_id; }
   return { get: p => full[normPayee(p)] || first[firstWord(p)] || null };
 }
+/* 1.42: do two descriptions speak of the same thing? Words (3+ letters, not the bank's usual ones) and reference numbers
+   (4+ digits: cheque, invoice, card or store numbers) are compared. A shared number = surely the same; shared words = likely;
+   both say something and share nothing (CHRISTIAN BOOK against PAYMENT BELL) = different. */
+const DESC_STOP = new Set('the and for with from your you des les par pour avec sur aux du de la le payment paiement purchase achat debit credit pos interac etransfer transfer virement retrait withdrawal depot deposit card carte visa mastercard amex inc ltd ltee corp com www http https online web bill bills fee fees frais service services canada qc ont on bc ab can usa store magasin branch'.split(' '));
+function descTokens(t) {
+  const s0 = String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const words = new Set((s0.match(/[a-z]{3,}/g) || []).filter(w => !DESC_STOP.has(w))), nums = new Set((s0.match(/\d{4,}/g) || []).map(n => n.replace(/^0+/, '')).filter(n => n.length >= 4));
+  return { words, nums };
+}
+function descSim(a, b) {   /* { v: 'same'|'likely'|'unknown'|'different', score } */
+  const A = descTokens(a), B = descTokens(b);
+  for (const n of A.nums) if (B.nums.has(n)) return { v: 'same', score: 3 };
+  let w = 0; for (const x of A.words) if (B.words.has(x) || [...B.words].some(y => y.length >= 5 && x.length >= 5 && (y.startsWith(x.slice(0, 5)) || x.startsWith(y.slice(0, 5))))) w++;
+  if (w >= 2) return { v: 'same', score: 2 }; if (w === 1) return { v: 'likely', score: 1 };
+  if ((A.words.size || A.nums.size) && (B.words.size || B.nums.size)) return { v: 'different', score: -1 };
+  return { v: 'unknown', score: 0 };
+}
+const txText = t => [t.payee, t.note, t.memo].filter(Boolean).join(' ');
 function prepareImport(parsed, accountId, opts) {
   opts = opts || {};
   const a = q('SELECT * FROM accounts WHERE id=?', [accountId])[0], credit = a && a.type === 'credit';
@@ -3743,14 +3765,19 @@ function prepareImport(parsed, accountId, opts) {
     if (!dup) {   /* typed in by hand before: same account, same amount, within 3 days, not imported */
       const kind = x.amount >= 0 ? 'in' : 'out', abs = Math.abs(x.amount);
       const own = t => !t.import_id || String(t.import_id).startsWith('mmex:');
-      const hit = have.find(t => own(t) && !used.has(t.id) && Math.abs(t.amount - abs) < 0.005 && Math.abs(dnum(t.date) - dnum(x.date)) <= 3 &&
-        (t.kind === kind || (t.kind === 'transfer' && ((kind === 'out' && t.account_id === accountId) || (kind === 'in' && t.to_account_id === accountId)))));
+      const cands = have.filter(t => own(t) && !used.has(t.id) && Math.abs(t.amount - abs) < 0.005 && Math.abs(dnum(t.date) - dnum(x.date)) <= 3 &&
+        (t.kind === kind || (t.kind === 'transfer' && ((kind === 'out' && t.account_id === accountId) || (kind === 'in' && t.to_account_id === accountId)))))
+        .map(t => [t, descSim(txText(x), txText(t))]).sort((p1, p2) => p2[1].score - p1[1].score || Math.abs(dnum(p1[0].date) - dnum(x.date)) - Math.abs(dnum(p2[0].date) - dnum(x.date)));
+      const best = cands[0], hit = best && best[1].v !== 'different' ? best[0] : null;   /* 1.42: the description that fits best; a clearly different one is asked about */
       if (hit) { used.add(hit.id); dup = 'match'; x.matchId = hit.id; }
+      else if (best) { used.add(best[0].id); dup = 'maybe'; x.maybe = best[0]; x.why = 'same amount within 3 days, but the descriptions differ'; }
       /* already imported from another kind of file (a CSV after an OFX…): same day, same amount, same payee */
       else if (have.some(t => t.import_id && !own(t) && !used.has(t.id) && Math.abs(dnum(t.date) - dnum(x.date)) <= 3 && Math.abs(t.amount - abs) < 0.005 && firstWord(t.payee) === firstWord(x.payee) && used.add(t.id))) dup = true;
       /* same amount within a week of something you entered (or brought from MMEX): maybe the same; you decide */
-      else { const mb = have.find(t => own(t) && !used.has(t.id) && Math.abs(t.amount - abs) < 0.005 && Math.abs(dnum(t.date) - dnum(x.date)) <= 7);
-        if (mb) { used.add(mb.id); dup = 'maybe'; x.maybe = mb; } }
+      else { const mbs = have.filter(t => own(t) && !used.has(t.id) && Math.abs(t.amount - abs) < 0.005 && Math.abs(dnum(t.date) - dnum(x.date)) <= 7 &&
+          (t.kind === kind || (t.kind === 'transfer' && ((kind === 'out' && t.account_id === accountId) || (kind === 'in' && t.to_account_id === accountId)))))   /* 1.42: the same direction */
+          .map(t => [t, descSim(txText(x), txText(t))]).filter(([, d]) => d.v !== 'different').sort((p1, p2) => p2[1].score - p1[1].score);
+        if (mbs.length) { const mb = mbs[0][0]; used.add(mb.id); dup = 'maybe'; x.maybe = mb; x.why = mbs[0][1].v === 'same' ? 'same amount, and the descriptions match' : mbs[0][1].v === 'likely' ? 'same amount, and the descriptions share a word' : 'same amount within a week'; } }
     }
     if (!dup && opts.cutoff && x.date <= opts.cutoff) dup = 'before';
     const nr = matchRule(x.payee, rules, 'name'); if (nr && nr.name && nr.name !== x.payee) { if (!x.memo) x.memo = x.payee; x.payee = nr.name; }   /* 1.35: a name you taught it */
@@ -3787,6 +3814,10 @@ function commitImport(parsed, id, prep) {
       const m = q('SELECT account_id, to_account_id, kind FROM transactions WHERE id=?', [r.matchId])[0];
       if (m && m.kind === 'transfer' && m.to_account_id === id && m.account_id !== id) run('UPDATE transactions SET import_id2=? WHERE id=? AND import_id2 IS NULL', [r.iid, r.matchId]);
       else { run('UPDATE transactions SET import_id=? WHERE id=? AND import_id IS NULL', [r.iid, r.matchId]); run('UPDATE transactions SET bank_ok=2 WHERE id=?', [r.matchId]); }
+      continue; }
+    if (r.dup === 'maybe' && !r.include && r.maybe) {   /* 1.42: you said it is the same: your entry is now confirmed by the bank */
+      const m = r.maybe; if (m.kind === 'transfer' && m.to_account_id === id && m.account_id !== id) run('UPDATE transactions SET import_id2=? WHERE id=? AND import_id2 IS NULL', [r.iid, m.id]);
+      else { run('UPDATE transactions SET import_id=? WHERE id=? AND import_id IS NULL', [r.iid, m.id]); run('UPDATE transactions SET bank_ok=2 WHERE id=?', [m.id]); }
       continue; }
     if (r.dup && !(r.dup === 'maybe' && r.include)) continue;
     let from = id, to = null;
@@ -3963,7 +3994,7 @@ function importReview(parsed, accountId) {
         ${atm ? `<p class="sub" style="margin:0 0 8px">💵 <b>${atm}</b> cash withdrawal${atm > 1 ? 's go' : ' goes'} to ${cashA ? esc(cashA.name) : 'a new "Cash in hand" account'}: moving money to your wallet is not spending.</p>` : ''}
         ${before ? `<p class="sub" style="margin:0 0 8px"><b>${before}</b> up to ${fmtDate(box.querySelector('[name=cut]').value)} left out (already in the account).</p>` : ''}
         ${maybes.length ? `<h3 class="ieh">Possible duplicates: not added unless you tick them</h3><div class="maybes">${maybes.map(([r, i]) => `<label class="maybe"><input type="checkbox" data-maybe="${i}"${r.include ? ' checked' : ''}>
-          <span><b>${fmtDate(r.date)} ${esc((r.payee || '').slice(0, 24))} ${money(Math.abs(r.amount), c)}</b><br><small>looks like ${fmtDate(r.maybe.date)} ${esc(r.maybe.payee || cats().label(r.maybe.category_id))}</small></span></label>`).join('')}</div>` : ''}
+          <span><b>${fmtDate(r.date)} ${esc((r.payee || '').slice(0, 24))} ${money(Math.abs(r.amount), c)}</b><br><small>looks like ${fmtDate(r.maybe.date)} ${esc(r.maybe.payee || cats().label(r.maybe.category_id))}${r.maybe.note ? ' · ' + esc(String(r.maybe.note).slice(0, 40)) : ''}${r.memo ? `<br>bank says: ${esc(String(r.memo).slice(0, 50))}` : ''}${r.why ? `<br><i>${esc(r.why)}</i>` : ''}</small></span></label>`).join('')}</div>` : ''}
         <p class="hint">Transactions without a category can be sorted later: tap one under Cash flow. Next time, the same payee gets the same category by itself.</p>`;
       const nIn = fresh.length + maybes.filter(([r]) => r.include).length;
       box.querySelector('[data-f=go]').textContent = nIn ? `Import ${nIn}` : 'Update the balance only';
