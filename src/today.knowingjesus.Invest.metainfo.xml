@@ -25,6 +25,7 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.43" date="2026-11-29"><description><p>Full-width buttons line up with the page on wide screens.</p></description></release>
     <release version="1.42" date="2026-11-29"><description><p>Imports compare descriptions (words and reference numbers) to tell the same transaction from a different one with the same amount. A payee used before fills in its usual category at once.</p></description></release>
     <release version="1.41" date="2026-11-29"><description><p>Logos for stocks, ETFs and funds (downloaded once and kept with your data), and country flags for every investment.</p></description></release>
     <release version="1.40" date="2026-11-29"><description><p>GICs and term deposits (compounded, simple or paid out), and bonds (face value, coupon, maturity), with maturity notices and their interest and coupons counted as income.</p></description></release>

@@ -831,3 +831,5 @@ main#view > h2.sect .sub { color: var(--muted); }
 .ilogo .iflag { position: absolute; right: -6px; bottom: -5px; font-size: .85rem; line-height: 1; filter: drop-shadow(0 0 1px rgba(0,0,0,.35)); }
 .ilogo.big { width: 52px; height: 52px; border-radius: 14px; margin-right: 12px; } .ilogo.big b { font-size: .8rem; } .ilogo.big .iflag { font-size: 1.1rem; right: -7px; bottom: -6px; }
 .txn-top .ilogo { align-self: center; }
+/* 1.43: full-width buttons straight on the page are blocks, so they line up with the page column on wide screens */
+main#view > .btn.wide { display: flex; margin-top: 8px; margin-bottom: 8px; }
