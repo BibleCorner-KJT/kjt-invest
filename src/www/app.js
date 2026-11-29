@@ -1,9 +1,9 @@
-/* KJT Finance 1.46 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.47 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.46';
+const APP_VERSION = '1.47';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -884,7 +884,7 @@ function render() {
     view().insertAdjacentHTML('afterbegin', `<div class="subnav">${ASECS.map(([k, l]) => subBtn(k, l, k === state.tab, 'data-asec')).join('')}</div>`);
   }
   { const pv = pageVerse(); if (pv) view().insertAdjacentHTML('beforeend', pv); }   /* 1.31 */
-  document.body.classList.toggle('playmode', state.tab === 'play');   /* 1.45: the practice world looks different */
+  document.body.classList.toggle('playmode', state.tab === 'play'); if (state.tab === 'play') musicStart(); else musicStop();   /* 1.45: the practice world looks different */
   view().dataset.page = state.tab; searchSelects(view());   /* 1.22: each section of Assets has its own colour */
   enhanceView();
   settingsNav();
@@ -2429,6 +2429,7 @@ view().addEventListener('click', e => {
     case 'play-setup': playSetup(); break;
     case 'play-buy': playBuy(); break;
     case 'play-exit': state.tab = 'invest'; render(); break;
+    case 'play-sound': setSetting('psound', soundOn() ? '0' : '1'); save('auto'); if (soundOn()) musicStart(); else musicStop(); render(); break;
     case 'inv-edit': { const k = (q('SELECT kind FROM investments WHERE id=?', [state.invId])[0] || {}).kind; k === 'gic' || k === 'bond' ? fixedForm(k, state.invId) : invForm(state.invId); break; }
     case 'inv-cash': invCash(state.invId); break;
     case 'inv-buy': invTradeForm(state.invId, 'buy'); break;
@@ -5737,7 +5738,9 @@ function renderInvestments() {
     h += `<h2 class="sect" data-ftot="${esc(whole(tv, H))}">${invAcctName(k)}</h2><div class="card"><div class="txns" style="margin-top:0">${g.sort((a, b) => (b[1].valueH || 0) - (a[1].valueH || 0)).map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`; }
   if (!held.length) h += `<div class="card empty"><b>No investments yet</b><p class="sub">Stocks, ETFs and funds: find one by its symbol or name, say how many and what you paid. Prices come in by themselves.</p>${versesOn() ? verseHtml('Matthew 25:21') : ''}</div>`;
   h += `<button class="btn wide" data-act="add-inv">+ Add an investment</button>`;
-  h += `<button class="btn wide light" data-act="play">🎯 Practice with play money${playOn() ? '' : ' <span class="sub">· learn with real prices, no risk</span>'}</button>`;
+  { let line = 'Try investing with play money: real prices, real fees, no risk';   /* 1.47: a doorway into the practice world */
+    if (playOn() && q('SELECT 1 FROM play_trades LIMIT 1').length) { const c = playCfg(), v = playValue(playTrades()).v; line = `Your play portfolio: ${money(v, H)} <b class="${signCls(v - c.cash)}">${pct(v / c.cash - 1)}</b>`; }
+    h += `<button class="playcta" data-act="play"><span class="pc-t">🎮 Practice world</span><span class="pc-s">${line}</span><span class="pc-go">Enter the game ›</span></button>`; }
   if (past.length) h += `<h2 class="sect" data-fdef="1">Sold or cashed <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
   view().innerHTML = h;
 }
@@ -6030,7 +6033,7 @@ async function playRefresh(force) {
 }
 function renderPlay() {
   setTitle(innerWidth < 520 ? 'Practice' : 'Practice world', true); const H = home();
-  const banner = `<div class="pbanner nomask${playOn() ? '' : ' big'}"><span class="pb1">🎮</span><div>Practice world<small>Play money: nothing here touches your real money</small></div><button class="linkbtn" data-act="play-exit">Back to the real world</button></div>`;
+  const banner = `<div class="pbanner nomask${playOn() ? '' : ' big'}"><span class="pb1">🎮</span><div>Practice world<small>Play money: nothing here touches your real money</small></div><button class="pmus" data-act="play-sound">${soundOn() ? '🔊 Sound on' : '🔇 Sound off'}</button><button class="linkbtn" data-act="play-exit">Back to the real world</button></div>`;
   if (!playOn()) {
     view().innerHTML = banner + `<div class="card"><h3 style="margin-top:0">🎯 Practice with play money</h3>
       <p>See how you would do with real money, without risking any. Buy and sell real stocks, ETFs and funds, and gold and silver, at their real prices, pay realistic fees, and watch how your choices do over the weeks and months.</p>
@@ -6109,11 +6112,13 @@ function playSetup() {
 function playBuy(sym0) {
   const c = playCfg(), H = home(); let pick = sym0 ? { symbol: sym0, name: (q('SELECT name FROM play_trades WHERE symbol=? LIMIT 1', [sym0])[0] || {}).name || sym0 } : null, plan = null;
   if (sym0 && isMetal(sym0)) pick.name = METALS.find(m => m.sym === sym0).name;
-  const cashNow = playSim(playTrades()).cash, noTrades = !q('SELECT 1 FROM play_trades LIMIT 1').length;
+  const cashNow = playSim(playTrades()).cash, noTrades = !q('SELECT 1 FROM play_trades LIMIT 1').length; let by = 'amt';   /* 1.47: buy by an amount or by a number of shares */
+  const unit = () => pick && isMetal(pick.symbol) ? 'ounces' : 'shares';
   openSheet(`<h2>${sym0 ? 'Buy more ' + esc(sym0) : 'Buy (play money)'}</h2>
     ${sym0 ? '' : `<label class="f"><span>Find it: symbol or name</span><div class="srow"><input name="find" autocomplete="off" placeholder="e.g. XEQT, VFV, Apple, Shopify"><button class="btn light" data-f="find" type="button">Search</button></div></label><div class="ires"></div>
     <p class="hint" style="margin-bottom:4px">Or precious metals, at today's price:</p><div class="segs fcsegs small">${METALS.map(m => `<button type="button" class="seg" data-metal-pick="${m.sym}">${m.name}</button>`).join('')}</div>`}
     <div class="ipicked"${sym0 ? '' : ' hidden'}>
+      <div class="segs fcsegs small pby"><button type="button" class="seg on" data-by="amt">An amount to spend</button><button type="button" class="seg" data-by="qty">A number of ${unit()}</button></div>
       <div class="f2">${field('amt', `How much to spend (${H})`, '', 'inputmode="decimal"')}${field('date', 'Day', noTrades && c.began < today() ? c.began : today(), `type="date" max="${today()}" min="${c.began}"`)}</div>
       <p class="hint">Cash you have: ${money(cashNow, H)}${c.began < today() ? '. An earlier day buys at that day\'s closing price.' : ''}</p>
       <div class="pprev card" style="margin:8px 0"><p class="sub">Enter an amount.</p></div>
@@ -6121,16 +6126,17 @@ function playBuy(sym0) {
     ${sym0 ? '' : '<div class="btns iclose"><button class="btn light" data-f="cancel">Cancel</button></div>'}`, box => {
     const prev = box.querySelector('.pprev');
     const calc = async () => { plan = null; if (!pick) return; const d = formData(box), amt = num(d.amt), day = d.date || today();
-      if (!(amt > 0)) { prev.innerHTML = '<p class="sub">Enter an amount.</p>'; return; }
+      if (!(amt > 0)) { prev.innerHTML = `<p class="sub">${by === 'amt' ? 'Enter an amount.' : 'Enter how many ' + unit() + '.'}</p>`; return; }
+      if (by === 'qty' && !isMetal(pick.symbol) && Math.round(amt) !== amt) { prev.innerHTML = '<p class="sub warn-t">Whole shares only.</p>'; return; }
       let px = playPx(pick.symbol, day);
       if (!px) { prev.innerHTML = '<p class="sub">Getting the price…</p>'; if (day >= today()) await refreshStock(pick.symbol); else await stockHistory(pick.symbol); px = playPx(pick.symbol, day); }
       if (!px) { prev.innerHTML = '<p class="sub warn-t">No price for that day. Try another day, or when you are online.</p>'; return; }
       const cur = px.cur || H, fx0 = playFx(cur, day); if (!fx0) { prev.innerHTML = '<p class="sub warn-t">No exchange rate yet: press ↻ when online.</p>'; return; }
-      if (isMetal(pick.symbol)) { const per = px.price * fx0, n = Math.floor(amt / (per * (1 + c.metal / 100)) * 100) / 100;
+      if (isMetal(pick.symbol)) { const per = px.price * fx0, n = by === 'qty' ? Math.round(amt * 100) / 100 : Math.floor(amt / (per * (1 + c.metal / 100)) * 100) / 100;
         if (n < 0.01) { prev.innerHTML = '<p class="sub warn-t">Not enough for 0.01 oz.</p>'; return; }
         const gross = n * per, mg = gross * c.metal / 100; plan = { date: today(), symbol: pick.symbol, name: pick.name, currency: 'USD', qty: n, price: px.price, fx: fx0, fees: mg };
         prev.innerHTML = `<p style="margin:0"><b>${fmtNum(n)} oz</b> of ${esc(pick.name)} × ${money(per, H)} (spot) = ${money(gross, H)}</p><p class="sub" style="margin:4px 0 0">+ dealer margin ${money(mg, H)} = <b>${money(gross + mg, H)}</b>${gross + mg > cashNow + 0.005 ? ' <span class="warn-t">· more than your cash</span>' : ''}</p>`; return; }
-      const fx = cur === H ? 1 : fx0 * (1 + c.fxfee / 100), n = Math.floor((amt - c.fee) / (px.price * fx) + 1e-9);
+      const fx = cur === H ? 1 : fx0 * (1 + c.fxfee / 100), n = by === 'qty' ? amt : Math.floor((amt - c.fee) / (px.price * fx) + 1e-9);
       if (n < 1) { prev.innerHTML = `<p class="sub warn-t">Not enough for one share: one costs ${money(px.price * fx + c.fee, H)} with the fee.</p>`; return; }
       const gross = n * px.price * fx0, fxc = n * px.price * (fx - fx0), tot = gross + fxc + c.fee;
       plan = { date: day, symbol: pick.symbol, name: pick.name, currency: cur, qty: n, price: px.price, fx: fx0, fees: c.fee + fxc };
@@ -6138,7 +6144,9 @@ function playBuy(sym0) {
         <p class="sub" style="margin:4px 0 0">+ fee ${money(c.fee, H)}${fxc ? ` + currency ${money(fxc, H)}` : ''} = <b>${money(tot, H)}</b>${tot > cashNow + 0.005 ? ' <span class="warn-t">· more than your cash</span>' : ''}</p>`; };
     const showPicked = p => { pick = p; box.querySelector('.ipicked').hidden = false; const ic = box.querySelector('.iclose'); if (ic) ic.hidden = true;
       const dl = box.querySelector('[name=date]').closest('label'); if (isMetal(p.symbol)) { box.querySelector('[name=date]').value = today(); dl.hidden = true; } else dl.hidden = false;
-      box.querySelector('[name=amt]').focus(); calc(); };
+      setBy(by); box.querySelector('[name=amt]').focus(); calc(); };
+    const setBy = m => { by = m; box.querySelectorAll('[data-by]').forEach(x => x.classList.toggle('on', x.dataset.by === m)); box.querySelector('[data-by=qty]').textContent = 'A number of ' + unit();
+      box.querySelector('[name=amt]').closest('label').querySelector('span').textContent = m === 'amt' ? `How much to spend (${H})` : 'How many ' + unit(); };
     const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const res = box.querySelector('.ires'); res.innerHTML = '<p class="sub">Searching…</p>';
       const r = await stockSearch(v); if (r == null) { res.innerHTML = '<p class="sub warn-t">No connection. Try again when you are online.</p>'; return; }
       res.innerHTML = r.length ? `<div class="ilist">${r.map((x, k) => `<button type="button" class="ipick" data-k="${k}"><b>${esc(x.symbol)}</b> <span>${esc(x.name)}</span><small>${esc(x.type)} · ${esc(x.exch)}</small></button>`).join('')}</div>` : '<p class="sub">Nothing found. Try the symbol.</p>';
@@ -6146,7 +6154,8 @@ function playBuy(sym0) {
     const fi = box.querySelector('[name=find]'); if (fi) { fi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } }); setTimeout(() => fi.focus(), 50); }
     let tmr; box.addEventListener('input', e => { if (e.target.name === 'amt' || e.target.name === 'date') { clearTimeout(tmr); tmr = setTimeout(calc, 300); } });
     if (sym0) { if (isMetal(sym0)) { box.querySelector('[name=date]').value = today(); box.querySelector('[name=date]').closest('label').hidden = true; } setTimeout(() => box.querySelector('[name=amt]').focus(), 50); }
-    box.onclick = async e => { const mp = e.target.dataset.metalPick; if (mp) { box.querySelectorAll('[data-metal-pick]').forEach(x => x.classList.toggle('on', x === e.target)); return showPicked({ symbol: mp, name: METALS.find(m => m.sym === mp).name }); }
+    box.onclick = async e => { if (e.target.dataset.by) { setBy(e.target.dataset.by); box.querySelector('[name=amt]').value = ''; box.querySelector('[name=amt]').focus(); return calc(); }
+      const mp = e.target.dataset.metalPick; if (mp) { box.querySelectorAll('[data-metal-pick]').forEach(x => x.classList.toggle('on', x === e.target)); return showPicked({ symbol: mp, name: METALS.find(m => m.sym === mp).name }); }
       const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); if (f === 'find') return find();
       if (f === 'save') { await calc(); if (!plan) return bad('Check the amount and the day.'); playAdd(Object.assign({ kind: 'buy' }, plan)); } };
   });
@@ -6177,6 +6186,7 @@ function playSell(sym) {
 function playAdd(t) {
   const trs = playTrades().concat([Object.assign({ id: 1e12 }, t)]).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id), r = playSim(trs).bad;
   if (r) return bad(r[1] === 'cash' ? `Not enough play cash${r[0].date < today() ? ' on ' + fmtDate(r[0].date) : ''} for that.` : `You did not hold that many on ${fmtDate(r[0].date)}.`);
+  { const p = playSim(playTrades(), t.date).pos[t.symbol], g = t.kind === 'sell' && p && p.qty ? t.qty * t.price * t.fx - t.fees - p.cost / p.qty * t.qty : 0; playSfx(t.kind === 'buy' ? 'buy' : g >= 0 ? 'gain' : 'loss'); }
   run('INSERT INTO play_trades(date,kind,symbol,name,currency,qty,price,fx,fees) VALUES(?,?,?,?,?,?,?,?,?)', [t.date, t.kind, t.symbol, t.name || t.symbol, t.currency, t.qty, t.price, t.fx, t.fees]);
   save(); closeSheet(); toast(`${t.kind === 'buy' ? 'Bought' : 'Sold'} ${fmtNum(t.qty)}${isMetal(t.symbol) ? ' oz ' + t.name : ' ' + t.symbol} (play money)`); render();
 }
@@ -6201,3 +6211,63 @@ function playHolding(sym) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'buy') playBuy(sym); else if (f === 'sell') playSell(sym); };
   });
 }
+
+/* ---- 1.47: music for the practice world: a sneaky, cartoonish spy-and-newsroom tune, made in the app (no files, no internet)
+   with the Web Audio API: a plucked walking bass, finger snaps, a vibraphone tune, a telegraph "news ticker" and a coin now and then.
+   Sound effects: a coin when you buy, a cash register when you sell at a gain, a sad trombone at a loss. On or off with the 🔊 button. */
+const PM = { ctx: null, master: null, on: false, timer: null, step: 0, next: 0, sec: 0 };
+const soundOn = () => getSetting('psound', '1') === '1';
+const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
+function pmCtx() {
+  if (!PM.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; PM.ctx = new AC(); PM.master = PM.ctx.createGain(); PM.master.gain.value = 0; PM.master.connect(PM.ctx.destination);
+    const n = PM.ctx.createBuffer(1, PM.ctx.sampleRate * 0.5, PM.ctx.sampleRate), d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; PM.noise = n; }
+  if (PM.ctx.state === 'suspended') PM.ctx.resume().catch(() => {});
+  return PM.ctx;
+}
+function pmTone(t, f, dur, type, vol, opts) {   /* one note: an oscillator through a filter, with a quick attack and a decay */
+  const c = PM.ctx, o = c.createOscillator(), g = c.createGain(), out = (opts && opts.out) || PM.master; o.type = type; o.frequency.setValueAtTime(f, t);
+  if (opts && opts.glide) o.frequency.exponentialRampToValueAtTime(opts.glide, t + dur);
+  let node = o; if (opts && opts.lp) { const fl = c.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.setValueAtTime(opts.lp, t); if (opts.lp2) fl.frequency.exponentialRampToValueAtTime(opts.lp2, t + dur); o.connect(fl); node = fl; }
+  node.connect(g); g.connect(out); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + ((opts && opts.att) || 0.005)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function pmNoise(t, dur, vol, type, f) {
+  const c = PM.ctx, s = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain(); s.buffer = PM.noise; fl.type = type; fl.frequency.value = f;
+  s.connect(fl); fl.connect(g); g.connect(PM.master); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); s.start(t); s.stop(t + dur + 0.02);
+}
+const PM_BASS = [[40, 0, 43, 0, 45, 46, 47, 0], [40, 0, 43, 0, 47, 46, 45, 0], [48, 0, 52, 0, 43, 44, 45, 0], [35, 0, 39, 0, 42, 0, 47, 0]];
+const PM_TUNE = [[76, 0, 79, 0, 78, 76, 0, 0], [74, 0, 76, 71, 0, 0, 0, 0], [72, 76, 79, 0, 83, 0, 81, 0], [79, 78, 0, 75, 0, 0, 0, 0]];
+const PM_TICK = [1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0];
+const PM_FORM = ['A', 'A', 'B', 'B', 'C', 'B', 'A', 'C'];   /* sections of four bars: sneaking, the tune, the news ticker */
+function pmSchedule() {
+  const c = PM.ctx, sd = 60 / 118 / 4;   /* a sixteenth note at 118 beats a minute */
+  while (PM.next < c.currentTime + 0.15) {
+    const st = PM.step, s16 = st % 16, bar = Math.floor(st / 16) % 4, sect = PM_FORM[Math.floor(st / 64) % PM_FORM.length];
+    const t = PM.next + (s16 % 4 === 2 ? sd * 0.3 : 0);   /* a little swing */
+    if (s16 % 2 === 0) { const m = PM_BASS[bar][s16 / 2]; if (m) pmTone(t, midiHz(m), 0.22, 'triangle', 0.5, { lp: 900 }); }
+    if (s16 === 4 || s16 === 12) pmNoise(t, 0.06, 0.35, 'bandpass', 2200);   /* finger snaps on 2 and 4 */
+    if (s16 % 4 === 2) pmNoise(t, 0.03, 0.06, 'highpass', 7000);
+    if (sect === 'B' && s16 % 2 === 0) { const m = PM_TUNE[bar][s16 / 2]; if (m) { pmTone(t, midiHz(m), 0.7, 'sine', 0.22); pmTone(t, midiHz(m) * 4, 0.25, 'sine', 0.04); } }
+    if (sect === 'C' && PM_TICK[s16]) pmTone(t, 1250, 0.045, 'square', 0.035, { lp: 3000 });
+    if (sect === 'C' && bar === 3 && s16 === 8) { pmTone(t, midiHz(55), 0.35, 'sawtooth', 0.12, { lp: 1400, lp2: 400 }); pmTone(t + 0.3, midiHz(54), 0.6, 'sawtooth', 0.12, { lp: 1400, lp2: 300 }); }   /* a little "wah-wah" */
+    if (st % 128 === 120) { pmTone(t, 1976, 0.12, 'square', 0.05, { lp: 5000 }); pmTone(t + 0.08, 2637, 0.35, 'square', 0.05, { lp: 5000 }); }   /* a coin */
+    PM.next += sd; PM.step++;
+  }
+}
+function musicStart() {
+  if (PM.on || !soundOn()) return; const c = pmCtx(); if (!c) return; PM.on = true; PM.step = 0; PM.next = c.currentTime + 0.1;
+  PM.master.gain.cancelScheduledValues(c.currentTime); PM.master.gain.setValueAtTime(PM.master.gain.value, c.currentTime); PM.master.gain.linearRampToValueAtTime(0.16, c.currentTime + 1.5);
+  PM.timer = setInterval(pmSchedule, 40); pmSchedule();
+}
+function musicStop() {
+  if (!PM.on) return; PM.on = false; clearInterval(PM.timer); const c = PM.ctx; if (!c) return;
+  PM.master.gain.cancelScheduledValues(c.currentTime); PM.master.gain.setValueAtTime(PM.master.gain.value, c.currentTime); PM.master.gain.linearRampToValueAtTime(0, c.currentTime + 0.4);
+}
+function playSfx(kind) {
+  if (!soundOn()) return; const c = pmCtx(); if (!c) return; const t = c.currentTime + 0.02, out = c.createGain(); out.gain.value = 0.25; out.connect(c.destination);
+  if (kind === 'buy') { pmTone(t, 1976, 0.1, 'square', 0.3, { lp: 6000, out }); pmTone(t + 0.07, 2637, 0.45, 'square', 0.3, { lp: 6000, out }); }
+  else if (kind === 'gain') { [72, 76, 79, 84].forEach((m, i) => pmTone(t + i * 0.07, midiHz(m), 0.25, 'square', 0.25, { lp: 5000, out })); pmTone(t + 0.3, 2637, 0.6, 'sine', 0.4, { out }); }
+  else if (kind === 'loss') { [[58, 0], [57, 0.35], [56, 0.7]].forEach(([m, d]) => pmTone(t + d, midiHz(m), 0.32, 'sawtooth', 0.35, { lp: 1200, lp2: 500, out })); pmTone(t + 1.05, midiHz(55), 0.9, 'sawtooth', 0.35, { lp: 1200, lp2: 250, glide: midiHz(54), out }); }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) musicStop(); else if (state.tab === 'play') musicStart(); });
+document.addEventListener('pointerdown', () => { if (PM.ctx && PM.ctx.state === 'suspended' && PM.on) PM.ctx.resume().catch(() => {}); }, true);
