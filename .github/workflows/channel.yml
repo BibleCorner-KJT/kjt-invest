@@ -36,8 +36,14 @@ jobs:
         run: |
           set -e
           flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak-builder --disable-rofiles-fuse --force-clean --default-branch=stable --arch=${{ matrix.arch }} \
-            --install-deps-from=flathub --repo=repo build today.knowingjesus.Invest.yml
+          # GitHub's build machines sometimes fail to update the toolkit ("Invalid cross-device link"): try up to 3 times
+          ok=0
+          for try in 1 2 3; do
+            if flatpak-builder --disable-rofiles-fuse --force-clean --default-branch=stable --arch=${{ matrix.arch }} \
+                 --install-deps-from=flathub --repo=repo build today.knowingjesus.Invest.yml; then ok=1; break; fi
+            echo "Build attempt $try failed; trying again"; sleep 20
+          done
+          [ "$ok" = 1 ]
           tar -cf repo-${{ matrix.arch }}.tar repo
       - uses: actions/upload-artifact@v4
         with:
