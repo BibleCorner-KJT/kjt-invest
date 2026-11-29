@@ -263,13 +263,25 @@ public class MainActivity extends Activity {
                 FileOutputStream out = new FileOutputStream(tmp); out.write(data); out.getFD().sync(); out.close();
                 if (!tmp.renameTo(f)) throw new Exception("could not write " + name); o.put("ok", true); }
             reply(id, o);
+        } else if ("httpGetB64".equals(cmd)) {
+            /* 1.41: a small picture (an investment's logo), as base64 */
+            String url = a.getString("url");
+            if (!url.startsWith("https://")) throw new Exception("only https");
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(15000); c.setReadTimeout(20000);
+            c.setRequestProperty("User-Agent", a.optString("ua", "Mozilla/5.0"));
+            int status = c.getResponseCode();
+            o.put("status", status);
+            if (status == 200) { byte[] b = readAll(c.getInputStream()); if (b.length <= 300000) { o.put("b64", Base64.encodeToString(b, Base64.NO_WRAP)); o.put("type", c.getContentType()); } }
+            c.disconnect();
+            reply(id, o);
         } else if ("httpGet".equals(cmd)) {
             String url = a.getString("url");
             if (!url.startsWith("https://")) throw new Exception("only https");
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/1.40"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/1.41"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();

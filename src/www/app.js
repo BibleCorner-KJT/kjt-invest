@@ -1,9 +1,9 @@
-/* KJT Finance 1.40 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.41 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.40';
+const APP_VERSION = '1.41';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -79,6 +79,7 @@ async function browserNative(id, cmd, a) {
     else if (cmd === 'copyText') { try { await navigator.clipboard.writeText(a.text); } catch (e) { } reply({ ok: true }); }
     else if (cmd === 'bioAvailable') reply({ available: false });
     else if (cmd === 'httpGet') { const r = await fetch(a.url); reply({ status: r.status, body: await r.text() }); }
+    else if (cmd === 'httpGetB64') { try { const r = await fetch(a.url); const b = new Uint8Array(await r.arrayBuffer()); reply(r.ok && b.length <= 300000 ? { status: r.status, b64: bytesToB64(b), type: r.headers.get('content-type') } : { status: r.status }); } catch (e) { reply({ status: 0 }); } }
     else if (cmd === 'fileWrite') { (window.__kept = window.__kept || {})[a.name] = a.b64; reply({ ok: true }); }   /* 1.39: test stand-in for the app's own files */
     else if (cmd === 'fileRead') { const v = (window.__kept || {})[a.name]; reply(v ? { b64: v } : {}); }
     else if (cmd === 'fileDelete') { if (window.__kept) delete window.__kept[a.name]; reply({ ok: true }); }
@@ -227,7 +228,7 @@ function prepareDb() { BALC = {};
   /* 1.38: investments (stocks, ETFs, funds) and their buys, sells and dividends */
   run(`CREATE TABLE IF NOT EXISTS investments (id INTEGER PRIMARY KEY, kind TEXT DEFAULT 'stock', symbol TEXT, name TEXT NOT NULL, exchange TEXT, currency TEXT,
     account TEXT DEFAULT 'nonreg', broker TEXT, notes TEXT, price REAL, price_date TEXT, created INTEGER, color TEXT)`);
-  for (const [col, ty] of [['color', 'TEXT'], ['principal', 'REAL'], ['rate', 'REAL'], ['start_date', 'TEXT'], ['maturity', 'TEXT'], ['comp', 'TEXT'], ['closed', 'INTEGER']])   /* 1.40: GICs and bonds */
+  for (const [col, ty] of [['color', 'TEXT'], ['principal', 'REAL'], ['rate', 'REAL'], ['start_date', 'TEXT'], ['maturity', 'TEXT'], ['comp', 'TEXT'], ['closed', 'INTEGER'], ['logo', 'TEXT']])   /* 1.40: GICs and bonds */
     if (!q('PRAGMA table_info(investments)').some(r => r.name === col)) run(`ALTER TABLE investments ADD COLUMN ${col} ${ty}`);
   run(`CREATE TABLE IF NOT EXISTS inv_trades (id INTEGER PRIMARY KEY, inv_id INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL,
     qty REAL DEFAULT 0, price REAL DEFAULT 0, fees REAL DEFAULT 0, amount REAL DEFAULT 0, note TEXT)`);
@@ -5588,6 +5589,7 @@ async function refreshStock(sym, now) {
   run('INSERT OR REPLACE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', ['S:' + sym, now.slice(0, 10), pk.price, 'app (daily)']);
   if (cur) run('UPDATE investments SET currency=? WHERE symbol=? AND (currency IS NULL OR currency=\'\')', [cur, sym]);
   if (r.yahoo && r.yahoo.exch) run('UPDATE investments SET exchange=? WHERE symbol=? AND (exchange IS NULL OR exchange=\'\')', [r.yahoo.exch, sym]);
+  await fetchLogo(sym);
   return true;
 }
 /* past prices, for net worth over time: once per symbol, five years of weekly closes */
@@ -5691,9 +5693,9 @@ function renderInvestments() {
   view().innerHTML = h;
 }
 function invRow(i, s2) {
-  if (s2.fixed) return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top"><span class="txn-date">${i.kind === 'gic' ? 'GIC' : 'Bond'} · ${+(i.rate || 0)}%${i.maturity ? ' · matures ' + fmtDate(i.maturity) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
+  if (s2.fixed) return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top">${invBadge(i)}<span class="txn-date">${i.kind === 'gic' ? 'GIC' : 'Bond'} · ${+(i.rate || 0)}%${i.maturity ? ' · matures ' + fmtDate(i.maturity) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
     <div class="txn-body"><div class="sub">${i.closed ? 'cashed' : i.broker ? esc(i.broker) : ''}</div><div class="r">${s2.qty ? `<div class="strongv">${money(s2.value, s2.c, { dec: 0 })}</div><div class="sub ${signCls(s2.gain)}">${s2.gain ? (s2.gain >= 0 ? '+' : '−') + money(Math.abs(s2.gain), s2.c, { dec: 0 }) : ''}</div>` : ''}</div></div></div>`;
-  return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top"><span class="txn-date">${esc(i.symbol || '')}${i.exchange ? ' · ' + esc(i.exchange) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
+  return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top">${invBadge(i)}<span class="txn-date">${esc(i.symbol || '')}${i.exchange ? ' · ' + esc(i.exchange) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
     <div class="txn-body"><div class="sub">${s2.qty > 0 ? `${fmtNum(s2.qty)} × ${s2.pr ? money(s2.pr.price, s2.c) : '—'}${s2.stale ? ' <span class="warn-t">(' + fmtDate(s2.pr.date) + ')</span>' : ''}` : 'sold' + (s2.realized ? ` · ${s2.realized >= 0 ? 'gain' : 'loss'} ${money(Math.abs(s2.realized), s2.c, { dec: 0 })}` : '')}</div>
       <div class="r">${s2.qty > 0 ? `<div class="strongv">${s2.value != null ? money(s2.value, s2.c, { dec: 0 }) : '—'}</div><div class="sub ${signCls(s2.gainPct)}">${s2.gainPct != null ? pct(s2.gainPct) : ''}</div>` : ''}</div></div></div>`;
 }
@@ -5702,7 +5704,7 @@ function renderInvestment(id) {
   if (i.kind === 'gic' || i.kind === 'bond') return renderFixed(i);
   setTitle(i.symbol || i.name, true);
   const s2 = invStats(i), c = s2.c, H = home(), tr = q('SELECT * FROM inv_trades WHERE inv_id=? ORDER BY date DESC, id DESC', [id]);
-  let h = `<div class="card"><div class="phead"><span class="pbadge">${SUBICON.invest()}</span><div><h3>${esc(i.name)}</h3><div class="sub">${esc([i.symbol, i.exchange, invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
+  let h = `<div class="card"><div class="phead">${invBadge(i, true)}<div><h3>${esc(i.name)}</h3><div class="sub">${esc([i.symbol, i.exchange, invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
     <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Price</div><div class="v">${s2.pr ? money(s2.pr.price, c) : '—'}</div>${s2.pr ? `<div class="sub${s2.stale ? ' warn-t' : ''}">${s2.pr.prev ? `<span class="${signCls(s2.pr.price - s2.pr.prev)}">${pct(s2.pr.price / s2.pr.prev - 1)}</span> · ` : ''}${fmtDate(s2.pr.date)} · ${esc(s2.pr.src || '')}</div>` : ''}</div>
       <div class="stat"><div class="k">You hold</div><div class="v">${fmtNum(s2.qty)}</div></div><div class="stat"><div class="k">Value</div><div class="v">${s2.value != null ? money(s2.value, c) : '—'}</div>${c !== H && s2.valueH != null ? `<div class="sub">${whole(s2.valueH, H)}</div>` : ''}</div></div>
     <div class="rows" style="margin-top:8px">
@@ -5842,7 +5844,7 @@ function renderFixed(i) {
   setTitle(i.kind === 'gic' ? 'GIC' : 'Bond', true);
   const s2 = invStats(i), c = s2.c, H = home(), mv = i.maturity ? fixedValue(i, i.maturity) : null, days = i.maturity ? dnum(i.maturity) - dnum(today()) : null;
   const incAll = fixedIncome(i, '0000', i.maturity || dstr(dnum(today()) + 3650)), incSum = Object.values(incAll).reduce((a, b) => a + b, 0);
-  view().innerHTML = `<div class="card"><div class="phead"><span class="pbadge">${SUBICON.invest()}</span><div><h3>${esc(i.name)}${i.closed ? ' <span class="badge">cashed</span>' : ''}</h3><div class="sub">${esc([i.kind === 'gic' ? 'GIC' : 'Bond', invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
+  view().innerHTML = `<div class="card"><div class="phead">${invBadge(i, true)}<div><h3>${esc(i.name)}${i.closed ? ' <span class="badge">cashed</span>' : ''}</h3><div class="sub">${esc([i.kind === 'gic' ? 'GIC' : 'Bond', invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
     <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Value today</div><div class="v">${s2.qty ? money(s2.value, c) : '—'}</div>${c !== H && s2.valueH != null ? `<div class="sub">${whole(s2.valueH, H)}</div>` : ''}</div>
       <div class="stat"><div class="k">${i.kind === 'gic' ? 'Rate' : 'Coupon'}</div><div class="v">${+(i.rate || 0)}%</div></div><div class="stat"><div class="k">Matures</div><div class="v">${i.maturity ? fmtDate(i.maturity) : '—'}</div>${days != null && days >= 0 ? `<div class="sub">in ${days} day${days === 1 ? '' : 's'}</div>` : ''}</div></div>
     <div class="rows" style="margin-top:8px">
@@ -5861,4 +5863,36 @@ function invCash(id) {
     <div class="btns"><button class="btn" data-f="save">Mark it cashed</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       run('UPDATE investments SET closed=1, price_date=? WHERE id=?', [formData(box).date || today(), id]); save(); closeSheet(); render(); }; });
+}
+
+/* ---- 1.41: a logo for each stock, ETF or fund, and its country's flag ----
+   The logo is downloaded once from public logo sources (only the ticker is sent) and kept in your data, so it shows
+   offline and on your other devices. The flag is worked out here, from the exchange or the currency. */
+const SUFFIX_CC = { TO: 'CA', V: 'CA', CN: 'CA', NE: 'CA', L: 'GB', IL: 'GB', DE: 'DE', F: 'DE', BE: 'DE', MU: 'DE', PA: 'FR', AS: 'NL', BR: 'BE', MI: 'IT', MC: 'ES', SW: 'CH', VI: 'AT', ST: 'SE', OL: 'NO', CO: 'DK', HE: 'FI', IR: 'IE', LS: 'PT', HK: 'HK', T: 'JP', AX: 'AU', NZ: 'NZ', NS: 'IN', BO: 'IN', KS: 'KR', KQ: 'KR', SS: 'CN', SZ: 'CN', TW: 'TW', SI: 'SG', SA: 'BR', MX: 'MX', JO: 'ZA', TA: 'IL' };
+const CUR_CC = { CAD: 'CA', USD: 'US', EUR: 'EU', GBP: 'GB', JPY: 'JP', CHF: 'CH', AUD: 'AU', NZD: 'NZ', HKD: 'HK', CNY: 'CN', INR: 'IN', KRW: 'KR', SGD: 'SG', SEK: 'SE', NOK: 'NO', DKK: 'DK', BRL: 'BR', MXN: 'MX', ZAR: 'ZA', ILS: 'IL', TWD: 'TW' };
+function invCountry(i) {
+  if (i.symbol && (!i.kind || i.kind === 'stock')) { const m = /\.([A-Z]{1,3})$/.exec(i.symbol.toUpperCase()); if (m) return SUFFIX_CC[m[1]] || CUR_CC[i.currency] || null; return 'US'; }
+  return CUR_CC[i.currency || home()] || null;
+}
+const flagOf = cc => cc ? String.fromCodePoint(...[...cc].map(ch => 0x1F1E6 + ch.charCodeAt(0) - 65)) : '';
+function invBadge(i, big) {
+  const cc = invCountry(i), fl = cc ? `<span class="iflag" title="${cc}">${flagOf(cc)}</span>` : '';
+  const letters = esc(((i.symbol || i.name || '?').replace(/\..*$/, '') || '?').slice(0, i.symbol ? 4 : 2).toUpperCase());
+  const inner = i.logo && /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/.test(i.logo) ? `<img src="${i.logo}" alt="">` : i.kind === 'gic' || i.kind === 'bond' ? `<b class="ifx">${i.kind === 'gic' ? 'GIC' : 'BOND'}</b>` : `<b>${letters}</b>`;
+  return `<span class="ilogo${big ? ' big' : ''}" style="--lc:${i.color || CAT_COLORS[(i.id || 0) % CAT_COLORS.length]}">${inner}${fl}</span>`;
+}
+function picType(b) {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) return 'png'; if (b[0] === 0xFF && b[1] === 0xD8) return 'jpeg';
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'gif'; if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45) return 'webp';
+  const head = String.fromCharCode(...b.slice(0, 200)).toLowerCase(); if (head.includes('<svg')) return 'svg+xml'; return null;
+}
+async function fetchLogo(sym, force) {
+  const rows = q('SELECT id, logo FROM investments WHERE symbol=?', [sym]); if (!rows.length || (!force && rows.every(r => r.logo))) return false;
+  const tried = getSetting('logo_try:' + sym, ''); if (!force && tried && dnum(today()) - dnum(tried) < 30) return false;   /* not found: ask again in a month */
+  const base = sym.replace(/\.[A-Z]{1,3}$/, ''), urls = [`https://financialmodelingprep.com/image-stock/${encodeURIComponent(sym)}.png`, `https://assets.parqet.com/logos/symbol/${encodeURIComponent(sym)}?format=png`];
+  if (base !== sym) urls.push(`https://financialmodelingprep.com/image-stock/${encodeURIComponent(base)}.png`);
+  for (const u of urls) { const r = await native('httpGetB64', { url: u }); if (!r || r.status !== 200 || !r.b64) continue;
+    const b = b64ToBytes(r.b64), t = picType(b); if (!t || b.length < 120) continue;
+    run('UPDATE investments SET logo=? WHERE symbol=?', ['data:image/' + t + ';base64,' + r.b64, sym]); return true; }
+  setSetting('logo_try:' + sym, today()); return false;
 }

@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '1.40'
+VERSION = '1.41'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -202,6 +202,24 @@ class Tracker:
                 self.reply(msg_id, {'ok': True})
             elif cmd in ('bioAvailable', 'bioEnable', 'bioUnlock', 'bioDisable'):
                 threading.Thread(target=self.bio, args=(msg_id, cmd, args), daemon=True).start()
+            elif cmd == 'httpGetB64':
+                # 1.41: a small picture (an investment's logo), as base64
+                url = args.get('url') or ''
+                if not url.startswith('https://'):
+                    raise ValueError('only https')
+                out = {}
+                try:
+                    req = urllib.request.Request(url, headers={'User-Agent': args.get('ua') or 'Mozilla/5.0'})
+                    with urllib.request.urlopen(req, timeout=20) as resp:
+                        data = resp.read(300001)
+                        out['status'] = resp.status
+                        if len(data) <= 300000:
+                            out['b64'] = base64.b64encode(data).decode(); out['type'] = resp.headers.get('Content-Type', '')
+                except urllib.error.HTTPError as e:
+                    out['status'] = e.code
+                except Exception:
+                    out['status'] = 0
+                self.reply(msg_id, out)
             elif cmd == 'httpGet':
                 threading.Thread(target=self.http_get, args=(msg_id, args.get('url', ''), args.get('ua')), daemon=True).start()
             elif cmd == 'exportDb':
