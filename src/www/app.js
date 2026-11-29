@@ -1,9 +1,9 @@
-/* KJT Finance 1.44 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.45 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.44';
+const APP_VERSION = '1.45';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -232,6 +232,9 @@ function prepareDb() { BALC = {};
     if (!q('PRAGMA table_info(investments)').some(r => r.name === col)) run(`ALTER TABLE investments ADD COLUMN ${col} ${ty}`);
   run(`CREATE TABLE IF NOT EXISTS inv_trades (id INTEGER PRIMARY KEY, inv_id INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL,
     qty REAL DEFAULT 0, price REAL DEFAULT 0, fees REAL DEFAULT 0, amount REAL DEFAULT 0, note TEXT)`);
+  /* 1.45: practice trades with play money (kept apart from real money) */
+  run(`CREATE TABLE IF NOT EXISTS play_trades (id INTEGER PRIMARY KEY, date TEXT NOT NULL, kind TEXT NOT NULL, symbol TEXT NOT NULL, name TEXT, currency TEXT,
+    qty REAL DEFAULT 0, price REAL DEFAULT 0, fx REAL DEFAULT 1, fees REAL DEFAULT 0)`);
   if (!q('PRAGMA table_info(prices)').some(r => r.name === 'prev')) run('ALTER TABLE prices ADD COLUMN prev REAL');
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
   if (+getSetting('schema', 1) < SCHEMA) setSetting('schema', SCHEMA);
@@ -859,7 +862,7 @@ const isAsset = t => ASECS.some(a => a[0] === t);
 function render() {
   navBefore(); PFROM = {}; BALC = {};
   if (isAsset(state.tab)) state.lastAsec = state.tab;
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab || (b.dataset.tab === 'assetsgroup' && isAsset(state.tab))));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab || (b.dataset.tab === 'assetsgroup' && (isAsset(state.tab) || state.tab === 'play'))));
   document.getElementById('settings').classList.toggle('on', state.tab === 'more');
   if (state.tab === 'overview') renderOverview();
   else if (state.tab === 'markets') renderMarkets();
@@ -873,6 +876,7 @@ function render() {
   else if (state.tab === 'money') renderMoney();
   else if (state.tab === 'recon') renderRecon(state.reconId);
   else if (state.tab === 'stewardship') renderStewardship();
+  else if (state.tab === 'play') renderPlay();
   else renderMore();
   const inDetail = state.propertyId && state.tab === 'property' || state.accountId && state.tab === 'accounts' || state.assetId && state.tab === 'assets' || state.loanId && state.tab === 'loans' || state.invId && state.tab === 'invest';
   if (isAsset(state.tab) && !inDetail) {
@@ -880,6 +884,7 @@ function render() {
     view().insertAdjacentHTML('afterbegin', `<div class="subnav">${ASECS.map(([k, l]) => subBtn(k, l, k === state.tab, 'data-asec')).join('')}</div>`);
   }
   { const pv = pageVerse(); if (pv) view().insertAdjacentHTML('beforeend', pv); }   /* 1.31 */
+  document.body.classList.toggle('playmode', state.tab === 'play');   /* 1.45: the practice world looks different */
   view().dataset.page = state.tab; searchSelects(view());   /* 1.22: each section of Assets has its own colour */
   enhanceView();
   settingsNav();
@@ -1395,7 +1400,7 @@ function niceTicks(min, max) {
 }
 function shortMoney(v, cur) {
   const a = Math.abs(v); const sym = money(0, cur, { dec: 0 }).replace(/[\d.,\s-]/g, '').replace(/^0/, '') || '';
-  return a >= 1e6 ? sym + (v / 1e6).toFixed(1) + 'M' : a >= 1e4 ? sym + Math.round(v / 1e3) + 'k' : money(v, cur, { dec: 0 });
+  return a >= 1e6 ? sym + (v / 1e6).toFixed(1) + 'M' : a >= 1e4 ? sym + (Math.round(v / 100) % 10 ? (v / 1e3).toFixed(1) : Math.round(v / 1e3)) + 'k' : money(v, cur, { dec: 0 });
 }
 function chartCard() {
   const M = mcur(); state.range = state.range || '1Y';
@@ -2306,6 +2311,7 @@ function goBack() {
   if (state.tab === 'assets' && state.assetId) { state.assetId = null; render(); return true; }
   if (state.tab === 'loans' && state.loanId) { state.loanId = null; render(); return true; }
   if (state.tab === 'invest' && state.invId) { state.invId = null; render(); return true; }
+  if (state.tab === 'play') { state.tab = 'invest'; render(); return true; }
   if (state.tab !== 'overview') { navRoot(); state.tab = 'overview'; render(); return true; }
   return false;
 }
@@ -2419,6 +2425,10 @@ view().addEventListener('click', e => {
     case 'print-menu': printMenu(); break;
     case 'giving-cats': givingCatsForm(); break;
     case 'add-inv': invTypeSheet(); break;
+    case 'play': state.tab = 'play'; render(); break;
+    case 'play-setup': playSetup(); break;
+    case 'play-buy': playBuy(); break;
+    case 'play-exit': state.tab = 'invest'; render(); break;
     case 'inv-edit': { const k = (q('SELECT kind FROM investments WHERE id=?', [state.invId])[0] || {}).kind; k === 'gic' || k === 'bond' ? fixedForm(k, state.invId) : invForm(state.invId); break; }
     case 'inv-cash': invCash(state.invId); break;
     case 'inv-buy': invTradeForm(state.invId, 'buy'); break;
@@ -4677,10 +4687,10 @@ function enhanceView() {
    The sync folder is any folder your devices share, for example with Syncthing: the app keeps one file there,
    "KJT Finance data.kjtf" (encrypted when you use a passcode), and merges the copies other devices write. */
 const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', 'other_assets', 'loans', 'investments', 'recurring', 'transactions',
-  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules'];
+  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades'];
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
-const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|csvmap:.*)$/;
+const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|play_.*|csvmap:.*)$/;
 function syncMeta() {
   run('CREATE TABLE IF NOT EXISTS sync_tomb (tbl TEXT NOT NULL, uid TEXT NOT NULL, mod INTEGER, PRIMARY KEY(tbl, uid))');
   run('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); run('DELETE FROM sync_busy');
@@ -4732,6 +4742,7 @@ const SYNC_SPEC = {
   payee_rules: { fk: { category_id: 'categories', to_account_id: 'accounts' }, nat: r => [r.pattern] },
   investments: { nat: r => [r.kind, low(r.symbol || r.name), r.account] },
   inv_trades: { fk: { inv_id: 'investments' }, nat: r => [r.inv_id, r.date, r.kind, r.qty, r.price, r.amount] },
+  play_trades: { nat: r => [r.date, r.kind, r.symbol, r.qty, r.price] },
 };
 const REQUIRED = { account_balances: 'account_id', transactions: 'account_id', recurring: 'account_id', rent_periods: 'property_id', property_items: 'property_id',
   property_values: 'property_id', property_years: 'property_id', asset_values: 'asset_id', loan_payments: 'loan_id', inv_trades: 'inv_id' };
@@ -5502,6 +5513,7 @@ function pageVerse() {
   else if (state.tab === 'accounts' && inDetail) { const a = q('SELECT type FROM accounts WHERE id=?', [state.accountId])[0]; if (a && a.type === 'credit') refs = ['Proverbs 22:7', 'Romans 13:8']; }
   else if (state.tab === 'money') refs = ['Deuteronomy 8:18', 'Proverbs 14:23'];
   else if (state.tab === 'invest') refs = INV_VERSES;
+  else if (state.tab === 'play') refs = PLAY_VERSES;
   if (!refs) return '';
   return `<div class="pverse">${verseHtml(refs[Math.floor(dnum(today())) % refs.length])}</div>`;
 }
@@ -5636,6 +5648,7 @@ async function stockHistory1(sym, rg, iv) {
 }
 async function updateStocks(now) {
   const syms = q("SELECT DISTINCT symbol FROM investments WHERE symbol IS NOT NULL AND symbol<>''").map(r => r.symbol); let n = 0;
+  if (playOn()) for (const x of [playCfg().bench, ...q('SELECT DISTINCT symbol FROM play_trades').map(r => r.symbol)]) if (!syms.includes(x) && !isMetal(x)) syms.push(x);   /* 1.45: practice */
   for (const s2 of syms) { if (await refreshStock(s2, now)) n++;
     if (q('SELECT COUNT(*) n FROM price_history WHERE symbol=? AND date>=?', ['S:' + s2, dstr(dnum(today()) - 40)])[0].n < 10) await stockHistory(s2); }   /* 1.44: daily closes too */
   if (n) { clearHist(); save('auto'); } return n;
@@ -5724,6 +5737,7 @@ function renderInvestments() {
     h += `<h2 class="sect" data-ftot="${esc(whole(tv, H))}">${invAcctName(k)}</h2><div class="card"><div class="txns" style="margin-top:0">${g.sort((a, b) => (b[1].valueH || 0) - (a[1].valueH || 0)).map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`; }
   if (!held.length) h += `<div class="card empty"><b>No investments yet</b><p class="sub">Stocks, ETFs and funds: find one by its symbol or name, say how many and what you paid. Prices come in by themselves.</p>${versesOn() ? verseHtml('Matthew 25:21') : ''}</div>`;
   h += `<button class="btn wide" data-act="add-inv">+ Add an investment</button>`;
+  h += `<button class="btn wide light" data-act="play">🎯 Practice with play money${playOn() ? '' : ' <span class="sub">· learn with real prices, no risk</span>'}</button>`;
   if (past.length) h += `<h2 class="sect" data-fdef="1">Sold or cashed <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
   view().innerHTML = h;
 }
@@ -5954,4 +5968,236 @@ function invChart(i, s2) {
     <div class="ie3" style="margin-top:6px"><div class="stat"><div class="k">${rg[0] === 'All' ? 'Since the first price' : 'Over ' + rg[0]}</div><div class="v ${signCls(ch)}">${pct(ch)}</div></div>
       <div class="stat"><div class="k">High</div><div class="v">${money(hi, s2.c)}</div></div><div class="stat"><div class="k">Low</div><div class="v">${money(lo, s2.c)}</div></div></div>
     <p class="sub" style="margin-bottom:0">Weekly closing prices, daily for the last year. ${two ? 'The second line is what you paid on average while you held it: above it you are up, below it down.' : ''}</p></div>`;
+}
+
+/* ---------------- 1.45: Practice with play money ----------------
+   A pretend portfolio with real prices and real costs, to learn and to build confidence before using real money.
+   Kept apart from your real money: never counted in net worth, reports, forecasts or the printout.
+   - Starting cash (default 10,000 in your home currency), a fee per buy or sell, and a % charged to change currency
+     when the investment trades in another currency (banks charge about 1.5% to 2.5%).
+   - Buy: say how much to spend; the app buys whole shares at the price (today's, or the close on an earlier day you pick).
+   - Sell: how many shares; average cost, as for real investments.
+   - Compared with putting all the starting cash in one broad index fund on the first day (less one fee). */
+const PLAY_VERSES = ['Luke 16:10', 'Proverbs 21:5', 'Luke 14:28', 'Proverbs 13:11'];
+const isMetal = sym => METALS.some(m => m.sym === sym), pkey = sym => isMetal(sym) ? sym : 'S:' + sym;   /* metals: the spot price, in US$ per troy ounce */
+function playOn() { return (getSetting('play_cash', '') || '') !== ''; }
+function playCfg() {
+  const H = home(), trs = q('SELECT MIN(date) d FROM play_trades')[0].d, b = getSetting('play_began', today());
+  return { cash: +getSetting('play_cash', 10000) || 0, fee: +getSetting('play_fee', 9.95) || 0, fxfee: +getSetting('play_fxfee', 1.5) || 0, metal: +getSetting('play_metal', 3) || 0,
+    bench: getSetting('play_bench', '') || (H === 'USD' ? 'VT' : 'XEQT.TO'), began: trs && trs < b ? trs : b };
+}
+/* a price: today's (live), or the closing price on or before a past day (not more than 10 days before) */
+function playPx(sym, date) {
+  const p = q('SELECT price, currency, updated FROM prices WHERE symbol=?', [pkey(sym)])[0], mc = isMetal(sym) ? 'USD' : null;
+  if ((!date || date >= today()) && p && p.price > 0) return { price: p.price, cur: mc || p.currency, date: (p.updated || '').slice(0, 10) };
+  const d = date || today(), r = q('SELECT date, price FROM price_history WHERE symbol=? AND date<=? ORDER BY date DESC LIMIT 1', [pkey(sym), d])[0];
+  if (!r || dnum(d) - dnum(r.date) > 10) return null;
+  return { price: r.price, cur: mc || (p && p.currency), date: r.date };
+}
+const playFx = (cur, d) => { const H = home(); if (!cur || cur === H) return 1; return (d && d < today() ? convOn(1, cur, H, d) : null) || conv(1, cur, H); };
+/* everything, in date order: cash and what you hold after each trade; the first impossible trade is returned as bad */
+function playSim(trs, upTo) {
+  const c = playCfg(), pos = {}; let cash = c.cash, real = 0, fees = 0, bad = null;
+  for (const t of trs) { if (upTo && t.date > upTo) break;
+    const p = pos[t.symbol] = pos[t.symbol] || { sym: t.symbol, name: t.name, cur: t.currency, qty: 0, cost: 0, real: 0, paid: 0 };
+    const gross = t.qty * t.price * t.fx;
+    if (t.kind === 'buy') { cash -= gross + t.fees; p.qty += t.qty; p.cost += gross + t.fees; p.paid += gross + t.fees; if (cash < -0.005 && !bad) bad = [t, 'cash']; }
+    else { if (t.qty > p.qty + 1e-9 && !bad) bad = [t, 'qty']; const n = Math.min(t.qty, p.qty), avg = p.qty ? p.cost / p.qty : 0, g = n * t.price * t.fx - t.fees - avg * n;
+      cash += n * t.price * t.fx - t.fees; p.cost -= avg * n; p.qty -= n; p.real += g; real += g; if (p.qty < 1e-9) { p.qty = 0; p.cost = 0; } }
+    fees += t.fees; }
+  return { cash, pos, real, fees, bad };
+}
+const playTrades = () => q('SELECT * FROM play_trades ORDER BY date, id');
+/* the value of the play portfolio on a day (or now) */
+function playValue(trs, d) {
+  const s = playSim(trs, d); let v = s.cash, missing = false;
+  for (const p of Object.values(s.pos)) { if (p.qty <= 0) continue; const px = playPx(p.sym, d), fx = px && playFx(px.cur || p.cur, d);
+    if (!px || !fx) { missing = true; v += p.cost; continue; } p.price = px.price; p.value = p.qty * px.price * fx; v += p.value; }
+  return { v, s, missing };
+}
+/* the same starting cash in the index fund on the first day, less one fee */
+function playBench(c, d) {
+  const p0 = playPx(c.bench, c.began), p1 = playPx(c.bench, d); if (!p0 || !p1) return null;
+  const f0 = playFx(p0.cur, c.began), f1 = playFx(p1.cur || p0.cur, d); if (!f0 || !f1) return null;
+  return (c.cash - c.fee) / (p0.price * f0) * p1.price * f1;
+}
+let playFetched = false;
+async function playRefresh(force) {
+  if (!playOn() || (playFetched && !force)) return; playFetched = true; const c = playCfg();
+  const syms = [...new Set([c.bench, ...q('SELECT DISTINCT symbol FROM play_trades').map(r => r.symbol)])].filter(x => !isMetal(x)); let n = 0;
+  for (const s2 of syms) { if (await refreshStock(s2)) n++; if (q('SELECT COUNT(*) n FROM price_history WHERE symbol=? AND date>=?', ['S:' + s2, dstr(dnum(today()) - 40)])[0].n < 10) await stockHistory(s2); }
+  if (n) { save('auto'); if (state.tab === 'play') render(); }
+}
+function renderPlay() {
+  setTitle(innerWidth < 520 ? 'Practice' : 'Practice world', true); const H = home();
+  const banner = `<div class="pbanner nomask"><span class="pb1">🎮</span><div>Practice world<small>Play money: nothing here touches your real money</small></div><button class="linkbtn" data-act="play-exit">Back to the real world</button></div>`;
+  if (!playOn()) {
+    view().innerHTML = banner + `<div class="card"><h3 style="margin-top:0">🎯 Practice with play money</h3>
+      <p>See how you would do with real money, without risking any. Buy and sell real stocks, ETFs and funds, and gold and silver, at their real prices, pay realistic fees, and watch how your choices do over the weeks and months.</p>
+      <ul class="plist"><li>Real prices, updated with ↻</li><li>Real costs: a fee per trade, and a charge to change currency</li><li>Try an earlier start date to see how you would have done</li><li>Compared with simply holding one broad index fund</li><li>Never mixed with your real money, totals or reports</li></ul>
+      <button class="btn wide" data-act="play-setup">Start with play money</button></div>`;
+    return; }
+  const c = playCfg(), trs = playTrades(), now = playValue(trs), s = now.s, gain = now.v - c.cash, days = Math.max(0, dnum(today()) - dnum(c.began));
+  const bv = playBench(c), held = Object.values(s.pos).filter(p => p.qty > 0).sort((a, b) => (b.value || 0) - (a.value || 0));
+  let h = banner + secSummary({ label: `Practice portfolio (play money, ${H})`, big: money(now.v, H), sub: [`Started with ${whole(c.cash, H)} on ${fmtDate(c.began)} · ${days} day${days === 1 ? '' : 's'} ago`],
+    stats: [['Cash', money(s.cash, H)], ['Up or down', (gain >= 0 ? '+' : '−') + money(Math.abs(gain), H), signCls(gain)], ['Change', pct(c.cash ? gain / c.cash : null), signCls(gain)]],
+    foot: [trs.length ? `<b>If this had been real money</b>, you would be ${gain >= 0 ? 'up' : 'down'} ${money(Math.abs(gain), H)}, after ${money(s.fees, H)} in fees${s.real ? ` including ${sgnW(s.real, H)} from sales` : ''}, before tax.` : 'Nothing bought yet: press <b>+ Buy</b> to make your first trade.',
+      now.missing ? '<span class="warn-t">A price is missing: press ↻ when online. It counts at what you paid until then.</span>' : ''] });
+  /* compared with the index */
+  if (trs.length) { const bp = bv != null ? bv / c.cash - 1 : null, yp = gain / c.cash, diff = bp != null ? yp - bp : null;
+    const verdict = diff == null ? `<p class="sub">The comparison comes in with the next price update (↻) when you are online.</p>`
+      : diff > 0.005 ? `<p class="up"><b>You are ahead of the index by ${(diff * 100).toFixed(1)} points.</b> Well done. Keep watching whether it lasts over months and years: that is the real test.</p>`
+      : diff < -0.005 ? `<p><b>The index is ahead by ${(-diff * 100).toFixed(1)} points.</b> That is normal: over the years most professional fund managers do no better than the index. Holding a broad index fund is a sound choice too.</p>`
+      : `<p><b>About even with the index.</b></p>`;
+    h += `<h2 class="sect">Compared with the index</h2><div class="card"><div class="ie3"><div class="stat"><div class="k">Your choices</div><div class="v ${signCls(yp)}">${pct(yp)}</div><div class="sub">${whole(now.v, H)}</div></div>
+      <div class="stat"><div class="k">All in ${esc(c.bench)}</div><div class="v ${signCls(bp)}">${pct(bp)}</div><div class="sub">${bv != null ? whole(bv, H) : '—'}</div></div>
+      <div class="stat"><div class="k">Difference</div><div class="v ${signCls(diff)}">${diff != null ? (diff >= 0 ? '+' : '−') + Math.abs(diff * 100).toFixed(1) + ' pts' : '—'}</div></div></div>${verdict}
+      ${playChart(c, trs)}</div>`;
+    /* best and worst */
+    const all = Object.values(s.pos).map(p => { const g = (p.value != null ? p.value - p.cost : 0) + p.real; return { p, g, r: p.paid ? g / p.paid : 0 }; }).sort((a, b) => b.r - a.r);
+    if (all.length > 1) { const b0 = all[0], w0 = all[all.length - 1];
+      h += `<div class="card"><div class="rows"><div class="row"><span class="k">Best choice</span><span class="v ${signCls(b0.g)}">${esc(isMetal(b0.p.sym) ? b0.p.name : b0.p.sym)} · ${pct(b0.r)} (${sgnW(b0.g, H)})</span></div>
+        <div class="row"><span class="k">Weakest choice</span><span class="v ${signCls(w0.g)}">${esc(isMetal(w0.p.sym) ? w0.p.name : w0.p.sym)} · ${pct(w0.r)} (${sgnW(w0.g, H)})</span></div></div></div>`; } }
+  h += `<h2 class="sect" data-ftot="${esc(whole(now.v - s.cash, H))}">What you hold</h2><div class="card">${held.length ? `<div class="txns" style="margin-top:0">${held.map(p => { const g = p.value != null ? p.value - p.cost : null;
+    return `<div class="txn" data-play="${esc(p.sym)}"><div class="txn-top"><span class="txn-date">${isMetal(p.sym) ? 'metal' : p.name && p.name !== p.sym ? esc(p.sym) : ''}</span><span class="txn-desc">${esc(p.name || p.sym)}</span></div>
+      <div class="txn-body"><div class="sub">${fmtNum(p.qty)}${isMetal(p.sym) ? ' oz' : ''} × ${p.price != null ? money(p.price, p.cur || H) : '—'}</div><div class="r"><div class="strongv">${p.value != null ? money(p.value, H, { dec: 0 }) : '—'}</div><div class="sub ${signCls(g)}">${g != null && p.cost ? pct(g / p.cost) : ''}</div></div></div></div>`; }).join('')}</div>` : '<p class="sub">Nothing yet.</p>'}
+    <div class="btns"><button class="btn" data-act="play-buy">+ Buy</button></div></div>`;
+  if (trs.length) h += `<h2 class="sect" data-fdef="1">Trades <span class="sub">${trs.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${trs.slice().reverse().map(t => `<div class="txn${t.kind === 'sell' ? ' inc' : ''}" data-ptr="${t.id}"><div class="txn-top"><span class="txn-date">${fmtDate(t.date)}</span><span class="txn-desc">${t.kind === 'buy' ? 'Bought' : 'Sold'} ${fmtNum(t.qty)}${isMetal(t.symbol) ? ' oz ' + esc(t.name) : ' ' + esc(t.symbol)}</span></div>
+    <div class="txn-body"><div class="sub">@ ${money(t.price, t.currency || H)}${t.fees ? ' · fees ' + money(t.fees, H) : ''}</div><div class="r"><div class="strongv">${money(t.qty * t.price * t.fx + (t.kind === 'buy' ? 1 : -1) * t.fees, H)}</div></div></div></div>`).join('')}</div></div>`;
+  h += `<button class="btn wide light" data-act="play-setup">Settings, or start over</button>
+    <p class="sub">Play money only: never counted in your net worth, reports or printout. Costs used: ${money(c.fee, H)} per trade${c.fxfee ? `, ${c.fxfee}% to change currency` : ''}${c.metal ? `, metals ${c.metal}% over the spot price to buy and under it to sell` : ''}. Index: ${esc(c.bench)}. Taxes are not counted. Tap a trade to take it back.</p>`;
+  view().innerHTML = h; bindChart();
+  view().querySelectorAll('[data-play]').forEach(el => el.onclick = () => playHolding(el.dataset.play));
+  view().querySelectorAll('[data-ptr]').forEach(el => el.onclick = () => playDelTrade(+el.dataset.ptr));
+  playRefresh();
+}
+function playChart(c, trs) {
+  const span = dnum(today()) - dnum(c.began); if (span < 3) return '';
+  const step = Math.max(1, Math.round(span / 120)), pts = [];
+  for (let d = dnum(c.began); d <= dnum(today()); d += step) { const ds = dstr(d); pts.push([ds, playValue(trs, ds).v, playBench(c, ds)]); }
+  if (pts[pts.length - 1][0] !== today()) pts.push([today(), playValue(trs).v, playBench(c)]);
+  return lineChart('play', pts, pts.some(p => p[2] != null), home(), span <= 183, ['Your choices', 'All in ' + c.bench], { dec: 0 });
+}
+function playSetup() {
+  const on = playOn(), c = playCfg(), H = home();
+  openSheet(`<h2>${on ? 'Practice settings' : 'Practice with play money'}</h2>
+    <div class="f2">${field('cash', `Play money to start with (${H})`, fmtNum(c.cash), 'inputmode="decimal"')}${field('began', 'Start date', on ? c.began : today(), `type="date" max="${today()}" min="${dstr(dnum(today()) - 1820)}"`)}</div>
+    <p class="hint">Pick an earlier start date to see how you would have done, buying at the prices of that time.</p>
+    <div class="f2">${field('fee', `Fee per buy or sell (${H})`, fmtNum(c.fee), 'inputmode="decimal"')}${field('fxfee', 'Charge to change currency (%)', fmtNum(c.fxfee), 'inputmode="decimal"')}</div>
+    <p class="hint">Banks charge about $9.95 per trade and 1.5% to 2.5% to change currency; some online brokers charge $0 per trade.</p>
+    ${field('metal', 'Precious metals: dealer margin over and under the spot price (%)', fmtNum(c.metal), 'inputmode="decimal"')}
+    <p class="hint">Dealers sell coins and bars a few percent above the spot price and buy them back a little below it.</p>
+    ${field('bench', 'Compare with this index fund (symbol)', c.bench, 'autocomplete="off"')}
+    <p class="hint">${H === 'USD' ? 'VT holds the whole world\'s stock market; VOO or SPY the 500 largest US companies.' : 'XEQT.TO holds the whole world\'s stock market; VFV.TO the 500 largest US companies; XIC.TO the Canadian market.'}</p>
+    <div class="btns"><button class="btn" data-f="save">${on ? 'Save' : 'Start'}</button><button class="btn light" data-f="cancel">Cancel</button></div>
+    ${on ? '<div class="btns"><button class="btn danger" data-f="reset">Start over</button><button class="btn light" data-f="stop">Stop practising</button></div>' : ''}`, box => {
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'reset' || f === 'stop') { if (!await ask(f === 'reset' ? 'Start over? All practice trades are removed. Your real money is not touched.' : 'Stop practising? All practice trades and settings are removed. Your real money is not touched.', f === 'reset' ? 'Remove and start over' : 'Remove')) return;
+        run('DELETE FROM play_trades'); if (f === 'stop') { for (const k of ['play_cash', 'play_began']) setSetting(k, ''); save(); closeSheet(); render(); return; }
+        setSetting('play_began', today()); save(); closeSheet(); render(); return; }
+      const d = formData(box), cash = num(d.cash), fee = num(d.fee || '0'), fxf = num(d.fxfee || '0'), mg = num(d.metal || '0'), bench = (d.bench || '').trim().toUpperCase();
+      if (!(cash > 0)) return bad('How much play money to start with?'); if (!(fee >= 0) || !(fxf >= 0) || fxf > 10 || !(mg >= 0) || mg > 20) return bad('Check the fees.');
+      if (!bench) return bad('Which index fund to compare with?');
+      const first = q('SELECT MIN(date) d FROM play_trades')[0].d; if (first && d.began > first) return bad(`You have trades from ${fmtDate(first)}: the start date can't be later.`);
+      const old = [getSetting('play_cash', ''), getSetting('play_began', '')];
+      setSetting('play_cash', cash); setSetting('play_began', d.began || today()); setSetting('play_fee', fee); setSetting('play_fxfee', fxf); setSetting('play_metal', mg); setSetting('play_bench', bench);
+      if (playSim(playTrades()).bad) { setSetting('play_cash', old[0]); setSetting('play_began', old[1]); return bad('Your trades cost more than that: start with more play money.'); }
+      save(); closeSheet(); playFetched = false; state.tab = 'play'; render(); };
+  });
+}
+/* buy: find it, how much to spend, and (optional) an earlier day */
+function playBuy(sym0) {
+  const c = playCfg(), H = home(); let pick = sym0 ? { symbol: sym0, name: (q('SELECT name FROM play_trades WHERE symbol=? LIMIT 1', [sym0])[0] || {}).name || sym0 } : null, plan = null;
+  if (sym0 && isMetal(sym0)) pick.name = METALS.find(m => m.sym === sym0).name;
+  const cashNow = playSim(playTrades()).cash, noTrades = !q('SELECT 1 FROM play_trades LIMIT 1').length;
+  openSheet(`<h2>${sym0 ? 'Buy more ' + esc(sym0) : 'Buy (play money)'}</h2>
+    ${sym0 ? '' : `<label class="f"><span>Find it: symbol or name</span><div class="srow"><input name="find" autocomplete="off" placeholder="e.g. XEQT, VFV, Apple, Shopify"><button class="btn light" data-f="find" type="button">Search</button></div></label><div class="ires"></div>
+    <p class="hint" style="margin-bottom:4px">Or precious metals, at today's price:</p><div class="segs fcsegs small">${METALS.map(m => `<button type="button" class="seg" data-metal-pick="${m.sym}">${m.name}</button>`).join('')}</div>`}
+    <div class="ipicked"${sym0 ? '' : ' hidden'}>
+      <div class="f2">${field('amt', `How much to spend (${H})`, '', 'inputmode="decimal"')}${field('date', 'Day', noTrades && c.began < today() ? c.began : today(), `type="date" max="${today()}" min="${c.began}"`)}</div>
+      <p class="hint">Cash you have: ${money(cashNow, H)}${c.began < today() ? '. An earlier day buys at that day\'s closing price.' : ''}</p>
+      <div class="pprev card" style="margin:8px 0"><p class="sub">Enter an amount.</p></div>
+      <div class="btns"><button class="btn" data-f="save">Buy</button><button class="btn light" data-f="cancel">Cancel</button></div></div>
+    ${sym0 ? '' : '<div class="btns iclose"><button class="btn light" data-f="cancel">Cancel</button></div>'}`, box => {
+    const prev = box.querySelector('.pprev');
+    const calc = async () => { plan = null; if (!pick) return; const d = formData(box), amt = num(d.amt), day = d.date || today();
+      if (!(amt > 0)) { prev.innerHTML = '<p class="sub">Enter an amount.</p>'; return; }
+      let px = playPx(pick.symbol, day);
+      if (!px) { prev.innerHTML = '<p class="sub">Getting the price…</p>'; if (day >= today()) await refreshStock(pick.symbol); else await stockHistory(pick.symbol); px = playPx(pick.symbol, day); }
+      if (!px) { prev.innerHTML = '<p class="sub warn-t">No price for that day. Try another day, or when you are online.</p>'; return; }
+      const cur = px.cur || H, fx0 = playFx(cur, day); if (!fx0) { prev.innerHTML = '<p class="sub warn-t">No exchange rate yet: press ↻ when online.</p>'; return; }
+      if (isMetal(pick.symbol)) { const per = px.price * fx0, n = Math.floor(amt / (per * (1 + c.metal / 100)) * 100) / 100;
+        if (n < 0.01) { prev.innerHTML = '<p class="sub warn-t">Not enough for 0.01 oz.</p>'; return; }
+        const gross = n * per, mg = gross * c.metal / 100; plan = { date: today(), symbol: pick.symbol, name: pick.name, currency: 'USD', qty: n, price: px.price, fx: fx0, fees: mg };
+        prev.innerHTML = `<p style="margin:0"><b>${fmtNum(n)} oz</b> of ${esc(pick.name)} × ${money(per, H)} (spot) = ${money(gross, H)}</p><p class="sub" style="margin:4px 0 0">+ dealer margin ${money(mg, H)} = <b>${money(gross + mg, H)}</b>${gross + mg > cashNow + 0.005 ? ' <span class="warn-t">· more than your cash</span>' : ''}</p>`; return; }
+      const fx = cur === H ? 1 : fx0 * (1 + c.fxfee / 100), n = Math.floor((amt - c.fee) / (px.price * fx) + 1e-9);
+      if (n < 1) { prev.innerHTML = `<p class="sub warn-t">Not enough for one share: one costs ${money(px.price * fx + c.fee, H)} with the fee.</p>`; return; }
+      const gross = n * px.price * fx0, fxc = n * px.price * (fx - fx0), tot = gross + fxc + c.fee;
+      plan = { date: day, symbol: pick.symbol, name: pick.name, currency: cur, qty: n, price: px.price, fx: fx0, fees: c.fee + fxc };
+      prev.innerHTML = `<p style="margin:0"><b>${n} share${n > 1 ? 's' : ''}</b> × ${money(px.price, cur)}${px.date < day ? ` <span class="sub">(close of ${fmtDate(px.date)})</span>` : ''} = ${money(gross, H)}</p>
+        <p class="sub" style="margin:4px 0 0">+ fee ${money(c.fee, H)}${fxc ? ` + currency ${money(fxc, H)}` : ''} = <b>${money(tot, H)}</b>${tot > cashNow + 0.005 ? ' <span class="warn-t">· more than your cash</span>' : ''}</p>`; };
+    const showPicked = p => { pick = p; box.querySelector('.ipicked').hidden = false; const ic = box.querySelector('.iclose'); if (ic) ic.hidden = true;
+      const dl = box.querySelector('[name=date]').closest('label'); if (isMetal(p.symbol)) { box.querySelector('[name=date]').value = today(); dl.hidden = true; } else dl.hidden = false;
+      box.querySelector('[name=amt]').focus(); calc(); };
+    const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const res = box.querySelector('.ires'); res.innerHTML = '<p class="sub">Searching…</p>';
+      const r = await stockSearch(v); if (r == null) { res.innerHTML = '<p class="sub warn-t">No connection. Try again when you are online.</p>'; return; }
+      res.innerHTML = r.length ? `<div class="ilist">${r.map((x, k) => `<button type="button" class="ipick" data-k="${k}"><b>${esc(x.symbol)}</b> <span>${esc(x.name)}</span><small>${esc(x.type)} · ${esc(x.exch)}</small></button>`).join('')}</div>` : '<p class="sub">Nothing found. Try the symbol.</p>';
+      res.querySelectorAll('.ipick').forEach(bn => bn.onclick = () => { const x = r[+bn.dataset.k]; res.innerHTML = `<p class="sub">Chosen: <b>${esc(x.symbol)}</b> · ${esc(x.name)}</p>`; showPicked(x); }); };
+    const fi = box.querySelector('[name=find]'); if (fi) { fi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } }); setTimeout(() => fi.focus(), 50); }
+    let tmr; box.addEventListener('input', e => { if (e.target.name === 'amt' || e.target.name === 'date') { clearTimeout(tmr); tmr = setTimeout(calc, 300); } });
+    if (sym0) { if (isMetal(sym0)) { box.querySelector('[name=date]').value = today(); box.querySelector('[name=date]').closest('label').hidden = true; } setTimeout(() => box.querySelector('[name=amt]').focus(), 50); }
+    box.onclick = async e => { const mp = e.target.dataset.metalPick; if (mp) { box.querySelectorAll('[data-metal-pick]').forEach(x => x.classList.toggle('on', x === e.target)); return showPicked({ symbol: mp, name: METALS.find(m => m.sym === mp).name }); }
+      const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); if (f === 'find') return find();
+      if (f === 'save') { await calc(); if (!plan) return bad('Check the amount and the day.'); playAdd(Object.assign({ kind: 'buy' }, plan)); } };
+  });
+}
+function playSell(sym) {
+  const H = home(), c = playCfg(), p = playSim(playTrades()).pos[sym]; if (!p || p.qty <= 0) return; let plan = null;
+  const mt = isMetal(sym);
+  openSheet(`<h2>Sell ${esc(mt ? p.name : sym)} (play money)</h2>
+    <div class="f2">${field('qty', `How many${mt ? ' ounces' : ''} (you hold ${fmtNum(p.qty)})`, fmtNum(p.qty), 'inputmode="decimal"')}${mt ? '' : field('date', 'Day', today(), `type="date" max="${today()}" min="${c.began}"`)}</div>
+    <div class="pprev card" style="margin:8px 0"></div>
+    <div class="btns"><button class="btn" data-f="save">Sell</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    const prev = box.querySelector('.pprev');
+    const calc = async () => { plan = null; const d = formData(box), n = num(d.qty), day = d.date || today();
+      if (!(n > 0) || (!mt && Math.round(n) !== n)) { prev.innerHTML = `<p class="sub">How many ${mt ? 'ounces' : 'whole shares'}?</p>`; return; }
+      let px = playPx(sym, day); if (!px) { prev.innerHTML = '<p class="sub">Getting the price…</p>'; if (day >= today()) await refreshStock(sym); else await stockHistory(sym); px = playPx(sym, day); }
+      if (!px) { prev.innerHTML = '<p class="sub warn-t">No price for that day. Try another day, or when you are online.</p>'; return; }
+      const cur = px.cur || p.cur || H, fx0 = playFx(cur, day); if (!fx0) { prev.innerHTML = '<p class="sub warn-t">No exchange rate yet: press ↻ when online.</p>'; return; }
+      const gross = n * px.price * fx0, fxc = mt ? gross * c.metal / 100 : cur === H ? 0 : gross * c.fxfee / 100, fee = mt ? 0 : c.fee, avg = p.cost / p.qty, net = gross - fxc - fee, g = net - avg * Math.min(n, p.qty);
+      plan = { date: day, symbol: sym, name: p.name, currency: cur, qty: n, price: px.price, fx: fx0, fees: fee + fxc };
+      if (mt) { prev.innerHTML = `<p style="margin:0">${fmtNum(n)} oz × ${money(px.price * fx0, H)} (spot) = ${money(gross, H)}</p><p class="sub" style="margin:4px 0 0">− dealer margin ${money(fxc, H)} = <b>${money(net, H)}</b> · <span class="${signCls(g)}">${g >= 0 ? 'gain' : 'loss'} ${money(Math.abs(g), H)}</span></p>`; return; }
+      prev.innerHTML = `<p style="margin:0">${n} × ${money(px.price, cur)}${px.date < day ? ` <span class="sub">(close of ${fmtDate(px.date)})</span>` : ''} = ${money(gross, H)}</p>
+        <p class="sub" style="margin:4px 0 0">− fee ${money(c.fee, H)}${fxc ? ` − currency ${money(fxc, H)}` : ''} = <b>${money(net, H)}</b> · <span class="${signCls(g)}">${g >= 0 ? 'gain' : 'loss'} ${money(Math.abs(g), H)}</span></p>`; };
+    let tmr; box.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(calc, 300); }); calc();
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'save') { await calc(); if (!plan) return bad('Check how many and the day.'); playAdd(Object.assign({ kind: 'sell' }, plan)); } };
+  });
+}
+function playAdd(t) {
+  const trs = playTrades().concat([Object.assign({ id: 1e12 }, t)]).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id), r = playSim(trs).bad;
+  if (r) return bad(r[1] === 'cash' ? `Not enough play cash${r[0].date < today() ? ' on ' + fmtDate(r[0].date) : ''} for that.` : `You did not hold that many on ${fmtDate(r[0].date)}.`);
+  run('INSERT INTO play_trades(date,kind,symbol,name,currency,qty,price,fx,fees) VALUES(?,?,?,?,?,?,?,?,?)', [t.date, t.kind, t.symbol, t.name || t.symbol, t.currency, t.qty, t.price, t.fx, t.fees]);
+  save(); closeSheet(); toast(`${t.kind === 'buy' ? 'Bought' : 'Sold'} ${fmtNum(t.qty)}${isMetal(t.symbol) ? ' oz ' + t.name : ' ' + t.symbol} (play money)`); render();
+}
+async function playDelTrade(id) {
+  const t = q('SELECT * FROM play_trades WHERE id=?', [id])[0]; if (!t) return;
+  if (!await ask(`Take back this practice trade: ${t.kind === 'buy' ? 'bought' : 'sold'} ${fmtNum(t.qty)} ${t.symbol} on ${fmtDate(t.date)}?`, 'Remove')) return;
+  if (playSim(playTrades().filter(x => x.id !== id)).bad) return bad('Take back the later sales of it first.');
+  run('DELETE FROM play_trades WHERE id=?', [id]); save(); render();
+}
+function playHolding(sym) {
+  const H = home(), s = playValue(playTrades()).s, p = s.pos[sym]; if (!p) return;
+  const g = p.value != null ? p.value - p.cost : null;
+  openSheet(`<h2>${esc(isMetal(sym) ? p.name : sym)} <span class="sub">play money</span></h2><p class="sub" style="margin-top:-6px">${esc(p.name || '')}</p>
+    <div class="rows"><div class="row"><span class="k">You hold</span><span class="v">${fmtNum(p.qty)}${isMetal(sym) ? ' oz' : ''}</span></div>
+      <div class="row"><span class="k">Price now${isMetal(sym) ? ' (spot, per oz)' : ''}</span><span class="v">${p.price != null ? money(p.price, p.cur || H) : '—'}</span></div>
+      <div class="row"><span class="k">Value</span><span class="v">${p.value != null ? money(p.value, H) : '—'}</span></div>
+      <div class="row"><span class="k">What it cost (average, with fees)</span><span class="v">${money(p.cost, H)}</span></div>
+      ${g != null ? `<div class="row strong"><span class="k">Up or down</span><span class="v ${signCls(g)}">${g >= 0 ? '+' : '−'}${money(Math.abs(g), H)} (${pct(p.cost ? g / p.cost : null)})</span></div>` : ''}
+      ${p.real ? `<div class="row"><span class="k">From sales</span><span class="v ${signCls(p.real)}">${sgnW(p.real, H)}</span></div>` : ''}</div>
+    <div class="btns"><button class="btn" data-f="buy">+ Buy more</button><button class="btn light" data-f="sell">Sell</button></div>
+    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'buy') playBuy(sym); else if (f === 'sell') playSell(sym); };
+  });
 }

@@ -833,3 +833,32 @@ main#view > h2.sect .sub { color: var(--muted); }
 .txn-top .ilogo { align-self: center; }
 /* 1.43: full-width buttons straight on the page are blocks, so they line up with the page column on wide screens */
 main#view > .btn.wide { display: flex; margin-top: 8px; margin-bottom: 8px; }
+/* 1.45: practice with play money */
+.plist { margin: 6px 0 12px; padding-left: 20px; line-height: 1.6; }
+.pprev p { margin: 0; }
+body:has(#sheet:not([hidden])) #undo, body:has(#sheet:not([hidden])) #redo { visibility: hidden; }
+/* 1.45: the practice world looks different from the real one: a playful sky, coins and stars, a teal header and a banner */
+body.playmode { --head: linear-gradient(100deg, #0d6e6e, #1f8f6a 55%, #c08a12); --head-ink: #fff;
+  background-color: #e6f6f1;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg opacity='.16'%3E%3Ccircle cx='28' cy='30' r='11' fill='%23e0a100'/%3E%3Ccircle cx='28' cy='30' r='7' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M128 22l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z' fill='%231f8f6a'/%3E%3Ccircle cx='150' cy='120' r='8' fill='%23e0a100'/%3E%3Cpath d='M40 128l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z' fill='%23d45a8a'/%3E%3Cpath d='M86 82h16M94 74v16' stroke='%230d6e6e' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='100' cy='160' r='4' fill='%234a7fd1'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(circle at 10% 0%, #fff6d8 0, transparent 45%), radial-gradient(circle at 100% 100%, #d7ecff 0, transparent 50%);
+  background-attachment: fixed; }
+body.playmode header#top { background: var(--head); }
+body.playmode main#view { background: transparent; }
+body.playmode .card { border: 1.5px dashed #1f8f6a55; box-shadow: 0 3px 0 #1f8f6a22; }
+body.playmode .sheet-box { border-top: 5px solid #1f8f6a; background-image: linear-gradient(#e6f6f1, var(--card) 70px); }
+.pbanner { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 14px; border-radius: 14px; color: #fff; font-weight: 650;
+  background: linear-gradient(100deg, #0d6e6e, #1f8f6a 60%, #c08a12); box-shadow: 0 3px 0 #0b4f4f55; }
+.pbanner .pb1 { font-size: 1.6rem; line-height: 1; }
+.pbanner small { display: block; font-weight: 450; opacity: .9; }
+.pbanner .linkbtn { margin-left: auto; color: #fff; text-decoration: underline; background: none; border: 0; font: inherit; font-size: .88rem; cursor: pointer; white-space: nowrap; }
+:root[data-mode="dark"] body.playmode { background-color: #0c2420; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg opacity='.22'%3E%3Ccircle cx='28' cy='30' r='11' fill='%23e0a100'/%3E%3Cpath d='M128 22l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z' fill='%233fbf8f'/%3E%3Ccircle cx='150' cy='120' r='8' fill='%23e0a100'/%3E%3Cpath d='M40 128l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z' fill='%23d45a8a'/%3E%3C/g%3E%3C/svg%3E"); }
+:root[data-mode="dark"] body.playmode .sheet-box { background-image: linear-gradient(#123a33, var(--card) 70px); }
+#view[data-page="play"] { --tc: #1f8f6a; --bg: #e6f6f1; }
+:root[data-mode="dark"] #view[data-page="play"] { --bg: #0c2420; }
+@media (max-width: 520px) { .pbanner { flex-wrap: wrap; } .pbanner .linkbtn { margin-left: 38px; padding: 0; } }
+.pbanner > div { flex: 1 1 0; min-width: 0; }
+@media (max-width: 520px) { .pbanner .linkbtn { flex-basis: 100%; text-align: left; margin-left: 38px; } }
+body.playmode .btn:not(.light):not(.danger) { background: #1f8f6a; color: #fff; }
+body.playmode .seg.on { background: #1f8f6a; color: #fff; }
