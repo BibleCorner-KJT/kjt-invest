@@ -813,3 +813,13 @@ main#view > h2.sect:first-child { margin-top: -14px; }
 .ipick small { grid-column: 1 / -1; color: var(--muted); }
 details summary { cursor: pointer; color: var(--muted); font-weight: 650; margin: 6px 0 8px; }
 @media (max-width: 459px) { .subnav:has(> button:nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* 1.39: coloured section headers: each page's own colour (Assets pages), the theme colour elsewhere */
+main#view > h2.sect { color: color-mix(in srgb, var(--tc, var(--brand)) 78%, var(--ink)); background: linear-gradient(90deg, color-mix(in srgb, var(--tc, var(--brand)) 11%, var(--bg)), var(--bg) 70%); border-radius: 10px; }
+main#view > h2.sect::before { background: var(--tc, var(--brand)); }
+:root[data-mode="dark"] main#view > h2.sect { color: color-mix(in srgb, var(--tc, var(--brand)) 55%, #fff); background: linear-gradient(90deg, color-mix(in srgb, var(--tc, var(--brand)) 22%, var(--bg)), var(--bg) 70%); }
+main#view > h2.sect .sub { color: var(--muted); }
+/* your own colour on an account, investment, loan or other asset */
+.icol { box-shadow: inset 4px 0 0 var(--ic); }
+.arowx.icol { padding-left: 10px; border-radius: 8px; }
+.choice { margin: 10px 0 4px; } .choice .btn { width: 100%; } .choice .sub { margin: 4px 2px 0; }
+.frise { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; } .frise input { width: 70px; }

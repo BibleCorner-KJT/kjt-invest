@@ -245,13 +245,31 @@ public class MainActivity extends Activity {
             if (!tmp.renameTo(dbFile)) throw new Exception("could not write the database");
             o.put("ok", true);
             reply(id, o);
+        } else if ("fileWrite".equals(cmd) || "fileRead".equals(cmd) || "fileList".equals(cmd) || "fileDelete".equals(cmd)) {
+            /* 1.39: the app's own extra files (other databases, undo steps), in a folder of their own */
+            File dir = new File(getFilesDir(), "kept"); if (!dir.exists()) dir.mkdirs();
+            if ("fileList".equals(cmd)) {
+                org.json.JSONArray arr = new org.json.JSONArray(); String pre = a.optString("prefix", "");
+                File[] fs = dir.listFiles(); if (fs != null) for (File f : fs) if (f.getName().startsWith(pre) && !f.getName().endsWith(".tmp")) {
+                    JSONObject e = new JSONObject(); e.put("name", f.getName()); e.put("size", f.length()); e.put("mtime", f.lastModified()); arr.put(e); }
+                o.put("files", arr); reply(id, o); return;
+            }
+            String name = a.getString("name");
+            if (!name.matches("[A-Za-z0-9._-]{1,80}") || name.startsWith(".")) throw new Exception("bad file name");
+            File f = new File(dir, name);
+            if ("fileRead".equals(cmd)) { if (f.exists()) o.put("b64", Base64.encodeToString(readAll(new FileInputStream(f)), Base64.NO_WRAP)); }
+            else if ("fileDelete".equals(cmd)) { o.put("ok", !f.exists() || f.delete()); }
+            else { byte[] data = Base64.decode(a.getString("b64"), Base64.DEFAULT); File tmp = new File(dir, name + ".tmp");
+                FileOutputStream out = new FileOutputStream(tmp); out.write(data); out.getFD().sync(); out.close();
+                if (!tmp.renameTo(f)) throw new Exception("could not write " + name); o.put("ok", true); }
+            reply(id, o);
         } else if ("httpGet".equals(cmd)) {
             String url = a.getString("url");
             if (!url.startsWith("https://")) throw new Exception("only https");
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/1.38"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/1.39"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();

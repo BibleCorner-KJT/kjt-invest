@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '1.38'
+VERSION = '1.39'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -129,6 +129,33 @@ class Tracker:
                     shutil.copyfile(DB, os.path.join(DATA_DIR, 'portfolio.backup.sqlite'))
                     with open(DB, 'rb') as f:
                         out['b64'] = base64.b64encode(f.read()).decode()
+                self.reply(msg_id, out)
+            elif cmd in ('fileWrite', 'fileRead', 'fileList', 'fileDelete'):
+                # 1.39: the app's own extra files (other databases, undo steps), in a folder of their own
+                kept = os.path.join(DATA_DIR, 'kept'); os.makedirs(kept, exist_ok=True); out = {}
+                if cmd == 'fileList':
+                    pre = args.get('prefix') or ''
+                    out['files'] = [{'name': n, 'size': os.path.getsize(os.path.join(kept, n)), 'mtime': int(os.path.getmtime(os.path.join(kept, n)) * 1000)}
+                                    for n in sorted(os.listdir(kept)) if n.startswith(pre) and not n.endswith('.tmp')]
+                else:
+                    name = args.get('name') or ''
+                    import re
+                    if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', name) or name.startswith('.'):
+                        raise ValueError('bad file name')
+                    f = os.path.join(kept, name)
+                    if cmd == 'fileRead':
+                        if os.path.exists(f):
+                            with open(f, 'rb') as h:
+                                out['b64'] = base64.b64encode(h.read()).decode()
+                    elif cmd == 'fileDelete':
+                        if os.path.exists(f):
+                            os.remove(f)
+                        out['ok'] = True
+                    else:
+                        tmp = f + '.tmp'
+                        with open(tmp, 'wb') as h:
+                            h.write(base64.b64decode(args['b64'])); h.flush(); os.fsync(h.fileno())
+                        os.replace(tmp, f); out['ok'] = True
                 self.reply(msg_id, out)
             elif cmd == 'saveDb':
                 data = base64.b64decode(args['b64'])
