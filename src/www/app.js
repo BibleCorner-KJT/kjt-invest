@@ -1,9 +1,9 @@
-/* KJT Finance 1.45 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.46 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.45';
+const APP_VERSION = '1.46';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -6030,7 +6030,7 @@ async function playRefresh(force) {
 }
 function renderPlay() {
   setTitle(innerWidth < 520 ? 'Practice' : 'Practice world', true); const H = home();
-  const banner = `<div class="pbanner nomask"><span class="pb1">🎮</span><div>Practice world<small>Play money: nothing here touches your real money</small></div><button class="linkbtn" data-act="play-exit">Back to the real world</button></div>`;
+  const banner = `<div class="pbanner nomask${playOn() ? '' : ' big'}"><span class="pb1">🎮</span><div>Practice world<small>Play money: nothing here touches your real money</small></div><button class="linkbtn" data-act="play-exit">Back to the real world</button></div>`;
   if (!playOn()) {
     view().innerHTML = banner + `<div class="card"><h3 style="margin-top:0">🎯 Practice with play money</h3>
       <p>See how you would do with real money, without risking any. Buy and sell real stocks, ETFs and funds, and gold and silver, at their real prices, pay realistic fees, and watch how your choices do over the weeks and months.</p>

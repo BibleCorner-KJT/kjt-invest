@@ -25,6 +25,7 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.46" date="2026-11-29"><description><p>The practice world is now a moonlit street, with the bull, the bear and a calm investor, in night colours of its own.</p></description></release>
     <release version="1.45" date="2026-11-29"><description><p>Practice with play money: buy and sell real stocks, ETFs, funds and precious metals at real prices with realistic fees, in a practice world of its own, and see how you do against an index fund. Price history charts for investments.</p></description></release>
     <release version="1.44" date="2026-11-29"><description><p>Price history charts for stocks, ETFs and funds (1 month to all), with your average cost, the change, the high and the low.</p></description></release>
     <release version="1.43" date="2026-11-29"><description><p>Full-width buttons line up with the page on wide screens.</p></description></release>

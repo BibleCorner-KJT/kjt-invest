@@ -837,28 +837,30 @@ main#view > .btn.wide { display: flex; margin-top: 8px; margin-bottom: 8px; }
 .plist { margin: 6px 0 12px; padding-left: 20px; line-height: 1.6; }
 .pprev p { margin: 0; }
 body:has(#sheet:not([hidden])) #undo, body:has(#sheet:not([hidden])) #redo { visibility: hidden; }
-/* 1.45: the practice world looks different from the real one: a playful sky, coins and stars, a teal header and a banner */
-body.playmode { --head: linear-gradient(100deg, #0d6e6e, #1f8f6a 55%, #c08a12); --head-ink: #fff;
-  background-color: #e6f6f1;
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg opacity='.16'%3E%3Ccircle cx='28' cy='30' r='11' fill='%23e0a100'/%3E%3Ccircle cx='28' cy='30' r='7' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M128 22l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z' fill='%231f8f6a'/%3E%3Ccircle cx='150' cy='120' r='8' fill='%23e0a100'/%3E%3Cpath d='M40 128l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z' fill='%23d45a8a'/%3E%3Cpath d='M86 82h16M94 74v16' stroke='%230d6e6e' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='100' cy='160' r='4' fill='%234a7fd1'/%3E%3C/g%3E%3C/svg%3E"),
-    radial-gradient(circle at 10% 0%, #fff6d8 0, transparent 45%), radial-gradient(circle at 100% 100%, #d7ecff 0, transparent 50%);
-  background-attachment: fixed; }
+/* 1.45/1.46: the practice world is a moonlit street, apart from the real (purple) one: night colours with lamp-gold,
+   the quiet street behind the page on wide screens, the bull-and-bear street as the banner */
+body.playmode {
+  --bg: #16134d; --card: #211d5c; --ink: #f5f1ff; --muted: #c8c1ec; --line: #3d3790; --soft: #2c2774;
+  --brand: #ffc95c; --brand-ink: #1b1450; --head: linear-gradient(100deg, #0f0c3d, #2a2380); --head-ink: #ffd889;
+  --up: #7be0a4; --down: #ff9b8f; --c1: #ffc95c; --c2: #7cc7ff; --warn-bg: #3b3013; --warn-ink: #f6dc93; --shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  background: linear-gradient(180deg, #0f0c3d, #2a2380) fixed; color: var(--ink); }
+@media (min-width: 900px) { body.playmode { background: #16134d url("play-quiet.webp") center bottom / cover no-repeat fixed; } }
 body.playmode header#top { background: var(--head); }
 body.playmode main#view { background: transparent; }
-body.playmode .card { border: 1.5px dashed #1f8f6a55; box-shadow: 0 3px 0 #1f8f6a22; }
-body.playmode .sheet-box { border-top: 5px solid #1f8f6a; background-image: linear-gradient(#e6f6f1, var(--card) 70px); }
-.pbanner { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 14px; border-radius: 14px; color: #fff; font-weight: 650;
-  background: linear-gradient(100deg, #0d6e6e, #1f8f6a 60%, #c08a12); box-shadow: 0 3px 0 #0b4f4f55; }
-.pbanner .pb1 { font-size: 1.6rem; line-height: 1; }
-.pbanner small { display: block; font-weight: 450; opacity: .9; }
-.pbanner .linkbtn { margin-left: auto; color: #fff; text-decoration: underline; background: none; border: 0; font: inherit; font-size: .88rem; cursor: pointer; white-space: nowrap; }
-:root[data-mode="dark"] body.playmode { background-color: #0c2420; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg opacity='.22'%3E%3Ccircle cx='28' cy='30' r='11' fill='%23e0a100'/%3E%3Cpath d='M128 22l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z' fill='%233fbf8f'/%3E%3Ccircle cx='150' cy='120' r='8' fill='%23e0a100'/%3E%3Cpath d='M40 128l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z' fill='%23d45a8a'/%3E%3C/g%3E%3C/svg%3E"); }
-:root[data-mode="dark"] body.playmode .sheet-box { background-image: linear-gradient(#123a33, var(--card) 70px); }
-#view[data-page="play"] { --tc: #1f8f6a; --bg: #e6f6f1; }
-:root[data-mode="dark"] #view[data-page="play"] { --bg: #0c2420; }
-@media (max-width: 520px) { .pbanner { flex-wrap: wrap; } .pbanner .linkbtn { margin-left: 38px; padding: 0; } }
-.pbanner > div { flex: 1 1 0; min-width: 0; }
+#view[data-page="play"] { --tc: #ffc95c; --bg: #1a1655; }
+body.playmode .card { background: rgba(33, 29, 92, .93); border: 1px solid #ffc95c33; box-shadow: var(--shadow); }
+body.playmode .sheet-box { border-top: 4px solid #ffc95c; }
+body.playmode .btn:not(.light):not(.danger) { background: #ffc95c; color: #1b1450; }
+body.playmode .seg.on { background: #ffc95c; color: #1b1450; }
+body.playmode nav#tabs { background: #120f42; }
+.pbanner { position: relative; display: flex; align-items: flex-end; align-content: flex-end; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 12px; padding: 14px 16px; min-height: 200px; border-radius: 16px; color: #fff; font-weight: 650;
+  border: 2px solid #ffc95c66; box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
+  background: linear-gradient(180deg, rgba(10, 8, 40, 0) 20%, rgba(10, 8, 40, .55) 50%, rgba(10, 8, 40, .92)), #2a2380 url("play-busy-s.webp") center 62% / cover no-repeat; }
+.pbanner.big { min-height: 250px; }
+@media (min-width: 700px) { .pbanner { min-height: 190px; background-image: linear-gradient(180deg, rgba(10, 8, 40, 0) 35%, rgba(10, 8, 40, .88)), url("play-busy.webp"); } .pbanner.big { min-height: 300px; } }
+.pbanner > div { flex: 1 1 0; min-width: 0; text-shadow: 0 1px 3px #000; font-size: 1.15rem; }
+.pbanner .pb1 { font-size: 1.6rem; line-height: 1; text-shadow: 0 1px 3px #000; }
+.pbanner small { display: block; font-weight: 450; font-size: .85rem; opacity: .95; }
+.pbanner .linkbtn { color: #ffd889; text-decoration: underline; background: none; border: 0; font: inherit; font-size: .9rem; font-weight: 650; cursor: pointer; white-space: nowrap; padding: 0; text-shadow: 0 1px 3px #000; }
 @media (max-width: 520px) { .pbanner .linkbtn { flex-basis: 100%; text-align: left; margin-left: 38px; } }
-body.playmode .btn:not(.light):not(.danger) { background: #1f8f6a; color: #fff; }
-body.playmode .seg.on { background: #1f8f6a; color: #fff; }
+@media (max-width: 699px) { .pbanner .pb1 { display: none; } .pbanner .linkbtn { margin-left: 0; } }
