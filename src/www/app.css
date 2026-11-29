@@ -2,7 +2,7 @@
 :root {
   --bg: #f5f1ec; --card: #ffffff; --ink: #1c1420; --muted: #5a4f5c; --line: #e2d8de; --soft: #f1e8ef;
   --brand: #5b1f61; --brand-ink: #ffffff; --head: #3e093f; --head-ink: #f8ecd0; --cream: #f3e2b8;
-  --cat-m: #c08a12; --cat-p: #7b3a86; --cat-c: #00846c; --cat-o: #3d6fd0; --cat-l: #c2417a;
+  --cat-m: #c08a12; --cat-p: #7b3a86; --cat-c: #00846c; --cat-o: #3d6fd0; --cat-l: #c2417a; --cat-i: #0f7fa3;
   --up: #146c3c; --down: #b0261c; --c1: #00846c; --c2: #b8861b;
   --warn-bg: #fff1cc; --warn-ink: #5c4200; --shadow: 0 1px 3px rgba(16, 32, 28, .08);
   --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -12,7 +12,7 @@
 :root[data-mode="dark"] {
   --bg: #120d13; --card: #1d161f; --ink: #f6eff5; --muted: #c2b4c3; --line: #3b2f3d; --soft: #2a2030;
   --brand: #dcb0e3; --brand-ink: #1c0d1e; --head: #2a0a2c; --head-ink: #f3e2b8;
-  --cat-m: #c08a12; --cat-p: #b06cc0; --cat-c: #2fb397; --cat-o: #6f95d6; --cat-l: #e0709c;
+  --cat-m: #c08a12; --cat-p: #b06cc0; --cat-c: #2fb397; --cat-o: #6f95d6; --cat-l: #e0709c; --cat-i: #3fb0d4;
   --up: #6fd49a; --down: #ff8f84; --c1: #2fb397; --c2: #b98a1e;
   --warn-bg: #3b3013; --warn-ink: #f6dc93; --shadow: none;
 }
@@ -795,3 +795,21 @@ main#view > h2.sect:first-child { margin-top: -14px; }
   #print .p1 .plogo { text-align: right; }
   #print .p1 .pf { margin-top: 8pt; }
 }
+
+/* 1.38: Investments */
+.cat-i, .sw.cat-i, .stack i.cat-i { background: var(--cat-i); }
+#view[data-page="invest"] { --tc: var(--cat-i); }
+#view[data-page="invest"] > h2.sect::before { background: var(--tc); }
+#view[data-page="invest"] .card.hero { border-top: 4px solid var(--tc); }
+#view[data-page="invest"] .card:not(.hero):not(.empty) { border-left: 4px solid var(--tc); }
+#view[data-page="invest"] .pbadge { background: var(--tc); color: #fff; }
+.subnav [data-asec="invest"] { --sc: var(--cat-i); }
+.ocard[data-go="invest"] { --oc: var(--cat-i); }
+.srow { display: flex; gap: 8px; } .srow input { flex: 1; min-width: 0; }
+.ilist { display: grid; gap: 6px; margin: 4px 0 10px; }
+.ipick { text-align: left; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 12px; padding: 9px 12px; font: inherit; cursor: pointer; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; }
+.ipick:hover, .ipick:focus-visible { border-color: var(--brand); }
+.ipick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ipick small { grid-column: 1 / -1; color: var(--muted); }
+details summary { cursor: pointer; color: var(--muted); font-weight: 650; margin: 6px 0 8px; }
+@media (max-width: 459px) { .subnav:has(> button:nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

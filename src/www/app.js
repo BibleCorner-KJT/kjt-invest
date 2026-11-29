@@ -1,9 +1,9 @@
-/* KJT Finance 1.37 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.38 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.37';
+const APP_VERSION = '1.38';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -220,6 +220,12 @@ function prepareDb() { BALC = {};
   /* 1.34: a yearly growth % for property and other assets; an icon and a colour for categories */
   for (const [tb, col, ty] of [['properties', 'growth_pct', 'REAL'], ['other_assets', 'growth_pct', 'REAL'], ['categories', 'icon', 'TEXT'], ['categories', 'color', 'TEXT'], ['payee_rules', 'name', 'TEXT'], ['properties', 'main_home', 'INTEGER']])
     if (!q(`PRAGMA table_info(${tb})`).some(r => r.name === col)) run(`ALTER TABLE ${tb} ADD COLUMN ${col} ${ty}`);
+  /* 1.38: investments (stocks, ETFs, funds) and their buys, sells and dividends */
+  run(`CREATE TABLE IF NOT EXISTS investments (id INTEGER PRIMARY KEY, kind TEXT DEFAULT 'stock', symbol TEXT, name TEXT NOT NULL, exchange TEXT, currency TEXT,
+    account TEXT DEFAULT 'nonreg', broker TEXT, notes TEXT, price REAL, price_date TEXT, created INTEGER)`);
+  run(`CREATE TABLE IF NOT EXISTS inv_trades (id INTEGER PRIMARY KEY, inv_id INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL,
+    qty REAL DEFAULT 0, price REAL DEFAULT 0, fees REAL DEFAULT 0, amount REAL DEFAULT 0, note TEXT)`);
+  if (!q('PRAGMA table_info(prices)').some(r => r.name === 'prev')) run('ALTER TABLE prices ADD COLUMN prev REAL');
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
   if (+getSetting('schema', 1) < SCHEMA) setSetting('schema', SCHEMA);
 }
@@ -267,7 +273,7 @@ function applyDiff(fromBytes, toBytes) {
 }
 async function afterUndo() {
   BALC = {}; clearCats(); loadFx();
-  for (const [k, t] of [['propertyId', 'properties'], ['accountId', 'accounts'], ['assetId', 'other_assets'], ['loanId', 'loans']]) if (state[k] && !q(`SELECT 1 FROM ${t} WHERE id=?`, [state[k]]).length) state[k] = null;
+  for (const [k, t] of [['propertyId', 'properties'], ['accountId', 'accounts'], ['assetId', 'other_assets'], ['loanId', 'loans'], ['invId', 'investments']]) if (state[k] && !q(`SELECT 1 FROM ${t} WHERE id=?`, [state[k]]).length) state[k] = null;
   if (state.sel) state.sel = null; closeSheet(); await saveNow(true); const st = view().scrollTop; render(); view().scrollTop = st;
 }
 async function undo() { if (saveTimer) await saveNow(); if (!UNDO.length) return toast('Nothing to undo');
@@ -555,7 +561,8 @@ function totals() {
     const hv = conv(val * k, a.currency || H, H); if (hv == null) { missing = true; continue; }
     other += hv; otherCost += conv((a.purchase_price != null ? a.purchase_price : val) * k, a.currency || H, H) || 0;
   }
-  return { other, otherCost, cash, metals, metalsCost, metalsM, metalsCostM, re, reInvested, reIncome, reLastNet, reLastYear, debt, loans: lt.total, total: metals + re + cash + other + lt.total, missing: missing || lt.missing };
+  const IT = invTotals(); if (IT.missing) missing = true;   /* 1.38 */
+  return { inv: IT.value, invCost: IT.cost, other, otherCost, cash, metals, metalsCost, metalsM, metalsCostM, re, reInvested, reIncome, reLastNet, reLastYear, debt, loans: lt.total, total: metals + re + cash + other + lt.total + IT.value, missing: missing || lt.missing };
 }
 
 /* ---------------- price updates ---------------- */
@@ -651,8 +658,9 @@ async function updatePrices(quiet) {
       bulk('INSERT OR REPLACE INTO source_quotes(source,kind,code,value,updated) VALUES(?,?,?,?,?)', rows);
       applyQuotes(now); setSetting('prices_updated', now); save('auto');
     }
+    const ns = await updateStocks(now);   /* 1.38: investments */
     const nf = FX_SOURCES.length + METAL_SOURCES.length;
-    if (!quiet || !rows.length) toast(rows.length ? `Prices updated from ${got.length} of ${nf} sources` : 'No connection: prices not updated');
+    if (!quiet || !rows.length) toast(rows.length ? `Prices updated from ${got.length} of ${nf} sources${ns ? ` · ${ns} investment${ns > 1 ? 's' : ''}` : ''}` : 'No connection: prices not updated');
   } finally { updating = false; btn.classList.remove('spin'); clearHist(); render(); }
   if (!getSetting('history_loaded') && getSetting('auto_prices', '1') === '1') loadHistory(true);
   else if (getSetting('auto_prices', '1') === '1') { const dl = getSetting('daily_loaded');
@@ -778,6 +786,7 @@ const SUBICON = {
   property: () => `<svg class="sico" viewBox="0 0 24 24"><path class="f" d="M5 10.5 12 5l7 5.5V20H5z"/><path d="M3 11.5 12 4l9 7.5M5 10v10h14V10M10 20v-5.5h4V20"/></svg>`,
   accounts: () => `<svg class="sico" viewBox="0 0 24 24"><rect class="f" x="3" y="7.5" width="18" height="12.5" rx="2.5"/><path d="M5.5 7.5 15.5 4l1.2 3.5M21 12h-4.5a1.75 1.75 0 0 0 0 3.5H21"/></svg>`,
   loans: () => `<svg class="sico" viewBox="0 0 24 24"><circle class="f" cx="15.5" cy="6.5" r="3"/><path d="M2.5 16l3.5-.5 4 2.5h4a1.5 1.5 0 0 0 0-3h-3M6 15.5l4.2-3.2a2 2 0 0 1 2.3-.1l2.5 1.8 4.5-1.6"/><circle cx="15.5" cy="6.5" r="3"/></svg>`,
+  invest: () => `<svg class="sico" viewBox="0 0 24 24"><path class="f" d="M4 20V14l4-3 4 3 7-7v13z" stroke="none"/><path d="M3.5 20.5h17M4 15l4-4 4 3 7.5-7.5M15 6.5h4.5V11"/></svg>`,
   assets: () => `<svg class="sico" viewBox="0 0 24 24"><path class="f" d="M3 16v-3l2-5h14l2 5v3z"/><path d="M3 16v-3l2-5h14l2 5v3zM5 13h14"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/></svg>`,
   tx: () => `<svg class="sico" viewBox="0 0 24 24"><rect class="f" x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>`,
   reports: () => `<svg class="sico" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M12 3a9 9 0 1 0 9 9h-9zM15 3.5A8 8 0 0 1 20.5 9H15z"/></svg>`,
@@ -786,7 +795,7 @@ const SUBICON = {
   categories: () => `<svg class="sico" viewBox="0 0 24 24"><path class="f" d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z"/><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z"/><circle cx="8" cy="8" r="1.5"/></svg>`,
 };
 const subBtn = (k, l, on, attr) => `<button class="${on ? 'on' : ''}" ${attr}="${k}">${SUBICON[k] ? SUBICON[k]() : ''}<span>${l}</span></button>`;
-const ASECS = [['accounts', 'Accounts'], ['property', 'Property'], ['metals', 'Metals'], ['loans', 'Loans'], ['assets', 'Other']];
+const ASECS = [['accounts', 'Accounts'], ['invest', 'Investments'], ['property', 'Property'], ['metals', 'Metals'], ['loans', 'Loans'], ['assets', 'Other']];
 const isAsset = t => ASECS.some(a => a[0] === t);
 function render() {
   navBefore(); PFROM = {}; BALC = {};
@@ -800,12 +809,13 @@ function render() {
   else if (state.tab === 'accounts') state.accountId ? renderAccount(state.accountId) : renderAccounts();
   else if (state.tab === 'assets') state.assetId ? renderAsset(state.assetId) : renderAssets();
   else if (state.tab === 'loans') state.loanId ? renderLoan(state.loanId) : renderLoans();
+  else if (state.tab === 'invest') state.invId ? renderInvestment(state.invId) : renderInvestments();
   else if (state.tab === 'currency') renderMarkets();
   else if (state.tab === 'money') renderMoney();
   else if (state.tab === 'recon') renderRecon(state.reconId);
   else if (state.tab === 'stewardship') renderStewardship();
   else renderMore();
-  const inDetail = state.propertyId && state.tab === 'property' || state.accountId && state.tab === 'accounts' || state.assetId && state.tab === 'assets' || state.loanId && state.tab === 'loans';
+  const inDetail = state.propertyId && state.tab === 'property' || state.accountId && state.tab === 'accounts' || state.assetId && state.tab === 'assets' || state.loanId && state.tab === 'loans' || state.invId && state.tab === 'invest';
   if (isAsset(state.tab) && !inDetail) {
     setTitle('Assets');
     view().insertAdjacentHTML('afterbegin', `<div class="subnav">${ASECS.map(([k, l]) => subBtn(k, l, k === state.tab, 'data-asec')).join('')}</div>`);
@@ -1055,12 +1065,16 @@ function worthModel0() {
     const f1 = q('SELECT MIN(date) d FROM account_balances WHERE account_id=?', [a.id])[0].d, f2 = q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id])[0].d;
     const from = [f1, f2].filter(Boolean).sort()[0]; if (!from) continue;
     const bf = balanceFn(a); items.push({ kind: 'c', from, at: d => { const b = bf(d); return b == null ? 0 : (c === H ? b * k : convOn(b * k, c, H, d)); }, paid: null }); }
+  for (const iv of q('SELECT * FROM investments')) { const c = iv.currency || H, tr = q('SELECT date FROM inv_trades WHERE inv_id=? ORDER BY date LIMIT 1', [iv.id])[0]; if (!tr) continue;
+    const pnow = () => { const pr = invPrice(iv); return pr ? pr.price : null; };
+    items.push({ kind: 'i', from: tr.date, at: d => { const qn = invPos(iv, d).qty; if (!qn) return 0; const p = d >= now ? pnow() : (iv.symbol ? lastOnOrBefore(series('S:' + iv.symbol), d) : null) ?? pnow(); return p == null ? null : convOn(qn * p, c, H, d); },
+      fallback: () => { const p = pnow(); return p == null ? null : conv(invPos(iv).qty * p, c, H); }, paid: d => convOn(invPos(iv, d).cost, c, H, d) }); }
   for (const l of q('SELECT * FROM loans')) { const c = l.currency || H;
     items.push({ kind: 'l', from: l.date, at: d => convOn(loanStats(l, d).owed, c, H, d), paid: d => convOn(loanStats(l, d).owed, c, H, d) }); }
   for (const a of q('SELECT * FROM other_assets')) { const k = shareOf(a), c = a.currency || H;
     const an = q('SELECT date, value FROM asset_values WHERE asset_id=? ORDER BY date, id', [a.id]).map(r => [r.date, r.value]);
     if (a.purchase_date && a.purchase_price != null && (!an.length || an[0][0] > a.purchase_date)) an.unshift([a.purchase_date, a.purchase_price]);
-    if (!an.length) continue; const ga = growAnchors(an, a.growth_pct); an.length = 0; an.push(...ga);
+    if (!an.length) continue; const ga = growAnchors(an, a.growth_pct).slice(); an.length = 0; an.push(...ga);   /* 1.38 fix: growAnchors can return the same list */
     items.push({ kind: 'o', from: an[0][0], at: d => convOn(interp(an, d) * k, c, H, d), paid: d => convOn((a.purchase_price != null ? a.purchase_price : an[0][1]) * k, c, H, an[0][0]) }); }
   return items;
 }
@@ -1084,7 +1098,7 @@ function changeAudit(d1) {
   const items = worthModel(), by = k => items.filter(it => it.kind === k);
   const part = k => { let v1 = 0, v0 = 0, bought = 0; for (const it of by(k)) { const x0 = it.at(d0) ?? (it.fallback ? it.fallback() : null) ?? 0;
       if (it.from > d1) { bought += x0; v0 += x0; continue; } let x1 = it.at(d1); if (x1 == null && it.fallback) x1 = it.fallback(); v1 += x1 || 0; v0 += x0; } return { v1, v0, bought }; };
-  const m = part('m'), p = part('p'), l = part('l'), o = part('o');
+  const m = part('m'), p = part('p'), l = part('l'), o = part('o'), iv = part('i');
   rows.push(['Money in and out of your accounts', flow, 'cash flow: what you received and paid (transfers between your accounts cancel out)']);
   rows.push(['Bank balance updates', jump, 'a balance from the bank (or a cash count) replaced the running total: the difference was already there before; see Reconcile']);
   rows.push(['Exchange rates (accounts)', fx, 'the same money in another currency, worth more or less in ' + H]);
@@ -1092,6 +1106,8 @@ function changeAudit(d1) {
   rows.push(['Metals: price change', m.v0 - m.v1 - m.bought, 'what you held before, at today\'s price']);
   rows.push(['Property: value', p.v0 - p.v1 - p.bought, 'your estimates, drawn as a straight line between dates']);
   rows.push(['Property: new', p.bought, '']);
+  rows.push(['Investments: new purchases', iv.bought, 'bought in this time (first purchase)']);
+  rows.push(['Investments: price changes and trades', iv.v0 - iv.v1 - iv.bought, 'prices, and buying more or selling']);
   rows.push(['Other assets', o.v0 - o.v1, 'new ones and new values']);
   rows.push(['Loans you made', l.v0 - l.v1, 'lent or repaid']);
   const total = rows.reduce((x, r) => x + r[1], 0);
@@ -1113,7 +1129,7 @@ function changeSheet() {
 }
 /* 1.22: what everything was worth on one day, by kind, valued the same way as today (a missing old price uses today's) */
 function worthAt(d, items) {
-  const by = { c: 0, m: 0, p: 0, l: 0, o: 0 };
+  const by = { c: 0, m: 0, p: 0, l: 0, o: 0, i: 0 };
   for (const it of items || worthModel()) { if (it.from > d) continue; let x = it.at(d); if (x == null && it.fallback) x = it.fallback(); if (x != null && !Number.isNaN(x)) by[it.kind] += x; }
   return by;
 }
@@ -1221,7 +1237,7 @@ const CF_TABS = [[1, '1 month'], [3, '3'], [6, '6'], [9, '9'], [12, '12']];
 function cfPeriod(n) { const t = today(), y = +t.slice(0, 4), m = +t.slice(5, 7) - (n - 1), yy = y + Math.floor((m - 1) / 12), mm = ((m - 1) % 12 + 12) % 12 + 1; return [`${yy}-${String(mm).padStart(2, '0')}-01`, t]; }
 function summaryHtml(t) {
   const H = home(), gross = t.cash + t.debt;
-  const parts = [['accounts', 'Cash & bank accounts', gross, 'cat-c'], ['property', 'Property', t.re, 'cat-p'], ['metals', 'Precious metals', t.metals, 'cat-m'], ['loans', 'Loans you made', t.loans || 0, 'cat-l'], ['assets', 'Other assets', t.other, 'cat-o']].filter(x => Math.abs(x[2]) >= 0.5);
+  const parts = [['accounts', 'Cash & bank accounts', gross, 'cat-c'], ['invest', 'Investments', t.inv || 0, 'cat-i'], ['property', 'Property', t.re, 'cat-p'], ['metals', 'Precious metals', t.metals, 'cat-m'], ['loans', 'Loans you made', t.loans || 0, 'cat-l'], ['assets', 'Other assets', t.other, 'cat-o']].filter(x => Math.abs(x[2]) >= 0.5);
   const own = parts.reduce((a, x) => a + Math.max(0, x[2]), 0) || 1;
   /* 1.26: each property, and each metal, under its line */
   const subRows = { property: [], metals: [] };
@@ -1234,7 +1250,7 @@ function summaryHtml(t) {
     subRows.metals.push({ name: (METAL[k] || { name: k }).name, v: m.v, attr: 'data-go="metals"', note: `${m.oz.toFixed(m.oz < 10 ? 3 : 1)} oz${ch != null ? ` · <span class="${signCls(ch)}">${pct(ch)}</span>` : ''}` }); }
   const n = state.cfN || 1, [a, b] = cfPeriod(n), S = spendBy(a, b);
   const mlist = []; for (let k = n - 1; k >= 0; k--) { const [ma] = cfPeriod(k + 1); const y = +ma.slice(0, 4), m = +ma.slice(5, 7), end = dstr(dnum(m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`) - 1); const x = spendBy(ma, end > today() ? today() : end); mlist.push({ ym: ma.slice(0, 7), inn: x.moneyIn, out: x.moneyOut }); }
-  const mx = Math.max(1, ...mlist.map(x => Math.max(x.inn, x.out))), net = S.moneyIn - S.moneyOut, gain = (t.metals - t.metalsCost) + (t.re - t.reInvested) + (t.other - t.otherCost), paid = t.metalsCost + t.reInvested + t.otherCost;
+  const mx = Math.max(1, ...mlist.map(x => Math.max(x.inn, x.out))), net = S.moneyIn - S.moneyOut, gain = (t.metals - t.metalsCost) + (t.re - t.reInvested) + (t.other - t.otherCost) + ((t.inv || 0) - (t.invCost || 0)), paid = (t.invCost || 0) + t.metalsCost + t.reInvested + t.otherCost;
   return `<div class="card hero sumc">
     <div class="label">Net worth (${H})</div><div class="big">${whole(t.total, H)}</div>
     ${t.debt > 0.5 ? `<div class="sub">You own ${whole(t.total + t.debt, H)} · you owe ${whole(t.debt, H)} on credit cards</div>` : ''}
@@ -2170,7 +2186,7 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 document.getElementById('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return;
   let t = b.dataset.tab;
   if (t === 'assetsgroup') t = isAsset(state.tab) ? state.tab : (state.lastAsec || 'accounts');
-  if (state.tab === t || b.dataset.tab === 'assetsgroup') { state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; }
+  if (state.tab === t || b.dataset.tab === 'assetsgroup') { state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; state.invId = null; }
   navRoot(); state.tab = t; render(); view().scrollTop = 0; };
 document.getElementById('refresh').onclick = () => updatePrices(false);
 document.getElementById('undo').onclick = () => undo();
@@ -2179,7 +2195,7 @@ document.addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.a
   if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;   /* typing keeps its own undo */
   if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); } });
 document.getElementById('eye').onclick = () => { PREFS.hideAmt = !PREFS.hideAmt; applyLook(); savePrefs(); toast(PREFS.hideAmt ? 'Amounts hidden' : 'Amounts shown'); };
-document.getElementById('search').onclick = () => { navRoot(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txCat: '', propertyId: null, accountId: null, assetId: null, loanId: null }); render();
+document.getElementById('search').onclick = () => { navRoot(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txCat: '', propertyId: null, accountId: null, assetId: null, loanId: null, invId: null }); render();
   const s = document.getElementById('tx-search'); if (s) { s.focus(); s.scrollIntoView({ block: 'center' }); } };
 document.getElementById('fab').onclick = () => txForm(null, null, state.txAcct ? { account_id: +state.txAcct } : null);
 document.getElementById('settings').onclick = () => { navRoot(); state.tab = 'more'; render(); view().scrollTop = 0; };
@@ -2193,17 +2209,18 @@ function goBack() {
   if (state.tab === 'accounts' && state.accountId) { state.accountId = null; render(); return true; }
   if (state.tab === 'assets' && state.assetId) { state.assetId = null; render(); return true; }
   if (state.tab === 'loans' && state.loanId) { state.loanId = null; render(); return true; }
+  if (state.tab === 'invest' && state.invId) { state.invId = null; render(); return true; }
   if (state.tab !== 'overview') { navRoot(); state.tab = 'overview'; render(); return true; }
   return false;
 }
 window.__onBack = () => goBack();
 window.addEventListener('resize', () => { for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-go],[data-fc],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
+  const el = e.target.closest('[data-act],[data-go],[data-fc],[data-inv],[data-itr],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
   const d = el.dataset;
   if (d.chart) { state.chart = d.chart; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.range) { state.range = d.range; const st = view().scrollTop; render(); view().scrollTop = st; }
-  else if (d.go) { e.preventDefault(); state.tab = d.go; state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = d.loanid ? +d.loanid : null; render(); view().scrollTop = 0; }
+  else if (d.go) { e.preventDefault(); state.tab = d.go; state.propertyId = null; state.accountId = null; state.assetId = null; state.invId = d.invid ? +d.invid : null; state.loanId = d.loanid ? +d.loanid : null; render(); view().scrollTop = 0; }
   else if (d.metal) metalForm(+d.metal);
   else if (d.prop) { state.tab = 'property'; state.propertyId = +d.prop; render(); view().scrollTop = 0; }
   else if (d.item) itemForm(state.propertyId, +d.item);
@@ -2211,7 +2228,7 @@ view().addEventListener('click', e => {
   else if (d.cfy) { state.cfYear = +d.cfy; if (el.classList.contains('yrow')) state.cfPage = 0; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.cfp) { state.cfPage = +d.cfp; const sc = document.getElementById('cfS'); if (sc) sc.scrollTo({ left: +d.cfp * sc.clientWidth, behavior: 'smooth' }); document.querySelectorAll('.cftabs .seg').forEach((b, j) => b.classList.toggle('on', j === +d.cfp)); }
   else if (d.rent) rentForm(state.propertyId, +d.rent);
-  else if (d.asec) { state.tab = d.asec; state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; render(); view().scrollTop = 0; }
+  else if (d.asec) { state.tab = d.asec; state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; state.invId = null; render(); view().scrollTop = 0; }
   else if (d.msec) { state.msec = d.msec; render(); view().scrollTop = 0; }
   else if (d.punit) { setSetting('price_unit', d.punit); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.ptick != null) { state.psel = state.psel || new Set(); if (state.psel.has(d.ptick)) state.psel.delete(d.ptick); else state.psel.add(d.ptick); const st = view().scrollTop; render(); view().scrollTop = st; }
@@ -2222,6 +2239,8 @@ view().addEventListener('click', e => {
   else if (d.txm) { state.txMonth = d.txm; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.tx) { if (state.sel) pickTx(el, +d.tx); else txForm(+d.tx); }
   else if (d.loan) { state.loanId = +d.loan; render(); view().scrollTop = 0; }
+  else if (d.inv) { state.invId = +d.inv; render(); view().scrollTop = 0; }
+  else if (d.itr) invTradeForm(state.invId, null, +d.itr);
   else if (d.lpay) loanPayForm(state.loanId, +d.lpay);
   else if (d.rec) recForm(+d.rec);
   else if (d.cat) catManage(+d.cat);
@@ -2301,6 +2320,12 @@ view().addEventListener('click', e => {
     case 'print-report': printReport(); break;
     case 'print-menu': printMenu(); break;
     case 'giving-cats': givingCatsForm(); break;
+    case 'add-inv': invForm(); break;
+    case 'inv-edit': invForm(state.invId); break;
+    case 'inv-buy': invTradeForm(state.invId, 'buy'); break;
+    case 'inv-sell': invTradeForm(state.invId, 'sell'); break;
+    case 'inv-div': invTradeForm(state.invId, 'div'); break;
+    case 'inv-price': invPriceForm(state.invId); break;
     case 'add-asset': assetForm(); break;
     case 'check-update': checkUpdate(true); break;
     case 'install-update': installUpdate(); break;
@@ -2550,6 +2575,9 @@ function ieModel0() {
   /* a loan written off is a loss in the month it was written off */
   for (const l of q('SELECT * FROM loans WHERE written_off IS NOT NULL')) { const s = loanStats(l); if (!s.lost || l.written_off > now) continue;
     const x = slot(l.written_off.slice(0, 7)), v = convOn(s.lost, l.currency || H, H, l.written_off) || 0; x.costs += v; x.byKind['cat:Loans written off'] = (x.byKind['cat:Loans written off'] || 0) + v; }
+  /* 1.38: dividends and distributions you recorded on an investment */
+  for (const d of q("SELECT t.date, t.amount, i.currency FROM inv_trades t JOIN investments i ON i.id=t.inv_id WHERE t.kind='div'"))
+    if (d.date <= now) { const x = slot(d.date.slice(0, 7)); x.div = (x.div || 0) + (convOn(d.amount, d.currency || H, H, d.date) || 0); }
   /* interest from loans you made, received outside your accounts (in your accounts it is already a transaction) */
   for (const p of q('SELECT p.*, l.currency FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.interest>0 AND p.account_id IS NULL'))
     if (p.date <= now) slot(p.date.slice(0, 7)).hin += convOn(p.interest, p.currency || H, H, p.date) || 0;
@@ -2570,12 +2598,12 @@ function ieRange(model, range) {
   if (range === 'Y') keys = Array.from({ length: +now.slice(5, 7) }, (_, i) => `${yNow}-${String(i + 1).padStart(2, '0')}`);
   else if (range === 'PY') keys = Array.from({ length: 12 }, (_, i) => `${yNow - 1}-${String(i + 1).padStart(2, '0')}`);
   else { let y = yNow, mo = +now.slice(5, 7); for (let i = 0; i < 12; i++) { keys.unshift(`${y}-${String(mo).padStart(2, '0')}`); mo--; if (!mo) { mo = 12; y--; } } }
-  const t = { rent: 0, other: 0, interest: 0, hin: 0, costs: 0, byKind: {}, months: [] };
+  const t = { rent: 0, other: 0, interest: 0, hin: 0, div: 0, costs: 0, byKind: {}, months: [] };
   for (const key of keys) { const x = model[key] || { rent: 0, other: 0, interest: 0, hin: 0, costs: 0, byKind: {} };
-    t.rent += x.rent; t.other += x.other; t.interest += x.interest; t.hin += x.hin || 0; t.costs += x.costs;
+    t.rent += x.rent; t.other += x.other; t.interest += x.interest; t.hin += x.hin || 0; t.div += x.div || 0; t.costs += x.costs;
     for (const [kk, v] of Object.entries(x.byKind)) t.byKind[kk] = (t.byKind[kk] || 0) + v;
-    t.months.push({ key, inc: x.rent + x.other + x.interest + (x.hin || 0), out: x.costs, current: key === ym }); }
-  t.income = t.rent + t.other + t.interest + t.hin; t.net = t.income - t.costs;
+    t.months.push({ key, inc: x.rent + x.other + x.interest + (x.hin || 0) + (x.div || 0), out: x.costs, current: key === ym }); }
+  t.income = t.rent + t.other + t.interest + t.hin + t.div; t.net = t.income - t.costs;
   return t;
 }
 function ieCard() {
@@ -2588,7 +2616,7 @@ function ieCard() {
   const bars = `<div class="iebars">${t.months.map(x => `<div class="ieb${x.current ? ' cur' : ''}"><div class="iebp"><i class="in" style="height:${(x.inc / max * 100).toFixed(1)}%"></i><i class="out" style="height:${(x.out / max * 100).toFixed(1)}%"></i></div><span>${MONTHS[+x.key.slice(5, 7) - 1][0]}</span></div>`).join('')}</div>
     <div class="legend"><span><i class="lin"></i>Income</span><span><i class="lout"></i>Expenses</span></div>`;
   const rows = (list, total) => list.filter(([, v]) => v > 0.5).map(([l, v, ck]) => `<div class="arow ie${ck ? ' tap' : ''}"${ck ? ` data-iecat="${ck}"` : ''}><span class="al">${l}${ck ? ' <span class="chev">›</span>' : ''}</span><span class="av">${whole(v, H)}</span><span class="ap">${total ? Math.round(v / total * 100) + '%' : ''}</span></div>`).join('') || '<p class="sub">None in this period.</p>';
-  const inc = [['Your income (transactions)', t.hin], ['Rent', t.rent], ['Other property income', t.other], ['Interest (estimated)', t.interest]];
+  const inc = [['Your income (transactions)', t.hin], ['Rent', t.rent], ['Other property income', t.other], ['Dividends', t.div], ['Interest (estimated)', t.interest]];
   const CC = cats(), catKey = kk => { if (!kk.startsWith('cat:')) return ''; const nm = kk.slice(4); if (nm === 'No category') return 'none'; const c = CC.rows.find(x => !x.parent_id && x.name === nm); return c ? String(c.id) : ''; };
   const exp = Object.entries(t.byKind).sort((a, b) => b[1] - a[1]).map(([kk, v]) => [esc(kk.startsWith('cat:') ? kk.slice(4) : pmeta(kk)[0] + ' (property)'), v, catKey(kk)]);
   const n = t.months.length || 1;
@@ -3091,7 +3119,7 @@ function spendBy(a, b) {   /* household spending by top category (in home curren
   /* 1.23: rent, other property income and property costs (your share), and estimated interest: the same figures as Overview */
   const m = ieModel(), y0 = a.slice(0, 7), y1 = b.slice(0, 7), addIn = (k, v) => { if (v > 0.005) { inc[k] = (inc[k] || 0) + v; totalIn += v; } };
   for (const [ym, x] of Object.entries(m)) { if (ym < y0 || ym > y1) continue;
-    addIn('Rent', x.rent); addIn('Other property income', x.other); addIn('Interest (estimated)', x.interest);
+    addIn('Rent', x.rent); addIn('Other property income', x.other); addIn('Interest (estimated)', x.interest); addIn('Dividends', x.div || 0);
     for (const [kk, v] of Object.entries(x.byKind)) { if (v <= 0.005) continue;
       const name = kk === 'cat:Loans written off' ? 'Loans written off' : kk.startsWith('cat:') ? null : pmeta(kk)[0] + ' (property)';
       if (name) { out[name] = (out[name] || 0) + v; total += v; count++; } } }
@@ -3182,6 +3210,7 @@ function standTable(t, H, out) {
     let pnet = 0; for (const p of q('SELECT * FROM properties')) { const s2 = propertyStats(p); pnet += conv((s2.sumNet || 0) * s2.share, p.currency || H, H) || 0; }
     const row = (l, v, paid, note, noCh) => { const ch = !noCh && paid != null && v != null ? v - paid : null; if (ch != null) { pv += v; pp += paid; } pr.push(`<tr><td>${l}${note ? `<div class="psub">${note}</div>` : ''}</td>${td(v < 0 ? '−' + m(-v) : m(v), v < 0 ? 'down' : '')}${td(paid != null ? m(paid) : '')}${td(ch != null ? (ch >= 0 ? '+' : '−') + m(Math.abs(ch)) : '', sgn(ch))}${td(ch != null && paid ? pct(ch / paid) : '', sgn(ch))}</tr>`); };
     row('Bank accounts & cash', t.cash + (t.debt || 0));
+    if (t.inv) row('Investments', t.inv, t.invCost, 'value and book cost of what you hold now; dividends and sales are in Investments');
     if (t.debt > 0.005) row('Owed on credit cards', -t.debt);
     if (t.re) row('Real estate', t.re, t.reInvested, `value change only; rent less costs since bought: ${pnet >= 0 ? '+' : '−'}${m(Math.abs(pnet))}`);
     if (mvAll) row('Precious metals', mvAll, mc || null, mvAll - mv > 0.5 ? `change counted on holdings with a price paid (${m(mv)} of ${m(mvAll)})` : '');
@@ -3189,7 +3218,7 @@ function standTable(t, H, out) {
     if (t.other) row('Other assets', t.other, t.otherCost || null);
     if (out) { out.pv = pv; out.pp = pp; }
     return `<h2>Where you stand</h2><table><thead><tr><th></th><th class="n">Value today</th><th class="n">Paid</th><th class="n">Profit / loss</th><th class="n">%</th></tr></thead><tbody>${pr.join('')}
-      <tr class="tot"><td>Net worth</td>${td(m(t.total))}<td class="n">${pp ? m(pp) : ''}</td>${td(pp ? (pv - pp >= 0 ? '+' : '−') + m(Math.abs(pv - pp)) : '', sgn(pv - pp))}${td(pp ? pct((pv - pp) / pp) : '', sgn(pv - pp))}</tr></tbody></table>${pp ? '<p class="pnote">Total profit / loss is on what has a price paid: real estate, metals with a price paid, other assets.</p>' : ''}`; }
+      <tr class="tot"><td>Net worth</td>${td(m(t.total))}<td class="n">${pp ? m(pp) : ''}</td>${td(pp ? (pv - pp >= 0 ? '+' : '−') + m(Math.abs(pv - pp)) : '', sgn(pv - pp))}${td(pp ? pct((pv - pp) / pp) : '', sgn(pv - pp))}</tr></tbody></table>${pp ? '<p class="pnote">Total profit / loss is on what has a price paid: investments, real estate, metals with a price paid, other assets.</p>' : ''}`; }
 }
 /* 1.37: a one-page summary: where you stand, the largest holdings, how it has done, and what the coming year looks like */
 function printSummary() {
@@ -3200,6 +3229,7 @@ function printSummary() {
   const items = [];
   for (const a of q('SELECT * FROM accounts')) { if (!acctOpen(a)) continue; const b = acctBalance(a.id); if (!b) continue; const v = conv(b.balance * shareOf(a), a.currency || H, H); if (v != null && Math.abs(v) >= 0.5) items.push([a.name, a.type === 'credit' ? 'Credit card' : 'Account', v]); }
   for (const p of q('SELECT * FROM properties')) { const st = propertyStats(p), v = conv(st.value * st.share, p.currency || H, H); if (v != null) items.push([p.name, p.main_home ? 'Main home' : 'Property', v]); }
+  for (const iv of q('SELECT * FROM investments')) { const s3 = invStats(iv); if (s3.qty > 0 && s3.valueH != null) items.push([iv.name, (iv.symbol ? iv.symbol + ' · ' : '') + invAcctName(iv.account), s3.valueH]); }
   const byMetal = {}; for (const x of q('SELECT * FROM metal_holdings')) { const s2 = holdingStats(x); if (s2.valueHome != null) byMetal[x.metal] = (byMetal[x.metal] || 0) + s2.valueHome; }
   for (const [k, v] of Object.entries(byMetal)) items.push([(METALS.find(z => z.sym === k) || {}).name || k, 'Metal', v]);
   for (const o of q('SELECT * FROM other_assets')) { const av = assetValue(o.id); if (!av) continue; const v = conv(av.value * shareOf(o), o.currency || H, H); if (v != null) items.push([o.name, 'Other asset', v]); }
@@ -3290,7 +3320,7 @@ function printReport() {
   const model = ieModel();
   if (Object.keys(model).length) {
     const r = ieRange(model, 'L12');
-    const inc = [['Your income (transactions)', r.hin], ['Rent', r.rent], ['Other property income', r.other], ['Interest (estimated)', r.interest]].filter(x => x[1] > 0.5);
+    const inc = [['Your income (transactions)', r.hin], ['Rent', r.rent], ['Other property income', r.other], ['Dividends', r.div || 0], ['Interest (estimated)', r.interest]].filter(x => x[1] > 0.5);
     const exp = Object.entries(r.byKind).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k.startsWith('cat:') ? k.slice(4) : pmeta(k)[0] + ' (property)', v]);
     h += `<h2>Income & expenses <small>last 12 months</small></h2><div class="pcols"><table><thead><tr><th>Income</th><th class="n"></th><th class="n">%</th></tr></thead><tbody>` +
       inc.map(([l, v]) => `<tr><td>${esc(l)}</td>${td(m(v))}${td(Math.round(v / (r.income || 1) * 100) + '%')}</tr>`).join('') + `<tr class="tot"><td>Total</td>${td(m(r.income))}<td></td></tr></tbody></table>
@@ -4422,8 +4452,8 @@ view().addEventListener('contextmenu', e => {
 
 /* ---------------- 1.10: Back goes to the page you saw before ---------------- */
 const NAVH = []; let navLast = null, navRestoring = false;
-const NAVKEYS = ['tab', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'txAcct', 'txMonth', 'reconId'];
-const navKey = s => ['tab', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'reconId'].map(k => s[k] == null ? '' : s[k]).join('|');
+const NAVKEYS = ['tab', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'invId', 'txAcct', 'txMonth', 'reconId'];
+const navKey = s => ['tab', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'invId', 'reconId'].map(k => s[k] == null ? '' : s[k]).join('|');
 function navSnap() { const s = {}; for (const k of NAVKEYS) s[k] = state[k] == null ? null : state[k]; return s; }
 function navBefore() {   /* called at the start of every render */
   const cur = navSnap();
@@ -4472,7 +4502,7 @@ function enhanceView() {
   v.querySelectorAll('.txns, .txlist, .catlist, .alloc, .catbars').forEach((list, li) => {
     const items = Array.from(list.children).filter(c => !c.classList.contains('txday') && !c.classList.contains('morebtn'));
     if (items.length <= LIST_SHOW + 2) return;
-    const key = page + ':' + li + ':' + (state.propertyId || state.accountId || state.assetId || state.loanId || '');
+    const key = page + ':' + li + ':' + (state.propertyId || state.accountId || state.assetId || state.loanId || state.invId || '');
     const open = !!state.showAll[key], cut = items[LIST_SHOW];
     let hide = false;
     for (const c of Array.from(list.children)) { if (c === cut) hide = true; if (hide && !open) c.classList.add('more-hidden'); }
@@ -4485,7 +4515,7 @@ function enhanceView() {
   });
   /* quick add on the Cash flow pages */
   const fab = document.getElementById('fab');
-  if (fab) { const inDetail = state.propertyId || state.accountId || state.assetId || state.loanId;
+  if (fab) { const inDetail = state.propertyId || state.accountId || state.assetId || state.loanId || state.invId;
     fab.hidden = !!state.sel || !(['overview', 'money', 'accounts'].includes(state.tab) && !(state.tab === 'accounts' && inDetail) && q('SELECT COUNT(*) n FROM accounts')[0].n); v.style.paddingBottom = fab.hidden ? '' : '96px'; }
 }
 
@@ -4499,8 +4529,8 @@ function enhanceView() {
      same day, same account or category name…), so nothing is doubled.
    The sync folder is any folder your devices share, for example with Syncthing: the app keeps one file there,
    "KJT Finance data.kjtf" (encrypted when you use a passcode), and merges the copies other devices write. */
-const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', 'other_assets', 'loans', 'recurring', 'transactions',
-  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'payee_rules'];
+const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', 'other_assets', 'loans', 'investments', 'recurring', 'transactions',
+  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules'];
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
 const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|csvmap:.*)$/;
@@ -4553,9 +4583,11 @@ const SYNC_SPEC = {
   asset_values: { fk: { asset_id: 'other_assets' }, nat: r => [r.asset_id, r.date, r.value] },
   loan_payments: { fk: { loan_id: 'loans', account_id: 'accounts' }, nat: r => [r.loan_id, r.date, r.principal, r.interest] },
   payee_rules: { fk: { category_id: 'categories', to_account_id: 'accounts' }, nat: r => [r.pattern] },
+  investments: { nat: r => [r.kind, low(r.symbol || r.name), r.account] },
+  inv_trades: { fk: { inv_id: 'investments' }, nat: r => [r.inv_id, r.date, r.kind, r.qty, r.price, r.amount] },
 };
 const REQUIRED = { account_balances: 'account_id', transactions: 'account_id', recurring: 'account_id', rent_periods: 'property_id', property_items: 'property_id',
-  property_values: 'property_id', property_years: 'property_id', asset_values: 'asset_id', loan_payments: 'loan_id' };
+  property_values: 'property_id', property_years: 'property_id', asset_values: 'asset_id', loan_payments: 'loan_id', inv_trades: 'inv_id' };
 /* brings another copy of the data into this one. firstTime: the two copies were started separately, so things that look the same are the same */
 function mergeDb(rdb, firstTime) {
   const st = { added: 0, updated: 0, deleted: 0, theirsOlder: 0 }, idmap = {}, tomb = {};
@@ -4944,7 +4976,7 @@ async function startFresh() {
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); run('DELETE FROM sync_busy'); return bad('Could not erase: ' + e.message); }
   run('DELETE FROM sync_busy'); FOLDED = null; clearCats(); prepareDb(); await saveNow();
-  Object.assign(state, { tab: 'overview', propertyId: null, accountId: null, assetId: null, loanId: null, txAcct: '', txCat: '', txSearch: '' });
+  Object.assign(state, { tab: 'overview', propertyId: null, accountId: null, assetId: null, loanId: null, invId: null, txAcct: '', txCat: '', txSearch: '' });
   toast('Everything is erased: you can import your MMEX file now (Settings › Your data)'); render();
 }
 
@@ -5075,7 +5107,7 @@ function monthSheet() {
   const catOut = Object.entries(x.byKind).filter(([k]) => k.startsWith('cat:')).reduce((a, [, v]) => a + v, 0);
   const propCosts = Object.entries(x.byKind).filter(([k]) => !k.startsWith('cat:'));
   const row = (l, v, cls, sub) => `<div class="arow ie"><span class="al">${l}${sub ? `<span class="sub"><br>${sub}</span>` : ''}</span><span class="av ${cls || ''}">${whole(v, H)}</span><span class="ap"></span></div>`;
-  const inc = x.rent + x.other + x.interest + (x.hin || 0);
+  const inc = x.rent + x.other + x.interest + (x.hin || 0) + (x.div || 0);
   openSheet(`<h2>${new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}: what makes up the numbers</h2>
     <h3 class="ieh">Cash flow (every transaction, as under Cash flow)</h3><div class="alloc">
       ${row('Money in', allIn, 'up')}${row('Money out', allOut, 'down')}
@@ -5086,7 +5118,7 @@ function monthSheet() {
     <h3 class="ieh">Income (this month)</h3><div class="alloc">
       ${row('Your income transactions', x.hin || 0, 'up', 'money in, without savings, loans and property-linked ones; your share of joint accounts')}
       ${x.rent ? row('Rent', x.rent, 'up', 'from the rent set on your properties (your share)') : ''}${x.other ? row('Other property income', x.other, 'up', 'set on the property, plus property-linked money in') : ''}
-      ${x.interest ? row('Interest (estimated)', x.interest, 'up', 'from the interest rate set on savings accounts') : ''}
+      ${x.interest ? row('Interest (estimated)', x.interest, 'up', 'from the interest rate set on savings accounts') : ''}${x.div ? row('Dividends', x.div, 'up', 'recorded on your investments') : ''}
       ${row('<b>Income</b>', inc, 'up')}</div>
     <h3 class="ieh">Expenses (this month)</h3><div class="alloc">
       ${row('Your spending transactions', catOut, 'down', 'money out, without savings, loans and property-linked ones; your share of joint accounts')}
@@ -5099,7 +5131,7 @@ function monthSheet() {
 }
 function monthCard() {
   const ym = today().slice(0, 7), x = ieModel()[ym] || { rent: 0, other: 0, interest: 0, hin: 0, costs: 0 }, H = home();
-  const inc = x.rent + x.other + x.interest + (x.hin || 0), out = x.costs, mx = Math.max(inc, out, 1), net = inc - out;
+  const inc = x.rent + x.other + x.interest + (x.hin || 0) + (x.div || 0), out = x.costs, mx = Math.max(inc, out, 1), net = inc - out;
   return `<h2 class="sect" data-ftot="${esc((net >= 0 ? '+' : '') + whole(net, H))}">This month <span class="sub">${new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long' })}</span></h2><div class="card tap" data-act="why-month">
     <div class="mrow"><span class="k up">Income</span><span class="v up">${whole(inc, H)}</span><span class="mb"><i class="mbi" style="width:${(inc / mx * 100).toFixed(1)}%"></i></span></div>
     <div class="mrow"><span class="k down">Expenses</span><span class="v down">${whole(out, H)}</span><span class="mb"><i class="mbo" style="width:${(out / mx * 100).toFixed(1)}%"></i></span></div>
@@ -5320,6 +5352,7 @@ function pageVerse() {
   else if (state.tab === 'accounts' && !inDetail) refs = q("SELECT COUNT(*) n FROM accounts WHERE type='credit'")[0].n ? ['Proverbs 22:7', 'Romans 13:8'] : ['Proverbs 27:23', 'Proverbs 21:20'];
   else if (state.tab === 'accounts' && inDetail) { const a = q('SELECT type FROM accounts WHERE id=?', [state.accountId])[0]; if (a && a.type === 'credit') refs = ['Proverbs 22:7', 'Romans 13:8']; }
   else if (state.tab === 'money') refs = ['Deuteronomy 8:18', 'Proverbs 14:23'];
+  else if (state.tab === 'invest') refs = INV_VERSES;
   if (!refs) return '';
   return `<div class="pverse">${verseHtml(refs[Math.floor(dnum(today())) % refs.length])}</div>`;
 }
@@ -5398,4 +5431,217 @@ function renderStewardship() {
     SV('1 Corinthians 10:31', 'Colossians 3:17', 'Proverbs 3:6'));
   h += `<p class="sub stwfoot">Scripture quotations from the King James Version (public domain). <span class="xc">☩</span> marks the words of Christ. Church Fathers: St. Clement from the Ante-Nicene Fathers translation, St. John Chrysostom from the 1869 translation of his discourses (both public domain); St. Basil translated from the Greek for this app.</p>`;
   view().innerHTML = h;
+}
+
+
+/* ---------------- 1.38: Investments (stocks, ETFs and funds) ----------------
+   Simple to enter: find it by symbol or name, how many, what you paid in all, which account. The rest is worked out.
+   Book cost is the Canadian average cost (adjusted cost base): a sale takes out its share of the average cost.
+   Prices: Yahoo Finance and, for US, German, Hong Kong and Japanese listings, Stooq; with two prices the middle is used,
+   unless they are more than 5% apart (then Yahoo's, which matches the exact listing). You can always set a price yourself. */
+const INV_ACCTS = [['tfsa', 'TFSA'], ['rrsp', 'RRSP'], ['fhsa', 'FHSA'], ['resp', 'RESP'], ['rrif', 'RRIF / LIF'], ['nonreg', 'Non-registered'], ['401k', '401(k)'], ['ira', 'IRA'], ['roth', 'Roth IRA'], ['other', 'Other']];
+const invAcctName = k => (INV_ACCTS.find(a => a[0] === k) || [0, 'Other'])[1];
+const INV_VERSES = ['Matthew 25:21', 'Ecclesiastes 11:2', 'Proverbs 21:5', 'Proverbs 13:11', 'Proverbs 28:20', 'Luke 14:28'];
+const YQ = (path, host) => `https://query${host || 1}.finance.yahoo.com${path}`;
+function stooqSym(sym) {
+  const m = /^([A-Z0-9][A-Z0-9\-]*)(?:\.([A-Z]{1,3}))?$/.exec(String(sym || '').toUpperCase()); if (!m) return null;
+  const suf = m[2] ? { DE: 'de', HK: 'hk', T: 'jp' }[m[2]] : 'us'; if (!suf) return null;
+  return { s: m[1].toLowerCase() + '.' + suf, cur: { us: 'USD', de: 'EUR', hk: 'HKD', jp: 'JPY' }[suf] };
+}
+async function fetchStock(sym) {
+  const out = {};
+  try { const path = `/v8/finance/chart/${encodeURIComponent(sym)}?range=5d&interval=1d`, b = await getText(YQ(path), YQ(path, 2), 'Mozilla/5.0');
+    if (b) { const m = JSON.parse(b).chart.result[0].meta; let pr = +m.regularMarketPrice, pv = +(m.chartPreviousClose || m.previousClose || 0), cur = m.currency;
+      const sub = { GBp: 'GBP', ZAc: 'ZAR', ILA: 'ILS' }[cur]; if (sub) { pr /= 100; pv /= 100; cur = sub; }
+      if (pr > 0) out.yahoo = { price: pr, prev: pv > 0 ? pv : null, cur, name: m.longName || m.shortName || '', exch: m.fullExchangeName || m.exchangeName || '' }; } } catch (e) { /* not now */ }
+  const st = stooqSym(sym);
+  if (st && (!out.yahoo || out.yahoo.cur === st.cur)) try { const b = await getText(`https://stooq.com/q/l/?s=${st.s}&f=sd2t2c&h&e=csv`);
+    if (b) { const ln = b.trim().split(/\r?\n/)[1] || '', c = +ln.split(',')[3]; if (c > 0) out.stooq = { price: c, cur: st.cur }; } } catch (e) { /* not now */ }
+  return out;
+}
+function pickStock(r) {
+  if (r.yahoo && r.stooq) { const a = r.yahoo.price, b = r.stooq.price; return Math.abs(a - b) / a > 0.05 ? { price: a, src: 'Yahoo Finance' } : { price: (a + b) / 2, src: 'middle of 2 sources' }; }
+  if (r.yahoo) return { price: r.yahoo.price, src: 'Yahoo Finance' }; if (r.stooq) return { price: r.stooq.price, src: 'Stooq' }; return null;
+}
+async function refreshStock(sym, now) {
+  const r = await fetchStock(sym), pk = pickStock(r); if (!pk) return false; now = now || new Date().toISOString();
+  const cur = (r.yahoo && r.yahoo.cur) || (r.stooq && r.stooq.cur) || null, prev = r.yahoo && r.yahoo.prev;
+  for (const [src, x] of Object.entries(r)) run('INSERT OR REPLACE INTO source_quotes(source,kind,code,value,updated) VALUES(?,?,?,?,?)', [src, 'stock', sym, x.price, now]);
+  run('INSERT INTO prices(symbol,price,currency,updated,source,prev) VALUES(?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET price=excluded.price, currency=excluded.currency, updated=excluded.updated, source=excluded.source, prev=excluded.prev',
+    ['S:' + sym, pk.price, cur, now, pk.src, prev || null]);
+  run('INSERT OR REPLACE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', ['S:' + sym, now.slice(0, 10), pk.price, 'app (daily)']);
+  if (cur) run('UPDATE investments SET currency=? WHERE symbol=? AND (currency IS NULL OR currency=\'\')', [cur, sym]);
+  if (r.yahoo && r.yahoo.exch) run('UPDATE investments SET exchange=? WHERE symbol=? AND (exchange IS NULL OR exchange=\'\')', [r.yahoo.exch, sym]);
+  return true;
+}
+/* past prices, for net worth over time: once per symbol, five years of weekly closes */
+async function stockHistory(sym) {
+  try { const path = `/v8/finance/chart/${encodeURIComponent(sym)}?range=5y&interval=1wk`, b = await getText(YQ(path), YQ(path, 2), 'Mozilla/5.0'); if (!b) return 0;
+    const res = JSON.parse(b).chart.result[0], ts = res.timestamp || [], cl = ((res.indicators || {}).quote || [{}])[0].close || [], k = { GBp: 0.01, ZAc: 0.01, ILA: 0.01 }[res.meta.currency] || 1;
+    const rows = []; ts.forEach((t, i) => { if (cl[i] > 0) rows.push(['S:' + sym, new Date(t * 1000).toISOString().slice(0, 10), cl[i] * k, 'Yahoo Finance (weekly)']); });
+    if (rows.length) bulk('INSERT OR IGNORE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', rows); return rows.length; } catch (e) { return 0; }
+}
+async function updateStocks(now) {
+  const syms = q("SELECT DISTINCT symbol FROM investments WHERE symbol IS NOT NULL AND symbol<>''").map(r => r.symbol); let n = 0;
+  for (const s2 of syms) { if (await refreshStock(s2, now)) n++;
+    if (!q('SELECT COUNT(*) n FROM price_history WHERE symbol=?', ['S:' + s2])[0].n > 5) await stockHistory(s2); }
+  if (n) { clearHist(); save('auto'); } return n;
+}
+async function stockSearch(text) {
+  const path = `/v1/finance/search?q=${encodeURIComponent(text)}&quotesCount=10&newsCount=0&listsCount=0`;
+  const b = await getText(YQ(path), YQ(path, 2), 'Mozilla/5.0'); if (!b) return null;
+  try { return (JSON.parse(b).quotes || []).filter(x => ['EQUITY', 'ETF', 'MUTUALFUND'].includes(x.quoteType))
+    .map(x => ({ symbol: x.symbol, name: x.longname || x.shortname || x.symbol, exch: x.exchDisp || x.exchange || '', type: { EQUITY: 'Stock', ETF: 'ETF', MUTUALFUND: 'Fund' }[x.quoteType] })); } catch (e) { return []; }
+}
+/* what you hold of one investment, on a day (or today): average cost, sales, dividends */
+function invPos(inv, upTo) {
+  const o = { qty: 0, cost: 0, realized: 0, div: 0, divYear: 0, realYear: 0, bought: 0 }, y = today().slice(0, 4);
+  for (const t of q('SELECT * FROM inv_trades WHERE inv_id=? ORDER BY date, id', [inv.id])) { if (upTo && t.date > upTo) break;
+    if (t.kind === 'buy') { o.qty += t.qty; o.cost += t.qty * t.price + (t.fees || 0); o.bought += t.qty * t.price + (t.fees || 0); }
+    else if (t.kind === 'sell') { const avg = o.qty > 0 ? o.cost / o.qty : 0, qn = Math.min(t.qty, o.qty), g = qn * t.price - (t.fees || 0) - avg * qn;
+      o.cost -= avg * qn; o.qty -= qn; o.realized += g; if (t.date.slice(0, 4) === y) o.realYear += g; if (o.qty < 1e-9) { o.qty = 0; o.cost = 0; } }
+    else if (t.kind === 'div') { o.div += t.amount; if (t.date.slice(0, 4) === y) o.divYear += t.amount; } }
+  return o;
+}
+function invPrice(inv) {
+  const p = inv.symbol ? q('SELECT * FROM prices WHERE symbol=?', ['S:' + inv.symbol])[0] : null;
+  const feed = p && p.price > 0 ? { price: p.price, prev: p.prev, date: (p.updated || '').slice(0, 10), src: p.source, cur: p.currency } : null;
+  const own = inv.price > 0 ? { price: inv.price, prev: null, date: inv.price_date || '', src: 'your price', cur: inv.currency } : null;
+  if (own && (!feed || own.date > feed.date)) return own; return feed;
+}
+function invStats(inv) {
+  const H = home(), pos = invPos(inv), pr = invPrice(inv), c = inv.currency || (pr && pr.cur) || H;
+  const value = pr ? pos.qty * pr.price : null, gain = value != null ? value - pos.cost : null;
+  return Object.assign(pos, { pr, c, value, gain, gainPct: gain != null && pos.cost > 0 ? gain / pos.cost : null,
+    day: pr && pr.prev ? (pr.price - pr.prev) * pos.qty : null, valueH: value != null ? conv(value, c, H) : null, costH: conv(pos.cost, c, H),
+    totalRet: gain != null ? gain + pos.realized + pos.div : null, stale: pr && pr.date && dnum(today()) - dnum(pr.date) > 4 });
+}
+function invTotals() {
+  const H = home(); const o = { value: 0, cost: 0, day: 0, div: 0, real: 0, n: 0, missing: false, byAcct: {} };
+  for (const inv of q('SELECT * FROM investments')) { const s2 = invStats(inv); if (s2.qty <= 0 && !s2.div && !s2.realized) continue;
+    if (s2.qty > 0) { if (s2.valueH == null) { o.missing = true; continue; } o.n++; o.value += s2.valueH; o.cost += s2.costH || 0; o.day += conv(s2.day || 0, s2.c, H) || 0;
+      const b = o.byAcct[inv.account] = o.byAcct[inv.account] || { v: 0, c: 0, n: 0 }; b.v += s2.valueH; b.c += s2.costH || 0; b.n++; }
+    o.div += conv(s2.divYear, s2.c, H) || 0; o.real += conv(s2.realYear, s2.c, H) || 0; }
+  return o;
+}
+function renderInvestments() {
+  setTitle('Assets');
+  const H = home(), invs = q('SELECT * FROM investments ORDER BY name'), T = invTotals();
+  let h = missingWarn();
+  const held = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty > 0), past = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty <= 0);
+  if (held.length) { const ch = T.cost ? T.value / T.cost - 1 : null;
+    h += secSummary({ label: `Investments (${H})`, big: whole(T.value, H),
+      sub: [`${T.n} holding${T.n === 1 ? '' : 's'}${T.day ? ` · today <span class="${signCls(T.day)}">${sgnW(T.day, H)}</span>` : ''}`],
+      stats: [['Book cost', whole(T.cost, H)], ['Up or down', sgnW(T.value - T.cost, H), signCls(T.value - T.cost)], ['Change', pct(ch), signCls(ch)]],
+      rowsTitle: 'By account', rows: Object.entries(T.byAcct).sort((a, b) => b[1].v - a[1].v).map(([k, b]) => [invAcctName(k), whole(b.v, H), '', `${b.n} · <span class="${signCls(b.v - b.c)}">${b.c ? pct(b.v / b.c - 1) : ''}</span>`]),
+      foot: [T.div ? `Dividends and distributions this year: ${whole(T.div, H)}` : '', T.real ? `Gains or losses from sales this year: ${sgnW(T.real, H)}` : '', T.missing ? '<span class="warn-t">An investment has no price yet: press ↻ when online, or set its price.</span>' : ''] }); }
+  const groups = {}; for (const x of held) (groups[x[0].account] = groups[x[0].account] || []).push(x);
+  for (const [k] of INV_ACCTS) { const g = groups[k]; if (!g) continue; const tv = g.reduce((a, [, s2]) => a + (s2.valueH || 0), 0);
+    h += `<h2 class="sect" data-ftot="${esc(whole(tv, H))}">${invAcctName(k)}</h2><div class="card"><div class="txns" style="margin-top:0">${g.sort((a, b) => (b[1].valueH || 0) - (a[1].valueH || 0)).map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`; }
+  if (!held.length) h += `<div class="card empty"><b>No investments yet</b><p class="sub">Stocks, ETFs and funds: find one by its symbol or name, say how many and what you paid. Prices come in by themselves.</p>${versesOn() ? verseHtml('Matthew 25:21') : ''}</div>`;
+  h += `<button class="btn wide" data-act="add-inv">+ Add an investment</button>`;
+  if (past.length) h += `<h2 class="sect" data-fdef="1">Sold <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
+  view().innerHTML = h;
+}
+function invRow(i, s2) {
+  return `<div class="txn" data-inv="${i.id}"><div class="txn-top"><span class="txn-date">${esc(i.symbol || '')}${i.exchange ? ' · ' + esc(i.exchange) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
+    <div class="txn-body"><div class="sub">${s2.qty > 0 ? `${fmtNum(s2.qty)} × ${s2.pr ? money(s2.pr.price, s2.c) : '—'}${s2.stale ? ' <span class="warn-t">(' + fmtDate(s2.pr.date) + ')</span>' : ''}` : 'sold' + (s2.realized ? ` · ${s2.realized >= 0 ? 'gain' : 'loss'} ${money(Math.abs(s2.realized), s2.c, { dec: 0 })}` : '')}</div>
+      <div class="r">${s2.qty > 0 ? `<div class="strongv">${s2.value != null ? money(s2.value, s2.c, { dec: 0 }) : '—'}</div><div class="sub ${signCls(s2.gainPct)}">${s2.gainPct != null ? pct(s2.gainPct) : ''}</div>` : ''}</div></div></div>`;
+}
+function renderInvestment(id) {
+  const i = q('SELECT * FROM investments WHERE id=?', [id])[0]; if (!i) { state.invId = null; return renderInvestments(); }
+  setTitle(i.symbol || i.name, true);
+  const s2 = invStats(i), c = s2.c, H = home(), tr = q('SELECT * FROM inv_trades WHERE inv_id=? ORDER BY date DESC, id DESC', [id]);
+  let h = `<div class="card"><div class="phead"><span class="pbadge">${SUBICON.invest()}</span><div><h3>${esc(i.name)}</h3><div class="sub">${esc([i.symbol, i.exchange, invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
+    <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Price</div><div class="v">${s2.pr ? money(s2.pr.price, c) : '—'}</div>${s2.pr ? `<div class="sub${s2.stale ? ' warn-t' : ''}">${s2.pr.prev ? `<span class="${signCls(s2.pr.price - s2.pr.prev)}">${pct(s2.pr.price / s2.pr.prev - 1)}</span> · ` : ''}${fmtDate(s2.pr.date)} · ${esc(s2.pr.src || '')}</div>` : ''}</div>
+      <div class="stat"><div class="k">You hold</div><div class="v">${fmtNum(s2.qty)}</div></div><div class="stat"><div class="k">Value</div><div class="v">${s2.value != null ? money(s2.value, c) : '—'}</div>${c !== H && s2.valueH != null ? `<div class="sub">${whole(s2.valueH, H)}</div>` : ''}</div></div>
+    <div class="rows" style="margin-top:8px">
+      <div class="row"><span class="k">Book cost (average cost)</span><span class="v">${money(s2.cost, c)}${s2.qty > 0 ? ` <span class="sub">· ${money(s2.cost / s2.qty, c)} each</span>` : ''}</span></div>
+      ${s2.gain != null && s2.qty > 0 ? `<div class="row"><span class="k">Up or down</span><span class="v ${signCls(s2.gain)}">${s2.gain >= 0 ? '+' : '−'}${money(Math.abs(s2.gain), c)} (${pct(s2.gainPct)})</span></div>` : ''}
+      ${s2.div ? `<div class="row"><span class="k">Dividends received</span><span class="v up">${money(s2.div, c)}</span></div>` : ''}
+      ${s2.realized ? `<div class="row"><span class="k">Gains or losses from sales</span><span class="v ${signCls(s2.realized)}">${s2.realized >= 0 ? '+' : '−'}${money(Math.abs(s2.realized), c)}</span></div>` : ''}
+      ${s2.totalRet != null && (s2.div || s2.realized) ? `<div class="row strong"><span class="k">Total return</span><span class="v ${signCls(s2.totalRet)}">${s2.totalRet >= 0 ? '+' : '−'}${money(Math.abs(s2.totalRet), c)}</span></div>` : ''}
+    </div>
+    <div class="btns"><button class="btn" data-act="inv-buy">+ Buy more</button>${s2.qty > 0 ? '<button class="btn light" data-act="inv-sell">Sell</button>' : ''}<button class="btn light" data-act="inv-div">+ Dividend</button></div>
+    <div class="btns"><button class="btn light" data-act="inv-price">Set the price yourself</button><button class="btn light" data-act="inv-edit">Edit</button></div></div>`;
+  h += `<h2 class="sect">History</h2><div class="card">${tr.length ? `<div class="txns" style="margin-top:0">${tr.map(t => `<div class="txn${t.kind === 'sell' ? ' cost' : t.kind === 'div' ? ' inc' : ''}" data-itr="${t.id}"><div class="txn-top"><span class="txn-date">${fmtDate(t.date)}</span><span class="txn-desc">${{ buy: 'Bought', sell: 'Sold', div: 'Dividend' }[t.kind]}${t.kind !== 'div' ? ' ' + fmtNum(t.qty) : ''}</span></div>
+    <div class="txn-body"><div class="sub">${t.kind !== 'div' ? '@ ' + money(t.price, c) + (t.fees ? ' + fees ' + money(t.fees, c) : '') : esc(t.note || '')}</div><div class="r"><div class="strongv">${money(t.kind === 'div' ? t.amount : t.qty * t.price + (t.kind === 'buy' ? 1 : -1) * (t.fees || 0), c)}</div></div></div></div>`).join('')}</div>` : '<p class="sub">Nothing yet.</p>'}</div>`;
+  view().innerHTML = h;
+}
+/* add an investment: find it, then how many, what you paid, which account */
+function invForm(id) {
+  const i = id ? q('SELECT * FROM investments WHERE id=?', [id])[0] : null, last = getSetting('inv_last_acct', 'tfsa');
+  let pick = i ? { symbol: i.symbol, name: i.name, exch: i.exchange } : null;
+  const acctSel = v => `<label class="f"><span>Account</span><select name="account">${INV_ACCTS.map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
+  openSheet(`<h2>${i ? 'Edit investment' : 'Add an investment'}</h2>
+    ${i ? '' : `<label class="f"><span>Find it: symbol or name</span><div class="srow"><input name="find" autocomplete="off" placeholder="e.g. XEQT, VFV, Apple, Shopify"><button class="btn light" data-f="find" type="button">Search</button></div></label>
+    <div class="ires"></div><p class="hint">Can't find it, or no connection? <button type="button" class="linkbtn" data-f="manual">Type it in yourself</button></p>`}
+    <div class="ipicked"${i ? '' : ' hidden'}>
+      ${field('name', 'Name', i ? i.name : '', 'autocomplete="off"')}
+      <div class="f2">${field('symbol', 'Symbol (for prices)', i ? i.symbol : '', 'autocomplete="off" placeholder="e.g. XEQT.TO"')}${field('currency', 'Currency', i ? i.currency : '', 'autocomplete="off" placeholder="e.g. CAD"')}</div>
+      ${acctSel(i ? i.account : last)}
+      ${i ? '' : `<div class="f2">${field('qty', 'How many (shares or units)', '', 'inputmode="decimal"')}${field('total', 'What you paid in all, with fees', '', 'inputmode="decimal"')}</div>
+      ${field('date', 'Date bought', today(), 'type="date"')}`}
+      <details${i && (i.broker || i.notes) ? ' open' : ''}><summary>More (optional)</summary>${field('broker', 'Where it is held (bank or broker)', i ? i.broker : '', 'autocomplete="off"')}<label class="f"><span>Notes</span><textarea name="notes">${esc(i ? i.notes : '')}</textarea></label></details>
+      <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
+      ${i ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>' : ''}</div>
+    ${i ? '' : '<div class="btns iclose"><button class="btn light" data-f="cancel">Cancel</button></div>'}`, box => {
+    const showPicked = p => { pick = p; box.querySelector('.ipicked').hidden = false; const ic = box.querySelector('.iclose'); if (ic) ic.hidden = true;
+      if (p) { box.querySelector('[name=name]').value = p.name || ''; box.querySelector('[name=symbol]').value = p.symbol || ''; }
+      const qn = box.querySelector('[name=qty]') || box.querySelector('[name=name]'); qn.focus();
+      if (p && p.symbol) refreshStock(p.symbol).then(ok => { const pr = ok && q('SELECT currency FROM prices WHERE symbol=?', ['S:' + p.symbol])[0]; if (pr && pr.currency) { const ce = box.querySelector('[name=currency]'); if (ce && !ce.value) ce.value = pr.currency; } }); };
+    const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const res = box.querySelector('.ires'); res.innerHTML = '<p class="sub">Searching…</p>';
+      const r = await stockSearch(v); if (r == null) { res.innerHTML = '<p class="sub warn-t">No connection. Type it in yourself, or try again later.</p>'; return; }
+      res.innerHTML = r.length ? `<div class="ilist">${r.map((x, k) => `<button type="button" class="ipick" data-k="${k}"><b>${esc(x.symbol)}</b> <span>${esc(x.name)}</span><small>${esc(x.type)} · ${esc(x.exch)}</small></button>`).join('')}</div>` : '<p class="sub">Nothing found. Try the symbol, or type it in yourself.</p>';
+      res.querySelectorAll('.ipick').forEach(bn => bn.onclick = () => { res.innerHTML = `<p class="sub">Chosen: <b>${esc(r[+bn.dataset.k].symbol)}</b> · ${esc(r[+bn.dataset.k].exch)}</p>`; showPicked(r[+bn.dataset.k]); }); };
+    const fi = box.querySelector('[name=find]'); if (fi) { fi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } }); setTimeout(() => fi.focus(), 50); }
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
+      if (f === 'cancel') return closeSheet(); if (f === 'find') return find(); if (f === 'manual') return showPicked(null);
+      if (f === 'delete') { ask(`Delete ${i.name} and its history?`).then(y => { if (!y) return; run('DELETE FROM inv_trades WHERE inv_id=?', [id]); run('DELETE FROM investments WHERE id=?', [id]); state.invId = null; save(); closeSheet(); render(); }); return; }
+      const d = formData(box), name = (d.name || '').trim(), sym = (d.symbol || '').trim().toUpperCase(), cur = (d.currency || '').trim().toUpperCase() || null;
+      if (!name) return bad('Give it a name.'); if (cur && !/^[A-Z]{3}$/.test(cur)) return bad('The currency is a 3-letter code, like CAD or USD.');
+      if (i) { run('UPDATE investments SET name=?, symbol=?, currency=?, account=?, broker=?, notes=? WHERE id=?', [name, sym || null, cur || i.currency, d.account, d.broker || null, d.notes || null, id]);
+        save(); closeSheet(); render(); return; }
+      const qn = num(d.qty), tot = num(d.total); if (!(qn > 0)) return bad('How many shares or units?'); if (!(tot >= 0) || tot == null) return bad('What you paid in all.');
+      let ex = sym ? q('SELECT * FROM investments WHERE symbol=? AND account=?', [sym, d.account])[0] : null, iid;
+      if (ex) iid = ex.id;
+      else { run('INSERT INTO investments(kind,symbol,name,exchange,currency,account,broker,notes,created) VALUES(?,?,?,?,?,?,?,?,?)', ['stock', sym || null, name, (pick && pick.exch) || null, cur, d.account, d.broker || null, d.notes || null, Date.now()]);
+        iid = q('SELECT MAX(id) id FROM investments')[0].id; }
+      run('INSERT INTO inv_trades(inv_id,date,kind,qty,price,fees) VALUES(?,?,?,?,?,?)', [iid, d.date || today(), 'buy', qn, tot / qn, 0]);
+      setSetting('inv_last_acct', d.account); save(); closeSheet(); state.tab = 'invest'; state.invId = iid; render();
+      if (ex) toast('Added to the ' + name + ' you already hold in this account');
+      if (sym) (async () => { if (await refreshStock(sym)) { await stockHistory(sym); clearHist(); save('auto'); render(); } })(); };
+  });
+}
+/* buy more, sell, dividend: date, how many, the total */
+function invTradeForm(invId, kind, tradeId) {
+  const i = q('SELECT * FROM investments WHERE id=?', [invId])[0]; if (!i) return;
+  const t = tradeId ? q('SELECT * FROM inv_trades WHERE id=?', [tradeId])[0] : { kind, date: today() }; kind = t.kind;
+  const c = i.currency || home(), pos = invPos(i);
+  const total = t.id ? (kind === 'div' ? t.amount : t.qty * t.price + (kind === 'buy' ? 1 : -1) * (t.fees || 0)) : '';
+  openSheet(`<h2>${{ buy: 'Buy more', sell: 'Sell', div: 'Dividend or distribution' }[kind]}: ${esc(i.symbol || i.name)}</h2>
+    ${field('date', 'Date', t.date, 'type="date"')}
+    ${kind !== 'div' ? field('qty', kind === 'sell' ? `How many sold (you hold ${fmtNum(pos.qty)})` : 'How many bought', t.id ? t.qty : '', 'inputmode="decimal"') : ''}
+    ${field('total', kind === 'buy' ? `What you paid in all, with fees (${c})` : kind === 'sell' ? `What you received, after fees (${c})` : `Amount received (${c})`, t.id ? +total.toFixed(2) : '', 'inputmode="decimal"')}
+    ${kind === 'div' ? `<p class="hint">Counted as income in Cash flow. If it was paid into one of your bank accounts that you also import, don't add it here too.</p>` : ''}
+    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
+    ${t.id ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'delete') { ask('Delete this entry?').then(y => { if (!y) return; run('DELETE FROM inv_trades WHERE id=?', [t.id]); save(); closeSheet(); render(); }); return; }
+      const d = formData(box), tot = num(d.total), qn = kind === 'div' ? 0 : num(d.qty);
+      if (!d.date) return bad('Choose the date.'); if (kind !== 'div' && !(qn > 0)) return bad('How many?'); if (!(tot >= 0) || tot == null) return bad('Enter the amount.');
+      if (kind === 'sell') { const held = invPos(i, d.date).qty + (t.id && t.kind === 'sell' ? t.qty : 0); if (qn > held + 1e-9) return bad(`You held ${fmtNum(held)} on that date.`); }
+      const vals = kind === 'div' ? [d.date, 0, 0, 0, tot] : [d.date, qn, tot / qn, 0, 0];
+      if (t.id) run('UPDATE inv_trades SET date=?, qty=?, price=?, fees=?, amount=? WHERE id=?', [...vals, t.id]);
+      else run('INSERT INTO inv_trades(inv_id,kind,date,qty,price,fees,amount) VALUES(?,?,?,?,?,?,?)', [invId, kind, ...vals]);
+      save(); closeSheet(); render(); }; });
+}
+function invPriceForm(id) {
+  const i = q('SELECT * FROM investments WHERE id=?', [id])[0]; if (!i) return; const c = i.currency || home();
+  openSheet(`<h2>Price of ${esc(i.symbol || i.name)}</h2><p class="sub">For a fund or anything without a public price, or when you are offline. A newer price from the internet replaces it.</p>
+    <div class="f2">${field('price', `Price of one (${c})`, i.price || '', 'inputmode="decimal"')}${field('date', 'Date', i.price_date || today(), 'type="date"')}</div>
+    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      const d = formData(box), pv = num(d.price); if (!(pv > 0)) return bad('Enter the price.');
+      run('UPDATE investments SET price=?, price_date=? WHERE id=?', [pv, d.date || today(), id]); save(); closeSheet(); render(); }; });
 }
