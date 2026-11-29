@@ -25,6 +25,7 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.37" date="2026-11-29"><description><p>A one-page summary to print or save as PDF: where you stand, the largest holdings, money in and out, and the coming year. Giving on the Stewards page. Section headers no longer reach over the Settings menu on wide screens.</p></description></release>
     <release version="1.36" date="2026-11-29"><description><p>Undo and redo for every change (Ctrl+Z / Ctrl+Y), safe with sync: an undo is a new change that reaches your other devices. Main home for a property. Property forecasts for 3 months to 10 years, with value growth from your own values. Categories can be sorted.</p></description></release>
     <release version="1.35" date="2026-11-29"><description><p>Printed report opens with where you stand: value, paid and profit or loss per kind of asset. Properties show whether they are rented, and an estimate of the next 12 months with totals. Look-alike payee names: the app asks to use one name and remembers it for future imports.</p></description></release>
     <release version="1.34" date="2026-11-28"><description><p>Property and other assets can grow (or lose) a % each year. Category icons and colours, with colour coding in transaction lists. Section headers stay at the top while you scroll. Confirm buttons that erase or delete are red.</p></description></release>

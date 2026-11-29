@@ -731,8 +731,8 @@ body.selecting main#view { padding-bottom: 150px; }
 .verse.father blockquote { font-style: normal; }
 .verse .fsrc { font-weight: 500; }
 /* 1.34: section headers stay at the top while you scroll; category icons and colours; red confirm */
-main#view > h2.sect { position: sticky; top: -14px; z-index: 6; background: var(--bg); margin-left: -12px; margin-right: -12px; padding: 10px 16px 8px; max-width: none; box-shadow: 0 1px 0 var(--soft); }
-@media (min-width: 745px) { main#view > h2.sect { padding-left: calc((100% - 720px) / 2 + 16px); padding-right: calc((100% - 720px) / 2 + 16px); } }
+/* 1.37: the header stays inside the page column (it used to reach across the whole window, over the Settings menu, and widen the page) */
+main#view > h2.sect { position: sticky; top: -14px; z-index: 4; background: var(--bg); padding: 10px 4px 8px; box-shadow: 0 1px 0 var(--soft); }
 main#view > h2.sect:first-child { margin-top: -14px; }
 .cico { flex: none; width: 30px; height: 30px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 1.05rem; line-height: 1; background: var(--soft); margin-right: 2px; }
 .txrow .cico { align-self: center; }
@@ -785,3 +785,13 @@ main#view > h2.sect:first-child { margin-top: -14px; }
   #undo svg, #redo svg { stroke: currentColor; }
 }
 .n12t td .sub .up { color: var(--up); } .n12t td .sub .down { color: var(--down); }
+/* 1.37: the one-page summary is set smaller so it fits one page */
+@media print {
+  #print .p1 { font-size: 9.2pt; line-height: 1.28; }
+  #print .p1 h1 { font-size: 17pt; }
+  #print .p1 h2 { font-size: 11pt; margin: 9pt 0 3pt; }
+  #print .p1 td { padding: 2.2pt 3pt; } #print .p1 th { padding: 2pt 3pt; font-size: 7.8pt; }
+  #print .p1 .psub, #print .p1 .pnote { font-size: 7.6pt; }
+  #print .p1 .plogo { text-align: right; }
+  #print .p1 .pf { margin-top: 8pt; }
+}

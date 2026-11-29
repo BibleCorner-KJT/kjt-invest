@@ -1,9 +1,9 @@
-/* KJT Finance 1.36 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.37 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.36';
+const APP_VERSION = '1.37';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -821,7 +821,7 @@ function render() {
    Market prices (Prices page) and Settings are left alone: they are not your money. */
 const AMT_RE = /[-+\u2212]?\s?(?:[A-Z]{1,3})?[$\u20ac\u00a3\u00a5\u20b9]\s?\d[\d,.\u00a0\u202f]*\d|[-+\u2212]?\s?(?:[A-Z]{1,3})?[$\u20ac\u00a3\u00a5\u20b9]\s?\d|\d[\d,.\u00a0\u202f]*\s?[\u20ac\u00a3]|[-+\u2212]?\d[\d,]*(?:\.\d+)?\s?%|[-+\u2212]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|\b\d+\.\d{2}\b/g;
 function markAmounts(root) {
-  if (['markets', 'currency', 'more', 'stewardship'].includes(state.tab)) return;
+  if (['markets', 'currency', 'more'].includes(state.tab)) return;
   root = root || view(); if (!root) return;
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
   while (w.nextNode()) { const n = w.currentNode, el = n.parentElement;
@@ -894,7 +894,7 @@ function renderOverview() {
   const ie12 = ieRange(ieModel(), 'L12');
   h += `<h2 class="sect" data-ftot="${esc((ie12.net >= 0 ? '+' : '') + whole(ie12.net, H))} net, 12 months">Income & expenses</h2>` + ieCard();
   h += `<h2 class="sect">Current prices <span class="sub">${mcur()} per ${pname()}</span></h2><div class="card tap" data-go="markets">${priceStrip()}</div>`;
-  if (nAll) h += `<button class="btn wide light" data-act="print-report">Print the report or save it as a PDF</button>`;
+  if (nAll) h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
   view().innerHTML = h; bindChart();
 }
 /* ---------------- 1.3: metal pictures, other assets, overview pages ---------------- */
@@ -2299,6 +2299,8 @@ view().addEventListener('click', e => {
     case 'sort-uncat': state.txCat = 'none'; render(); state.sel = new Set(Array.from(view().querySelectorAll('[data-tx]')).map(r => +r.dataset.tx)); render(); selBar();
       toast('All of them are ticked: press Edit to choose a category, or untick some first'); break;
     case 'print-report': printReport(); break;
+    case 'print-menu': printMenu(); break;
+    case 'giving-cats': givingCatsForm(); break;
     case 'add-asset': assetForm(); break;
     case 'check-update': checkUpdate(true); break;
     case 'install-update': installUpdate(); break;
@@ -2941,11 +2943,15 @@ function txForm(id, copyOf, preset) {
   });
 }
 /* ---- recurring list ---- */
+function recurringMonthly() {   /* active recurring income and payments, per month, in home currency (transfers left out) */
+  const H = home(), A = Object.fromEntries(q('SELECT id, currency FROM accounts').map(a => [a.id, a])); let inM = 0, outM = 0;
+  const perMonth = r => r.amount * (({ weekly: 52 / 12, biweekly: 26 / 12 }[r.freq] || 1 / (FREQ_MONTHS[r.freq] || 1)));
+  for (const r of q('SELECT * FROM recurring WHERE active=1')) if (r.kind !== 'transfer') { const v = conv(perMonth(r), (A[r.account_id] || {}).currency || H, H) || 0; if (r.kind === 'in') inM += v; else outM += v; }
+  return { inM, outM };
+}
 function recurringHtml() {
   const rs = q('SELECT * FROM recurring ORDER BY active DESC, next_date'), A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a])), H = home();
-  let monthlyOut = 0, monthlyIn = 0;
-  const perMonth = r => r.amount * (({ weekly: 52 / 12, biweekly: 26 / 12 }[r.freq] || 1 / (FREQ_MONTHS[r.freq] || 1)));
-  for (const r of rs) if (r.active && r.kind !== 'transfer') { const v = conv(perMonth(r), (A[r.account_id] || {}).currency || H, H) || 0; if (r.kind === 'in') monthlyIn += v; else monthlyOut += v; }
+  const { inM: monthlyIn, outM: monthlyOut } = recurringMonthly();
   let h = `<h2 class="sect"${rs.length ? ` data-ftot="${esc(sgnW(monthlyIn - monthlyOut, H))} a month"` : ''}>Recurring <span class="sub">bills, salary, subscriptions…</span></h2>`;
   if (rs.length) h += `<div class="card"><div class="ie3"><div class="stat"><div class="k">In a month</div><div class="v up">${whole(monthlyIn, H)}</div></div><div class="stat"><div class="k">Out a month</div><div class="v down">${whole(monthlyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(monthlyIn - monthlyOut)}">${whole(monthlyIn - monthlyOut, H)}</div></div></div></div>`;
   h += `<div class="card">` + (rs.length ? `<div class="txns" style="margin-top:0">` + rs.map(r => { const a = A[r.account_id] || {};
@@ -3131,7 +3137,7 @@ function reportsHtml() {
   if (inc.length) h += `<h2 class="sect" data-ftot="${esc(whole(inc.reduce((t, x) => t + x[1], 0), H))}">Where the money comes from</h2><div class="card"><div class="alloc">${inc.map(([k, v]) => `<div class="arow ie"><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap">${Math.round(v / (cur.totalIn || 1) * 100)}%</span></div>`).join('')}</div></div>`;
   const pay = Object.entries(cur.payees).sort((x, y) => y[1] - x[1]).slice(0, 6);
   if (pay.length) h += `<h2 class="sect">Paid to most</h2><div class="card"><div class="alloc">${pay.map(([k, v]) => `<div class="arow ie"><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div></div>`;
-  h += `<button class="btn wide light" data-act="print-report">Print the full report or save it as a PDF</button>`;
+  h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
   h += `<p class="sub" style="padding:0 6px">Your transactions, plus your properties' rent, income and costs (your share) and estimated interest: the same figures as Overview. Savings and transfers between your accounts are left out.</p>`;
   return h;
 }
@@ -3167,26 +3173,74 @@ async function exportCsv(which) {
 /* ---------------- printable report (print it, or save it as a PDF) ----------------
    A clean black-on-white summary of everything, made for paper. It is separate from the database export:
    it is for reading, filing or giving to an accountant, not for moving your data. */
-function printReport() {
-  const H = home(), t = totals(), now = today(), M = mcur();
-  const m = v => v == null ? '—' : whole(v, H), td = (v, cls) => `<td class="n${cls ? ' ' + cls : ''}">${v}</td>`;
-  const sgn = v => v == null ? '' : v >= 0 ? 'up' : 'down';
-  let h = `<header class="ph"><div><h1>Financial report</h1><div class="pmeta">${new Date(now + 'T12:00:00').toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' })} · amounts in ${H}, your share</div></div>
-    <div class="plogo">KJT Finance</div></header>`;
-  /* 1.35: where you stand: value, what was paid, profit or loss, per kind of asset */
-  { const pr = []; let mv = 0, mc = 0, mvAll = 0;
+/* 1.35: where you stand: value, what was paid, profit or loss, per kind of asset (printed report and one-page summary) */
+function standTable(t, H, out) {
+  const m = v => v == null ? '—' : whole(v, H), td = (v, cls) => `<td class="n${cls ? ' ' + cls : ''}">${v}</td>`, sgn = v => v == null ? '' : v >= 0 ? 'up' : 'down';
+  { const pr = []; let pv = 0, pp = 0; let mv = 0, mc = 0, mvAll = 0;
     for (const x of q('SELECT * FROM metal_holdings')) { const s2 = holdingStats(x); if (s2.valueHome == null) continue; mvAll += s2.valueHome; if (s2.costHome != null) { mv += s2.valueHome; mc += s2.costHome; } }
     let lv = 0, ll = 0; for (const l of q('SELECT * FROM loans WHERE closed=0 OR closed IS NULL')) { const s2 = loanStats(l), c = l.currency || H; lv += conv(s2.owed, c, H) || 0; ll += conv(l.amount, c, H) || 0; }
     let pnet = 0; for (const p of q('SELECT * FROM properties')) { const s2 = propertyStats(p); pnet += conv((s2.sumNet || 0) * s2.share, p.currency || H, H) || 0; }
-    const row = (l, v, paid, note, noCh) => { const ch = !noCh && paid != null && v != null ? v - paid : null; pr.push(`<tr><td>${l}${note ? `<div class="psub">${note}</div>` : ''}</td>${td(v < 0 ? '−' + m(-v) : m(v), v < 0 ? 'down' : '')}${td(paid != null ? m(paid) : '')}${td(ch != null ? (ch >= 0 ? '+' : '−') + m(Math.abs(ch)) : '', sgn(ch))}${td(ch != null && paid ? pct(ch / paid) : '', sgn(ch))}</tr>`); };
+    const row = (l, v, paid, note, noCh) => { const ch = !noCh && paid != null && v != null ? v - paid : null; if (ch != null) { pv += v; pp += paid; } pr.push(`<tr><td>${l}${note ? `<div class="psub">${note}</div>` : ''}</td>${td(v < 0 ? '−' + m(-v) : m(v), v < 0 ? 'down' : '')}${td(paid != null ? m(paid) : '')}${td(ch != null ? (ch >= 0 ? '+' : '−') + m(Math.abs(ch)) : '', sgn(ch))}${td(ch != null && paid ? pct(ch / paid) : '', sgn(ch))}</tr>`); };
     row('Bank accounts & cash', t.cash + (t.debt || 0));
     if (t.debt > 0.005) row('Owed on credit cards', -t.debt);
     if (t.re) row('Real estate', t.re, t.reInvested, `value change only; rent less costs since bought: ${pnet >= 0 ? '+' : '−'}${m(Math.abs(pnet))}`);
     if (mvAll) row('Precious metals', mvAll, mc || null, mvAll - mv > 0.5 ? `change counted on holdings with a price paid (${m(mv)} of ${m(mvAll)})` : '');
     if (t.loans) row('Loans you made, still owed', lv, ll, 'still owed, and what you lent, on open loans', true);
     if (t.other) row('Other assets', t.other, t.otherCost || null);
-    h += `<h2>Where you stand</h2><table><thead><tr><th></th><th class="n">Value today</th><th class="n">Paid</th><th class="n">Profit / loss</th><th class="n">%</th></tr></thead><tbody>${pr.join('')}
-      <tr class="tot"><td>Net worth</td>${td(m(t.total))}<td></td><td></td><td></td></tr></tbody></table>`; }
+    if (out) { out.pv = pv; out.pp = pp; }
+    return `<h2>Where you stand</h2><table><thead><tr><th></th><th class="n">Value today</th><th class="n">Paid</th><th class="n">Profit / loss</th><th class="n">%</th></tr></thead><tbody>${pr.join('')}
+      <tr class="tot"><td>Net worth</td>${td(m(t.total))}<td class="n">${pp ? m(pp) : ''}</td>${td(pp ? (pv - pp >= 0 ? '+' : '−') + m(Math.abs(pv - pp)) : '', sgn(pv - pp))}${td(pp ? pct((pv - pp) / pp) : '', sgn(pv - pp))}</tr></tbody></table>${pp ? '<p class="pnote">Total profit / loss is on what has a price paid: real estate, metals with a price paid, other assets.</p>' : ''}`; }
+}
+/* 1.37: a one-page summary: where you stand, the largest holdings, how it has done, and what the coming year looks like */
+function printSummary() {
+  const H = home(), t = totals(), now = today(), m = v => v == null ? '—' : whole(v, H), sg = v => (v >= 0 ? '+' : '−') + m(Math.abs(v)), cls = v => v >= 0 ? 'up' : 'down';
+  let h = `<div class="p1"><header class="ph"><div><h1>Summary</h1><div class="pmeta">${new Date(now + 'T12:00:00').toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' })} · amounts in ${H}, your share</div></div><div class="plogo">KJT Finance<div class="pmeta">Net worth <b>${m(t.total)}</b></div></div></header>`;
+  h += standTable(t, H);
+  /* largest holdings */
+  const items = [];
+  for (const a of q('SELECT * FROM accounts')) { if (!acctOpen(a)) continue; const b = acctBalance(a.id); if (!b) continue; const v = conv(b.balance * shareOf(a), a.currency || H, H); if (v != null && Math.abs(v) >= 0.5) items.push([a.name, a.type === 'credit' ? 'Credit card' : 'Account', v]); }
+  for (const p of q('SELECT * FROM properties')) { const st = propertyStats(p), v = conv(st.value * st.share, p.currency || H, H); if (v != null) items.push([p.name, p.main_home ? 'Main home' : 'Property', v]); }
+  const byMetal = {}; for (const x of q('SELECT * FROM metal_holdings')) { const s2 = holdingStats(x); if (s2.valueHome != null) byMetal[x.metal] = (byMetal[x.metal] || 0) + s2.valueHome; }
+  for (const [k, v] of Object.entries(byMetal)) items.push([(METALS.find(z => z.sym === k) || {}).name || k, 'Metal', v]);
+  for (const o of q('SELECT * FROM other_assets')) { const av = assetValue(o.id); if (!av) continue; const v = conv(av.value * shareOf(o), o.currency || H, H); if (v != null) items.push([o.name, 'Other asset', v]); }
+  for (const l of q('SELECT * FROM loans WHERE closed=0 OR closed IS NULL')) { const v = conv(loanStats(l).owed, l.currency || H, H); if (v > 0.5) items.push(['Loan to ' + l.person, 'Loan', v]); }
+  items.sort((a, b) => Math.abs(b[2]) - Math.abs(a[2]));
+  const top = items.slice(0, 8);
+  h += `<div class="pcols"><div><h2>Largest holdings</h2><table><tbody>${top.map(([n, k, v]) => `<tr><td>${esc(n)}<div class="psub">${k}</div></td><td class="n${v < 0 ? ' down' : ''}">${v < 0 ? '−' + m(-v) : m(v)}</td><td class="n psub">${t.total ? (v / t.total * 100).toFixed(1) + '%' : ''}</td></tr>`).join('')}</tbody></table>${items.length > 8 ? `<p class="pnote">and ${items.length - 8} more</p>` : ''}</div>`;
+  /* how it has done: cash flow */
+  const rowsCF = [[1, 'This month'], [3, '3 months'], [12, '12 months']].map(([n, l]) => { const [a, b] = cfPeriod(n), r = spendBy(a, b), net = r.totalIn - r.total;
+    return `<tr><td>${l}</td><td class="n up">${m(r.totalIn)}</td><td class="n down">${m(r.total)}</td><td class="n ${cls(net)}">${sg(net)}</td><td class="n">${r.totalIn > 0 ? pct(net / r.totalIn) : ''}</td></tr>`; }).join('');
+  h += `<div><h2>Money in and out</h2><table><thead><tr><th></th><th class="n">In</th><th class="n">Out</th><th class="n">Left</th><th class="n">Saved</th></tr></thead><tbody>${rowsCF}</tbody></table>
+    <p class="pnote">Income and spending as in Reports: your accounts plus your share of rent and property costs. Transfers between your accounts are not counted.</p></div></div>`;
+  /* the coming year */
+  const ps = q('SELECT * FROM properties'); let pr = 0, pc = 0, pvNow = 0, pvThen = 0;
+  for (const p of ps) { const st = propertyStats(p), n = propNext12(p, st, 12), k = st.share, c = p.currency || H;
+    pr += conv((n.rent + n.income) * k, c, H) || 0; pc += conv(n.costs * k, c, H) || 0; pvNow += conv(st.value * k, c, H) || 0; pvThen += conv(n.value * k, c, H) || 0; }
+  const rm = recurringMonthly(), due = reminders(30);
+  h += `<h2>The next 12 months <small>an estimate from what you entered</small></h2><table><tbody>
+    ${ps.length ? `<tr><td>Properties: rent and income</td><td class="n up">${m(pr)}</td></tr><tr><td>Properties: costs</td><td class="n down">${m(pc)}</td></tr><tr class="tot"><td>Properties: net</td><td class="n ${cls(pr - pc)}">${sg(pr - pc)}</td></tr>
+    <tr><td>Property value in a year<div class="psub">by the yearly % you set, or the rate from the price paid to your latest value</div></td><td class="n">${m(pvThen)} <span class="psub ${cls(pvThen - pvNow)}">${sg(pvThen - pvNow)}</span></td></tr>` : ''}
+    ${rm.inM || rm.outM ? `<tr><td>Recurring income, 12 months<div class="psub">salary and other income set up in Recurring</div></td><td class="n up">${m(rm.inM * 12)}</td></tr><tr><td>Recurring payments, 12 months<div class="psub">bills and subscriptions set up in Recurring</div></td><td class="n down">${m(rm.outM * 12)}</td></tr>` : ''}
+    ${due.length ? `<tr><td>Coming in the next 30 days<div class="psub">${due.length} scheduled payment${due.length > 1 ? 's' : ''} and income</div></td><td class="n"></td></tr>` : ''}
+  </tbody></table><p class="pnote">Rent and costs as entered, with no increases; a rent with no end date is taken to go on. Recurring items are listed apart: a rent you also set up in Recurring would be counted twice if you added them.</p>`;
+  if (t.missing) h += '<p class="pnote">Some items have no price or exchange rate yet and are left out.</p>';
+  h += `<footer class="pf">Made with KJT Finance ${APP_VERSION} · printed from your own device; nothing was sent anywhere.</footer></div>`;
+  document.getElementById('print').innerHTML = h;
+  native('print', { title: 'KJT Finance summary ' + now }).then(r => { if (r && r.error === 'unknown command') window.print(); else if (r && r.error) toast('Could not print: ' + r.error); });
+}
+function printMenu() {
+  openSheet(`<h2>Print or save as PDF</h2>
+    <div class="btns" style="flex-direction:column"><button class="btn" data-f="one">One-page summary</button><button class="btn light" data-f="full">Full report (every account, property and holding)</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'one') printSummary(); if (f === 'full') printReport(); }; });
+}
+function printReport() {
+  const H = home(), t = totals(), now = today(), M = mcur();
+  const m = v => v == null ? '—' : whole(v, H), td = (v, cls) => `<td class="n${cls ? ' ' + cls : ''}">${v}</td>`;
+  const sgn = v => v == null ? '' : v >= 0 ? 'up' : 'down';
+  let h = `<header class="ph"><div><h1>Financial report</h1><div class="pmeta">${new Date(now + 'T12:00:00').toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' })} · amounts in ${H}, your share</div></div>
+    <div class="plogo">KJT Finance</div></header>`;
+  h += standTable(t, H);
+
   if (t.missing) h += '<p class="pnote">Some items have no price or exchange rate yet and are left out.</p>';
   /* accounts */
   const as = q('SELECT * FROM accounts ORDER BY type, name');
@@ -5276,11 +5330,44 @@ function moodVerse(kind) {
   return `<div class="pverse">${verseHtml(m[Math.floor(dnum(today())) % m.length])}</div>`;
 }
 const SV = (...refs) => refs.map(r => verseHtml(r)).join('');
+/* 1.37: Giving: what you gave to church and good causes, from the categories you choose (by default those named like church,
+   giving, charity, donation, tithe or alms, and their subcategories). Money given is spending: it is not in net worth. */
+const GIVE_RE = /church|giving|charit|donat|tithe|alms|offering|mission|poor/i;
+function givingCats() { const C = cats(); let ids; try { ids = JSON.parse(getSetting('giving_cats', 'null')); } catch (e) { ids = null; }
+  if (!Array.isArray(ids)) ids = C.rows.filter(c => c.kind === 'out' && (GIVE_RE.test(c.name) || (c.parent_id && GIVE_RE.test((C.byId[c.parent_id] || {}).name || '')))).map(c => c.id);
+  const set = new Set(ids); for (const c of C.rows) if (c.parent_id && set.has(c.parent_id)) set.add(c.id); return set; }
+function givingData(a, b) { const ids = [...givingCats()], H = home(); const o = { total: 0, by: {}, n: 0 }; if (!ids.length) return o;
+  for (const t of q(`SELECT t.amount, t.kind, t.payee, t.category_id, a.currency, a.share_pct, a.owners FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.kind<>'transfer' AND t.date>=? AND t.date<=? AND t.category_id IN (${ids.map(() => '?').join(',')})`, [a, b, ...ids])) {
+    const v = (conv(t.amount, t.currency || H, H) || 0) * (t.kind === 'in' ? -1 : 1); o.total += v; o.n++; const k = (t.payee || '').trim() || cats().label(t.category_id); o.by[k] = (o.by[k] || 0) + v; }
+  return o; }
+function givingHtml() {
+  const H = home(), y = today().slice(0, 4), ids = givingCats(), cur = givingData(y + '-01-01', today()), last = givingData((+y - 1) + '-01-01', (+y - 1) + '-12-31');
+  const inc = spendBy(y + '-01-01', today()).totalIn, incL = spendBy((+y - 1) + '-01-01', (+y - 1) + '-12-31').totalIn;
+  const names = [...ids].map(i => cats().label(i)).filter(Boolean);
+  const top = Object.entries(cur.by).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  return `<h2 class="sect">Your giving</h2><div class="card stw">
+    ${names.length ? `<div class="ie3"><div class="stat"><div class="k">Given in ${y}</div><div class="v">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Of your income</div><div class="v">${inc > 0 ? (cur.total / inc * 100).toFixed(1) + '%' : '—'}</div></div><div class="stat"><div class="k">In ${+y - 1}</div><div class="v">${whole(last.total, H)}${incL > 0 && last.total ? `<div class="sub">${(last.total / incL * 100).toFixed(1)}% of income</div>` : ''}</div></div></div>
+      ${top.length ? `<div class="rows" style="margin-top:8px">${top.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${whole(v, H)}</span></div>`).join('')}</div>` : `<p class="sub">Nothing recorded in these categories this year yet.</p>`}
+      <p class="sub">From: ${esc(names.join(', '))}. Money given is spending, so it is not part of your net worth.</p>`
+    : `<p class="sub" style="margin-top:0">Choose the categories you use for church, alms and good causes, and this shows what you gave each year and what share of your income it was.</p>`}
+    <div class="btns"><button class="btn light" data-act="giving-cats">Choose the giving categories</button></div>
+    ${verseHtml('Mark 12:43-44')}</div>`;
+}
+function givingCatsForm() {
+  const C = cats(), ids = givingCats(), tops = C.rows.filter(c => c.kind === 'out' && !c.parent_id);
+  openSheet(`<h2>Giving categories</h2><p class="sub">Tick the categories for church, alms and good causes. A main category takes its subcategories with it.</p>
+    <div class="ticks">${tops.map(t => `<label class="switch"><span>${catIco(t.id)}${esc(t.name)}</span><input type="checkbox" value="${t.id}"${ids.has(t.id) ? ' checked' : ''}></label>` +
+      C.rows.filter(c => c.parent_id === t.id).map(c => `<label class="switch sub2"><span>› ${catIco(c.id)}${esc(c.name)}</span><input type="checkbox" value="${c.id}"${ids.has(c.id) ? ' checked' : ''}></label>`).join('')).join('')}</div>
+    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      setSetting('giving_cats', JSON.stringify([...box.querySelectorAll('input[type=checkbox]:checked')].map(x => +x.value))); save(); closeSheet(); render(); }; });
+}
 function renderStewardship() {
   setTitle('Stewards');
   const sec = (title, intro, body) => `<h2 class="sect">${title}</h2><div class="card stw">${intro ? `<p>${intro}</p>` : ''}${body}</div>`;
   let h = `<div class="card stw stwhead"><p class="lead">We are stewards, not owners.</p>
     <p>Everything we have is lent to us by God, to be used well and accounted for. This app is a tool for that work: knowing the state of what has been entrusted to us, keeping honest records, and planning wisely. Money itself is not the danger; <b>the love of money</b> is. Its right use and good management are a service to God, to our family and to our neighbour.</p>${SV('Psalm 24:1', '1 Corinthians 4:2')}</div>`;
+  h += givingHtml();
   h += sec('Diligence and honesty', 'Work steadily, count the cost before you build, know where things stand, and keep honest weights: every record true, to the cent.',
     SV('Proverbs 10:4', 'Proverbs 21:5', 'Luke 14:28', 'Proverbs 27:23', 'Proverbs 11:1'));
   h += sec('Fair compensation', 'Pay what is owed, on time, and receive fair pay for honest work. Do not hold back the wages of another.',
