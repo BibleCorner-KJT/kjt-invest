@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.38",
+  "version": "1.41",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "7600e78ab73a1f215e73a48f67b33420d5cefb65df88fc5dbbc3d4e59a06751a",
-  "notes": "Investments (stocks, ETFs, funds), one-page summary printout, Giving on the Stewards page."
+  "sha256": "d94062e1fdfa3815e072063f1470e90be27cb785e4b718aa0a10cfa676d4be25",
+  "notes": "Property costs: planned and paid; GICs and bonds; investment logos and flags; merge or replace on import; undo after restart; colours."
  },
  "linux": {
-  "version": "1.38",
+  "version": "1.41",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Investments (stocks, ETFs, funds), one-page summary printout, Giving on the Stewards page.",
+  "notes": "Property costs: planned and paid; GICs and bonds; investment logos and flags; merge or replace on import; undo after restart; colours.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "1e76088e30c6c19a3b8151fc9dcf769ed9dc613809e8b9416ba9d8d90fcfe75b"
+   "sha256": "869f04a4f6647cd2d423232ba5796923eda72161b4a5ece25039ebe6fb8a5a9b"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "cd1db1886b14abb738bc4db47670a0d5fae3e32b8918b307b99b0400c9651e48"
+   "sha256": "273727793a9f26c76b58da5a6cd8232db70f82bfd481bd30bf5c73d02448ec52"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "f31efe5add7c0b53246ad7f1c1e61042fb99eb80c0601a0d1c0ea438db9b98bc"
+   "sha256": "4d1977af8fa31b707a0abc97ee516a1a1d4c86fbdbd773ec8e38b48e9b0c33bc"
   }
  }
 }
