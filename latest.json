@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.45",
+  "version": "1.46",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "03c6bcbdfc670c48c593e9824a3c9da401d2c12d5485789c2440bc8b4c0457c3",
-  "notes": "Practice with play money: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund, in a practice world of its own."
+  "sha256": "e8117967b61d21a4d9be9da6fcb2335f3be47464c54b160a7d05d98ebd0dead4",
+  "notes": "Practice with play money, now in a moonlit practice world of its own: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund."
  },
  "linux": {
-  "version": "1.45",
+  "version": "1.46",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Practice with play money: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund, in a practice world of its own.",
+  "notes": "Practice with play money, now in a moonlit practice world of its own: real prices, realistic fees, stocks, ETFs, funds and precious metals, compared with an index fund.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "336ef9d15a91ff1973445c15efd6440f9000551d12da2f08a9c2b11d582e956c"
+   "sha256": "26b1edd2da9bfd300ea1b39f1ee4b6ccd414c75fb804d35354b7a08d52ac7fcd"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "65d1fd608c5eb5e9b38a0eba499f6878a773b3dd4406ffdd10f98842613a728d"
+   "sha256": "0ab6af5ebd07ccb24b2ac47f255c8130ac2bdcd8e124b7ccad0dbd622dd41f13"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "fddb5e7e89f2cf153bd3c3c5be97b9a0448659c6a562c52d2b9798c4f5a42733"
+   "sha256": "ac24918caeaaa3e79bc08de67f1cfee5d88342aa6ab5df634ec8c0e510d03eae"
   }
  }
 }
