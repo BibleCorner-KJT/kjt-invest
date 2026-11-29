@@ -1,9 +1,9 @@
-/* KJT Finance 1.35 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.36 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.35';
+const APP_VERSION = '1.36';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -218,7 +218,7 @@ function prepareDb() { BALC = {};
   /* 1.19: an account can be hidden (still counted) or closed */
   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'status')) { run('ALTER TABLE accounts ADD COLUMN status TEXT'); run("UPDATE accounts SET status='closed' WHERE notes LIKE '%(closed in MMEX)%'"); }
   /* 1.34: a yearly growth % for property and other assets; an icon and a colour for categories */
-  for (const [tb, col, ty] of [['properties', 'growth_pct', 'REAL'], ['other_assets', 'growth_pct', 'REAL'], ['categories', 'icon', 'TEXT'], ['categories', 'color', 'TEXT'], ['payee_rules', 'name', 'TEXT']])
+  for (const [tb, col, ty] of [['properties', 'growth_pct', 'REAL'], ['other_assets', 'growth_pct', 'REAL'], ['categories', 'icon', 'TEXT'], ['categories', 'color', 'TEXT'], ['payee_rules', 'name', 'TEXT'], ['properties', 'main_home', 'INTEGER']])
     if (!q(`PRAGMA table_info(${tb})`).some(r => r.name === col)) run(`ALTER TABLE ${tb} ADD COLUMN ${col} ${ty}`);
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
   if (+getSetting('schema', 1) < SCHEMA) setSetting('schema', SCHEMA);
@@ -228,11 +228,62 @@ function isOurDb(candidate) {
   catch (e) { return false; }
 }
 let saveTimer = null;
-function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
-async function fileBytes() { const plain = db.export(); return CRYPT ? encryptBytes(plain) : plain; }   /* what goes into the file */
-async function saveNow() {
+/* 1.36: undo and redo for every change. Each saved change keeps a copy of the data as it was before, here in memory
+   (the last 30 changes, up to about 60 MB). Price and exchange-rate updates and sync from your other devices are not
+   undo steps; undo goes back over your own changes, and an import or a combine is one step. */
+let UNDO = [], REDO = [], BASE = null, USERCH = false;
+function save(kind) { if (kind !== 'auto') USERCH = true; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
+const markUser = () => { USERCH = true; };
+async function fileBytes(plain) { plain = plain || db.export(); return CRYPT ? encryptBytes(plain) : plain; }   /* what goes into the file */
+function undoBtn() { const u = document.getElementById('undo'), r = document.getElementById('redo'); if (u) u.hidden = !UNDO.length; if (r) r.hidden = !REDO.length; }
+/* Undo and redo never put an old copy of the data back. Each step remembers the data just before and just after the change;
+   undo works out what that change did, row by row, and reverses only that, as a new change: the usual change marks and
+   deletion records are made, so sync carries the undo to your other devices like any edit. A row that changed again since
+   (on another device, for example) is left as it is and counted. Prices and exchange rates are never touched. */
+function undoTables() { return [...SYNC_TABLES.filter(t => q(`PRAGMA table_info(${t})`).length), 'settings']; }
+function applyDiff(fromBytes, toBytes) {
+  const F = new SQL.Database(fromBytes), T = new SQL.Database(toBytes); let kept = 0, done = 0;
+  const same = (x, y, cols) => !x === !y && (!x || cols.every(c => c === 'mod' || (x[c] == null ? null : x[c]) === (y[c] == null ? null : y[c])));
+  const rowsOf = (dbx, t, key) => { const m = new Map(); let r = []; try { r = dbx === db ? q(`SELECT * FROM ${t}`) : qd(dbx, `SELECT * FROM ${t}`); } catch (e) { r = []; } for (const x of r) if (x[key] != null) m.set(String(x[key]), x); return m; };
+  db.exec('BEGIN');
+  try {
+    for (const t of undoTables()) {
+      const key = t === 'settings' ? 'key' : 'uid', cols = q(`PRAGMA table_info(${t})`).map(r => r.name), edit = cols.filter(c => c !== 'mod');
+      const fm = rowsOf(F, t, key), tm = rowsOf(T, t, key), cm = rowsOf(db, t, key);
+      for (const k of new Set([...fm.keys(), ...tm.keys()])) {
+        const f = fm.get(k), to = tm.get(k); if (same(f, to, cols)) continue;
+        const c = cm.get(k); if (!same(c, f, cols)) { if (t !== 'settings') kept++; continue; }   /* changed again since: keep it */
+        if (!to) run(`DELETE FROM ${t} WHERE ${key}=?`, [k]);
+        else if (!c) { const ic = edit.filter(x => x !== 'id' || !q(`SELECT 1 FROM ${t} WHERE id=?`, [to.id]).length);
+          run(`INSERT INTO ${t}(${ic.join(',')}) VALUES(${ic.map(() => '?').join(',')})`, ic.map(x => to[x] == null ? null : to[x]));
+          if (t !== 'settings') run('DELETE FROM sync_tomb WHERE tbl=? AND uid=?', [t, k]); }
+        else { const uc = edit.filter(x => x !== 'id' && x !== key); run(`UPDATE ${t} SET ${uc.map(x => x + '=?').join(',')} WHERE ${key}=?`, uc.map(x => to[x] == null ? null : to[x]).concat([k])); }
+        done++;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); F.close(); T.close(); throw e; }
+  F.close(); T.close(); return { done, kept };
+}
+async function afterUndo() {
+  BALC = {}; clearCats(); loadFx();
+  for (const [k, t] of [['propertyId', 'properties'], ['accountId', 'accounts'], ['assetId', 'other_assets'], ['loanId', 'loans']]) if (state[k] && !q(`SELECT 1 FROM ${t} WHERE id=?`, [state[k]]).length) state[k] = null;
+  if (state.sel) state.sel = null; closeSheet(); await saveNow(true); const st = view().scrollTop; render(); view().scrollTop = st;
+}
+async function undo() { if (saveTimer) await saveNow(); if (!UNDO.length) return toast('Nothing to undo');
+  const step = UNDO.pop(); let r; try { r = applyDiff(step.a, step.b); } catch (e) { UNDO.push(step); return toast('Could not undo: ' + (e.message || e)); }
+  REDO.push(step); await afterUndo();
+  toast(r.kept ? `Undone · ${r.kept} item${r.kept > 1 ? 's' : ''} changed since ${r.kept > 1 ? 'were' : 'was'} kept as ${r.kept > 1 ? 'they are' : 'it is'}` : UNDO.length ? `Undone · ${UNDO.length} more step${UNDO.length > 1 ? 's' : ''} back` : 'Undone'); }
+async function redo() { if (saveTimer) await saveNow(); if (!REDO.length) return toast('Nothing to redo');
+  const step = REDO.pop(); let r; try { r = applyDiff(step.b, step.a); } catch (e) { REDO.push(step); return toast('Could not redo: ' + (e.message || e)); }
+  UNDO.push(step); await afterUndo(); toast(r.kept ? `Redone · ${r.kept} changed since, kept` : 'Redone'); }
+async function saveNow(noStep) {
   clearTimeout(saveTimer); saveTimer = null;
-  const r = await native('saveDb', { b64: bytesToB64(await fileBytes()) });
+  const plain = db.export();
+  if (USERCH && !noStep && BASE) { UNDO.push({ b: BASE, a: plain }); REDO.length = 0; let tot = 0;   /* steps share copies: after of one = before of the next */
+    for (let i = UNDO.length - 1; i >= 0; i--) { tot += UNDO[i].a.length; if (UNDO.length - i > 30 || tot > 60e6) { UNDO.splice(0, i + 1); break; } } }
+  BASE = plain; USERCH = false; undoBtn();
+  const r = await native('saveDb', { b64: bytesToB64(await fileBytes(plain)) });
   if (r.error) toast('Could not save: ' + r.error);
   else if (typeof SYNC !== 'undefined' && SYNC.on && !SYNC.busy) syncSoon();
 }
@@ -367,17 +418,30 @@ function rentNow(p, periods) { const t = today(); periods = periods || q('SELECT
   if (now) return { on: true, r: now, ends: now.end_date };
   const next = periods.filter(r => r.start_date > t).sort((a, b) => a.start_date < b.start_date ? -1 : 1)[0];
   return { on: false, next }; }
-function rentBadge(p, periods) { const r = rentNow(p, periods);
+function rentBadge(p, periods) { if (p.main_home) return '<span class="rbadge home">Main home</span>'; const r = rentNow(p, periods);
   if (r.on) { const soon = r.ends && dnum(r.ends) - dnum(today()) <= 60;
     return `<span class="rbadge ${soon ? 'soon' : 'on'}">${soon ? 'Rented until ' + fmtDate(r.ends) : 'Rented'}</span>`; }
   return `<span class="rbadge off">${r.next ? 'Empty · rented from ' + fmtDate(r.next.start_date) : 'Not rented'}</span>`; }
 /* 1.35: an estimate of the next 12 months (from next month): rent periods and costs as entered; a rent without an end goes on */
-function propNext12(p, st) { st = st || propertyStats(p); let y = +today().slice(0, 4), m = +today().slice(5, 7);
-  const o = { rent: 0, income: 0, costs: 0, net: 0, empty: 0, from: '', to: '' };
-  for (let i = 0; i < 12; i++) { m++; if (m > 12) { m = 1; y++; } const f = monthFlow(p, st.periods, st.items, y, m);
+/* 1.36: how fast the value grows: the % you set, or else the yearly rate from the price you paid to your latest value */
+function growthRate(p, st) {
+  if (p.growth_pct) return { g: p.growth_pct / 100, how: 'set' };
+  const an = st.anchors.filter(a => a[0] <= today()); if (an.length < 2) return { g: null };
+  const [d0, v0] = an[0], [d1, v1] = an[an.length - 1], days = dnum(d1) - dnum(d0);
+  if (days < 180 || !(v0 > 0) || !(v1 > 0)) return { g: null };
+  return { g: Math.pow(v1 / v0, 365.25 / days) - 1, how: 'values', from: d0, to: d1 };
+}
+const FCST = [[3, '3 months'], [6, '6 months'], [12, '1 year'], [36, '3 years'], [60, '5 years'], [120, '10 years']];
+const fcMonths = () => { const n = +getSetting('fcst', '12'); return FCST.some(f => f[0] === n) ? n : 12; };
+const fcLabel = n => (FCST.find(f => f[0] === n) || [0, n + ' months'])[1];
+function propNext12(p, st, months) { st = st || propertyStats(p); months = months || 12; let y = +today().slice(0, 4), m = +today().slice(5, 7);
+  const o = { rent: 0, income: 0, costs: 0, net: 0, empty: 0, from: '', to: '', months };
+  for (let i = 0; i < months; i++) { m++; if (m > 12) { m = 1; y++; } const f = monthFlow(p, st.periods, st.items, y, m);
     if (!i) o.from = `${y}-${String(m).padStart(2, '0')}`; o.to = `${y}-${String(m).padStart(2, '0')}`;
-    o.rent += f.rent; o.income += f.income; o.costs += f.costs; o.empty += f.empty || 0; }
-  o.net = o.rent + o.income - o.costs; return o; }
+    o.rent += f.rent; o.income += f.income; o.costs += f.costs; if (!p.main_home) o.empty += f.empty || 0; }
+  o.net = o.rent + o.income - o.costs; const gr = growthRate(p, st); o.g = gr.g; o.ghow = gr.how;
+  o.value = gr.g != null ? st.value * Math.pow(1 + gr.g, months / 12) : st.value; return o; }
+function fcChips(cls) { const n = fcMonths(); return `<div class="segs fcsegs ${cls || ''}">${FCST.map(([k, l]) => `<button class="seg${k === n ? ' on' : ''}" data-fc="${k}">${l}</button>`).join('')}</div>`; }
 function propertyValues(p) {   /* [[date, value]]: the purchase, then your estimates */
   const an = [[p.purchase_date || '0000-01-01', p.purchase_price || 0]];
   for (const r of q('SELECT date, value FROM property_values WHERE property_id=? ORDER BY date, id', [p.id])) an.push([r.date, r.value]);
@@ -585,14 +649,14 @@ async function updatePrices(quiet) {
     METAL_SOURCES.forEach((s, i) => { const r = mRes[i]; if (!r || !Object.keys(r).length) return; got.push(s.name + ' (metals)'); for (const [c, v] of Object.entries(r)) rows.push([s.id, 'metal', c, v, now]); });
     if (rows.length) {
       bulk('INSERT OR REPLACE INTO source_quotes(source,kind,code,value,updated) VALUES(?,?,?,?,?)', rows);
-      applyQuotes(now); setSetting('prices_updated', now); save();
+      applyQuotes(now); setSetting('prices_updated', now); save('auto');
     }
     const nf = FX_SOURCES.length + METAL_SOURCES.length;
     if (!quiet || !rows.length) toast(rows.length ? `Prices updated from ${got.length} of ${nf} sources` : 'No connection: prices not updated');
   } finally { updating = false; btn.classList.remove('spin'); clearHist(); render(); }
   if (!getSetting('history_loaded') && getSetting('auto_prices', '1') === '1') loadHistory(true);
   else if (getSetting('auto_prices', '1') === '1') { const dl = getSetting('daily_loaded');
-    if (!dl || Date.now() - new Date(dl) > 2 * 864e5) loadDaily(dl ? '1mo' : '5y').then(n => { if (n) { save(); clearHist(); render(); } }); }
+    if (!dl || Date.now() - new Date(dl) > 2 * 864e5) loadDaily(dl ? '1mo' : '5y').then(n => { if (n) { save('auto'); clearHist(); render(); } }); }
 }
 /* the numbers of each source next to each other */
 function spreadOf(byS) { const v = Object.values(byS).filter(x => x > 0); if (v.length < 2) return null; return (Math.max(...v) - Math.min(...v)) / median(v); }
@@ -662,7 +726,7 @@ async function loadHistory(quiet) {
       if (rows.length) bulk('INSERT OR IGNORE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)', rows);
       if (!Object.keys(d.rates || {}).length) fail.push('exchange rates');
     } catch (e) { fail.push('exchange rates'); }
-    if (done.length) { setSetting('history_loaded', new Date().toISOString()); save(); }
+    if (done.length) { setSetting('history_loaded', new Date().toISOString()); save('auto'); }
     if (!quiet || fail.length) toast(done.length ? (fail.length ? 'Price history loaded, except ' + fail.join(', ') : 'Price history loaded') : 'No connection: price history not loaded');
   } finally { loadingHist = false; clearHist(); render(); }
 }
@@ -1318,33 +1382,32 @@ function renderProperties() {
     for (const p of ps) { const s = propertyStats(p), k = s.share, c = p.currency || H, cv = v => conv(v * k, c, H);
       const v = cv(s.value), i = cv(s.invested); if (v == null || i == null) { miss = true; continue; } val += v; inv += i; perM += cv(s.perMonth || 0) || 0; inc += cv(s.sumNet || 0) || 0; }
     const ch = inv ? val / inv - 1 : null;
-    const y = +today().slice(0, 4), mo = +today().slice(5, 7); let rentM = 0, costM = 0, rented = 0, perRows = [];
+    const y = +today().slice(0, 4), mo = +today().slice(5, 7); let rentM = 0, costM = 0, rented = 0, homes = 0, perRows = [];
     for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, f = monthFlow(p, st.periods, st.items, y, mo);
-      const now = st.periods.find(r => r.start_date <= today() && (!r.end_date || r.end_date >= today())); if (now) rented++;
+      const now = st.periods.find(r => r.start_date <= today() && (!r.end_date || r.end_date >= today())); if (now) rented++; if (p.main_home) homes++;
       rentM += conv((f.rent + f.income) * k, c, H) || 0; costM += conv(f.costs * k, c, H) || 0;
-      const v = conv(st.value * k, c, H), i0 = conv(st.invested * k, c, H); if (v != null) perRows.push([esc(p.name), whole(v, H), '', `${i0 ? `<span class="${signCls(v - i0)}">${pct(v / i0 - 1)}</span> · ` : ''}${now ? 'rented ' + money(now.monthly_rent * k, c, { dec: 0 }) + ' a month' : 'not rented'}`, `data-prop="${p.id}"`]); }
+      const v = conv(st.value * k, c, H), i0 = conv(st.invested * k, c, H); if (v != null) perRows.push([esc(p.name), whole(v, H), '', `${i0 ? `<span class="${signCls(v - i0)}">${pct(v / i0 - 1)}</span> · ` : ''}${p.main_home ? 'main home' : now ? 'rented ' + money(now.monthly_rent * k, c, { dec: 0 }) + ' a month' : 'not rented'}`, `data-prop="${p.id}"`]); }
     const netM = rentM - costM; propTot = whole(val, H);
     h += secSummary({ label: `Real estate (${H}${ps.some(p => shareOf(p) < 1) ? ', your share' : ''})`, big: whole(val, H),
-      sub: [`${ps.length} propert${ps.length === 1 ? 'y' : 'ies'} · ${rented} rented, ${ps.length - rented} not rented`],
+      sub: [`${ps.length} propert${ps.length === 1 ? 'y' : 'ies'} · ${homes ? homes + ' main home · ' : ''}${rented} rented${ps.length - rented - homes > 0 ? `, ${ps.length - rented - homes} not rented` : ''}`],
       stats: [['Initial investment', whole(inv, H)], ['Up or down', sgnW(val - inv, H), signCls(val - inv)], ['Change', pct(ch), signCls(ch)]],
       rowsTitle: 'This month', rows: [['Rent and other income', whole(rentM, H), 'up'], ['Costs', costM ? '−' + whole(costM, H) : whole(0, H), costM ? 'down' : ''], ['<b>Net</b>', '<b>' + sgnW(netM, H) + '</b>', signCls(netM), val ? `${pct(netM * 12 / val)} a year on the value` : '']].concat(ps.length > 1 ? perRows : []),
       foot: [`Net rent and costs since you bought: ${sgnW(inc, H)}`, miss ? '<span class="warn-t">One property is not counted: an exchange rate is missing.</span>' : ''] });
     /* 1.35: the coming year, estimated */
-    let tr = 0, tc = 0, rowsN = '', rng = '';
-    for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, n = propNext12(p, st); rng = ymLabel(n.from) + ' – ' + ymLabel(n.to);
-      const r1 = conv((n.rent + n.income) * k, c, H), c1 = conv(n.costs * k, c, H); if (r1 == null || c1 == null) continue; tr += r1; tc += c1;
-      rowsN += `<tr><td>${esc(p.name)}${n.empty > 0.05 ? `<div class="sub">${Math.round(n.empty * 10) / 10} month${Math.abs(n.empty - 1) < 0.05 ? '' : 's'} empty</div>` : ''}</td><td class="n up">${whole(r1, H)}</td><td class="n down">${whole(c1, H)}</td><td class="n ${signCls(r1 - c1)}">${sgnW(r1 - c1, H)}</td></tr>`; }
-    h += `<h2 class="sect" data-ftot="${esc(sgnW(tr - tc, H))}">Next 12 months <span class="sub">estimate</span></h2><div class="card"><p class="sub" style="margin-top:0">${rng}: rent periods and costs as you entered them; a rent with no end date is taken to go on.</p>
-      <div class="tblwrap"><table class="n12t"><thead><tr><th>Property</th><th class="n">Rent & income</th><th class="n">Costs</th><th class="n">Net</th></tr></thead><tbody>${rowsN}</tbody>
-      <tfoot><tr><td>Total</td><td class="n up">${whole(tr, H)}</td><td class="n down">${whole(tc, H)}</td><td class="n ${signCls(tr - tc)}">${sgnW(tr - tc, H)}</td></tr></tfoot></table></div>
-      ${val ? `<p class="sub" style="margin-bottom:0">Net ${pct((tr - tc) / val)} of today's value.</p>` : ''}</div>`;
+    const FM = fcMonths(); let tr = 0, tc = 0, tv = 0, rowsN = '', rng = '';
+    for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, n = propNext12(p, st, FM); rng = ymLabel(n.from) + ' – ' + ymLabel(n.to);
+      const r1 = conv((n.rent + n.income) * k, c, H), c1 = conv(n.costs * k, c, H), v1 = conv(n.value * k, c, H); if (r1 == null || c1 == null) continue; tr += r1; tc += c1; tv += v1 || 0;
+      rowsN += `<tr><td>${esc(p.name)}<div class="sub">rent <span class="up">${whole(r1, H)}</span> · costs <span class="down">${whole(c1, H)}</span>${n.empty > 0.05 ? ` · ${Math.round(n.empty * 10) / 10} month${Math.abs(n.empty - 1) < 0.05 ? '' : 's'} empty` : p.main_home ? ' · main home' : ''}</div></td><td class="n ${signCls(r1 - c1)}">${sgnW(r1 - c1, H)}</td><td class="n">${whole(v1, H)}<div class="sub">${n.g != null ? (n.g >= 0 ? '+' : '') + (n.g * 100).toFixed(1) + '%/yr' + (n.ghow === 'values' ? ' *' : '') : 'no growth'}</div></td></tr>`; }
+    h += `<h2 class="sect" data-ftot="${esc(sgnW(tr - tc, H))}">Forecast <span class="sub">${fcLabel(FM)}</span></h2><div class="card">${fcChips()}<p class="sub" style="margin-top:8px">${rng}. Rent and costs as you entered them, with no increases; a rent with no end date is taken to go on. Values grow by the % you set, or * by the yearly rate from the price you paid to your latest value.</p>
+      <div class="tblwrap"><table class="n12t"><thead><tr><th>Property</th><th class="n">Net</th><th class="n">Value then</th></tr></thead><tbody>${rowsN}</tbody>
+      <tfoot><tr><td>Total<div class="sub">rent <span class="up">${whole(tr, H)}</span> · costs <span class="down">${whole(tc, H)}</span></div></td><td class="n ${signCls(tr - tc)}">${sgnW(tr - tc, H)}</td><td class="n">${whole(tv, H)}<div class="sub ${signCls(tv - val)}">${sgnW(tv - val, H)}</div></td></tr></tfoot></table></div></div>`;
 
   }
   h += `<h2 class="sect"${propTot ? ` data-ftot="${esc(propTot)}"` : ''}>Your properties</h2>`;
   if (!ps.length) h += `<div class="card empty">No properties yet.</div>`;
   for (const p of ps) {
     const s = propertyStats(p), c = p.currency || home(), k = s.share;
-    const n12 = propNext12(p, s);
+    const n12 = propNext12(p, s, fcMonths());
     h += `<div class="card tap pcard ${rentNow(p, s.periods).on ? 'is-rented' : 'is-empty'}" data-prop="${p.id}"><div class="phead"><span class="pbadge">${propIcon(p.type)}</span><div style="flex:1;min-width:0"><h3>${esc(p.name)} ${rentBadge(p, s.periods)}</h3>
       <div class="sub">${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]}${p.address ? ' · ' + esc(p.address) : ''}${s.share < 1 ? ' · your share ' + shareLbl(p) : ''}</div></div></div>
       <div class="grid2" style="margin-top:10px">
@@ -1352,7 +1415,7 @@ function renderProperties() {
         <div class="stat"><div class="k">Invested${s.share < 1 ? ' (your share)' : ''}</div><div class="v">${whole(s.invested * k, c)}</div></div>
         <div class="stat"><div class="k">Net per month</div><div class="v ${signCls(s.perMonth)}">${s.perMonth == null ? '—' : whole(s.perMonth * k, c)}</div></div>
         <div class="stat"><div class="k">${s.annual != null ? 'Per year, overall' : 'Overall return'}</div><div class="v ${signCls(s.overall)}">${pct(s.annual != null ? s.annual : s.overall)}</div></div>
-      </div><div class="n12"><span class="k">Next 12 months (estimate)</span> rent ${whole((n12.rent + n12.income) * k, c)} · costs ${whole(n12.costs * k, c)} · <b class="${signCls(n12.net)}">net ${sgnW(n12.net * k, c)}</b></div></div>`;
+      </div><div class="n12"><span class="k">Next ${fcLabel(n12.months)} (estimate)</span> rent ${whole((n12.rent + n12.income) * k, c)} · costs ${whole(n12.costs * k, c)} · <b class="${signCls(n12.net)}">net ${sgnW(n12.net * k, c)}</b></div></div>`;
   }
   h += `<button class="btn wide" data-act="add-property">+ Add property</button><button class="btn wide light" data-act="match-buys">Find these purchases in your accounts</button>`;
   view().innerHTML = h;
@@ -1362,7 +1425,7 @@ function renderProperty(id) {
   if (!p) { state.propertyId = null; return renderProperties(); }
   setTitle(p.name, true);
   const s = propertyStats(p), c = p.currency || home(), k = s.share, sh = v => whole(v * k, c);
-  const n12 = propNext12(p, s);
+  const n12 = propNext12(p, s, fcMonths()), gr = growthRate(p, s);
   let h = `<div class="card"><div class="phead"><span class="pbadge">${propIcon(p.type)}</span><div><h3>${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]} ${rentBadge(p, s.periods)}</h3>${p.address ? `<div class="sub">${esc(p.address)}</div>` : ''}</div></div>
     ${s.share < 1 ? `<div class="note" style="margin-top:10px">Your share is ${shareLbl(p)}${p.co_owners ? ' (owned with ' + esc(p.co_owners) + ')' : ''}: amounts show your share. Whole property value ${whole(s.value, c)}.</div>` : ''}
     <div class="row strong" style="margin-top:6px"><span class="k">Value (your estimate)</span><span class="v">${sh(s.value)}</span></div>
@@ -1371,7 +1434,9 @@ function renderProperty(id) {
     <div class="row"><span class="k">Net cashflow, all time</span><span class="v ${signCls(s.sumNet)}">${sh(s.sumNet)}</span></div>
     ${s.perMonth != null ? `<div class="row"><span class="k">Net cashflow per month (last 12)</span><span class="v ${signCls(s.perMonth)}">${sh(s.perMonth)}</span></div>` : ''}
     <div class="row strong"><span class="k">Total return</span><span class="v ${signCls(s.gain)}">${sh(s.gain)} (${pct(s.overall)})</span></div>
-    <div class="row"><span class="k">Next 12 months, estimate (${ymLabel(n12.from)} – ${ymLabel(n12.to)})</span><span class="v">rent ${sh(n12.rent + n12.income)} · costs ${sh(n12.costs)} · <b class="${signCls(n12.net)}">${n12.net >= 0 ? '+' : '−'}${sh(Math.abs(n12.net))}</b></span></div>
+    ${gr.g != null ? `<div class="row"><span class="k">Value growth ${gr.how === 'set' ? '(the % you set)' : `(from ${fmtDate(gr.from)} to your latest value)`}</span><span class="v ${signCls(gr.g)}">${gr.g >= 0 ? '+' : ''}${(gr.g * 100).toFixed(1)}% a year</span></div>` : ''}
+    <div class="row"><span class="k">Next ${fcLabel(n12.months)}, estimate (${ymLabel(n12.from)} – ${ymLabel(n12.to)})</span><span class="v">rent ${sh(n12.rent + n12.income)} · costs ${sh(n12.costs)} · <b class="${signCls(n12.net)}">${n12.net >= 0 ? '+' : '−'}${sh(Math.abs(n12.net))}</b>${gr.g != null ? ` · value then ${sh(n12.value)}` : ''}</span></div>
+    <div class="row">${fcChips('small')}</div>
     ${s.annual != null ? `<div class="row"><span class="k">Per year, on average</span><span class="v ${signCls(s.annual)}">${pct(s.annual)}</span></div>` : ''}
     ${p.purchase_date ? `<div class="sub" style="margin-top:6px">Bought ${fmtDate(p.purchase_date)}${c !== home() ? ' · amounts in ' + c : ''}</div>` : ''}
     <div class="btns"><button class="btn light" data-act="edit-property" data-id="${p.id}">Edit</button><button class="btn light" data-act="dup-property" data-id="${p.id}">Duplicate</button></div></div>`;
@@ -1767,14 +1832,14 @@ function renderCurrency(prefix) {
   h += `<h2 class="sect">${secIcon('shield')}Sources for ${from} → ${to}</h2><div class="card"><div class="list">${rows.map(([s, v]) => `<div class="item nolink"><span>${esc(s.name)}</span><span class="r">${v == null ? '<span class="sub">no rate</span>' : fmtNum(v, 6)}${v != null && md ? `<small class="sub"> ${((v / md - 1) * 100 >= 0 ? '+' : '')}${((v / md - 1) * 100).toFixed(2)}%</small>` : ''}</span></div>`).join('')}</div>
     <p class="sub" style="margin:8px 0 0">${vals.length === 1 ? 'Only ' + esc(rows.find(r => r[1])[0].name) + ' has a rate for this pair. ' : ''}${vals.length > 1 ? `The app uses ${getSetting('fx_source', 'auto') === 'auto' ? 'the middle value of the ' + vals.length + ' sources' : esc(SRC_NAME[getSetting('fx_source')])} (change it in Settings).` : vals.length ? '' : 'Press ↻ when you are online to compare the sources.'} Updated ${when(getSetting('prices_updated'))}.</p></div>`;
   view().innerHTML = h;
-  const keep = () => { setSetting('conv_from', document.getElementById('cv-from').value); setSetting('conv_to', document.getElementById('cv-to').value); save(); };
+  const keep = () => { setSetting('conv_from', document.getElementById('cv-from').value); setSetting('conv_to', document.getElementById('cv-to').value); save('auto'); };
   document.getElementById('cv-from').onchange = () => { keep(); render(); };
   document.getElementById('cv-to').onchange = () => { keep(); render(); };
-  document.getElementById('cv-swap').onclick = () => { setSetting('conv_from', to); setSetting('conv_to', from); save(); render(); };
+  document.getElementById('cv-swap').onclick = () => { setSetting('conv_from', to); setSetting('conv_to', from); save('auto'); render(); };
   const ai = document.getElementById('cv-amt');
   ai.oninput = () => { const n = num(ai.value); if (n == null || Number.isNaN(n)) return; setSetting('conv_amt', String(n));
     const v = conv(n, from, to); document.querySelector('.convres .big').textContent = v == null ? '—' : money(v, to, { dec: dec(to) }); };
-  ai.onblur = () => { save(); const n = num(ai.value); if (n != null && !Number.isNaN(n)) ai.value = fmtNum(n); };
+  ai.onblur = () => { save('auto'); const n = num(ai.value); if (n != null && !Number.isNaN(n)) ai.value = fmtNum(n); };
   document.getElementById('fav-add').onchange = e => { if (!e.target.value) return; setFavs(favs().concat([e.target.value])); render(); };
 }
 
@@ -1955,6 +2020,7 @@ function propertyForm(id) {
     <div class="f2">${field('purchase_price', 'Purchase price', p.purchase_price)}${field('purchase_costs', 'Purchase costs', p.purchase_costs)}</div>
     <p class="hint">Purchase costs: notary, transfer tax, inspection and the like.</p>
     ${id ? '' : field('current_value', 'What it is worth today (your estimate)', null)}
+    <label class="switch"><span>Main home: I live here (no rent, not counted as empty)</span><input type="checkbox" name="main_home"${p.main_home ? ' checked' : ''}></label>
     ${field('growth_pct', 'Grows by (% a year, optional)', p.growth_pct, 'inputmode="decimal" placeholder="e.g. 4"')}
     <p class="hint">With a %, today's value is worked out from your last estimate (or the purchase price and date), growing that much each year. A new estimate starts it again from there.</p>
     ${shareFields(p)}
@@ -1979,7 +2045,7 @@ function propertyForm(id) {
       else { run('INSERT INTO properties(name,address,currency,purchase_date,purchase_price,purchase_costs,notes,owners,type,share_pct,co_owners) VALUES(?,?,?,?,?,?,?,?,?,?,?)', vals);
         state.propertyId = q('SELECT last_insert_rowid() id')[0].id; state.tab = 'property';
         if (cv > 0) run('INSERT INTO property_values(property_id,date,value,note) VALUES(?,?,?,?)', [state.propertyId, today(), cv, 'Your estimate']); }
-      run('UPDATE properties SET growth_pct=? WHERE id=?', [gp, id || state.propertyId]);
+      run('UPDATE properties SET growth_pct=?, main_home=? WHERE id=?', [gp, box.querySelector('[name=main_home]').checked ? 1 : 0, id || state.propertyId]);
       save(); closeSheet(); render(); };
   });
 }
@@ -2072,8 +2138,8 @@ async function importDb() {
   try { cand = new SQL.Database(bytes); } catch (e) { return toast('That file is not a database.'); }
   if (!isOurDb(cand)) { cand.close(); return toast('That file is not a KJT Finance database.'); }
   if (!await ask('Replace everything in the app with the imported database? Export first if you want to keep what is here now.', 'Replace')) { cand.close(); return; }
-  db.close(); db = cand; prepareDb(); loadFx(); await saveNow();
-  state.propertyId = null; toast('Database imported'); render();
+  db.close(); db = cand; prepareDb(); loadFx(); markUser(); await saveNow();
+  state.propertyId = null; toast('Database imported · Undo brings back what was here'); render();
 }
 
 /* ---------------- events ---------------- */
@@ -2107,6 +2173,11 @@ document.getElementById('tabs').onclick = e => { const b = e.target.closest('but
   if (state.tab === t || b.dataset.tab === 'assetsgroup') { state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; }
   navRoot(); state.tab = t; render(); view().scrollTop = 0; };
 document.getElementById('refresh').onclick = () => updatePrices(false);
+document.getElementById('undo').onclick = () => undo();
+document.getElementById('redo').onclick = () => redo();
+document.addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.altKey) return; const k = e.key.toLowerCase();
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;   /* typing keeps its own undo */
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); } });
 document.getElementById('eye').onclick = () => { PREFS.hideAmt = !PREFS.hideAmt; applyLook(); savePrefs(); toast(PREFS.hideAmt ? 'Amounts hidden' : 'Amounts shown'); };
 document.getElementById('search').onclick = () => { navRoot(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txCat: '', propertyId: null, accountId: null, assetId: null, loanId: null }); render();
   const s = document.getElementById('tx-search'); if (s) { s.focus(); s.scrollIntoView({ block: 'center' }); } };
@@ -2128,7 +2199,7 @@ function goBack() {
 window.__onBack = () => goBack();
 window.addEventListener('resize', () => { for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-go],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
+  const el = e.target.closest('[data-act],[data-go],[data-fc],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
   const d = el.dataset;
   if (d.chart) { state.chart = d.chart; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.range) { state.range = d.range; const st = view().scrollTop; render(); view().scrollTop = st; }
@@ -2142,7 +2213,7 @@ view().addEventListener('click', e => {
   else if (d.rent) rentForm(state.propertyId, +d.rent);
   else if (d.asec) { state.tab = d.asec; state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; render(); view().scrollTop = 0; }
   else if (d.msec) { state.msec = d.msec; render(); view().scrollTop = 0; }
-  else if (d.punit) { setSetting('price_unit', d.punit); save(); const st = view().scrollTop; render(); view().scrollTop = st; }
+  else if (d.punit) { setSetting('price_unit', d.punit); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.ptick != null) { state.psel = state.psel || new Set(); if (state.psel.has(d.ptick)) state.psel.delete(d.ptick); else state.psel.add(d.ptick); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.payee != null) payeeForm(d.payee);
   else if (d.cfold) { e.preventDefault(); toggleCard(d.cfold); }
@@ -2161,6 +2232,7 @@ view().addEventListener('click', e => {
   else if (d.remskip) { const r = q('SELECT * FROM recurring WHERE id=?', [+d.remskip])[0]; if (r) { advance(r); save(); toast('Skipped this time'); render(); } }
   else if (d.ie) { state.ieRange = d.ie; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.unfav) { setFavs(favs().filter(c => c !== d.unfav)); render(); }
+  else if (d.fc) { setSetting('fcst', d.fc); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.favmv) { const [c, dir] = d.favmv.split('|'), f = favs(), i = f.indexOf(c), j = i + +dir; if (i >= 0 && j >= 0 && j < f.length) { [f[i], f[j]] = [f[j], f[i]]; setFavs(f); const st = view().scrollTop; render(); view().scrollTop = st; } }
   else if (d.hpage) { const sc = document.getElementById('heroS'); if (sc) sc.scrollTo({ left: +d.hpage * sc.clientWidth, behavior: 'smooth' }); }
   else if (d.prange) { state.prange = d.prange; const st = view().scrollTop; render(); view().scrollTop = st; }
@@ -2196,7 +2268,7 @@ view().addEventListener('click', e => {
     case 'find-repeat': findRepeatSheet(); break;
     case 'p-similar': similarPayeesSheet(); break;
     case 'sim-new': { const since = +getSetting('sim_since', '0'); similarPayeesSheet(new Set(q('SELECT DISTINCT payee FROM transactions WHERE created>=?', [since]).map(r => r.payee))); break; }
-    case 'sim-later': setSetting('sim_since', ''); save(); render(); break;
+    case 'sim-later': setSetting('sim_since', ''); save('auto'); render(); break;
     case 'p-tickall': { const srch = low(state.psearch); state.psel = new Set(payeeList().filter(r => !srch || low(r.payee).includes(srch)).map(r => r.payee)); render(); break; }
     case 'cat-merge-many': catMergeMany(); break;
     case 'err-add': errorForm(+d.id); break;
@@ -2659,7 +2731,7 @@ function processRecurring() {   /* automatic ones are added by themselves; the o
     const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date<=? ORDER BY next_date LIMIT 1", [today()])[0];
     if (!r) break; addFromRecurring(r, r.next_date); advance(r); added++;
   }
-  if (added) { save(); toast(added + ' recurring transaction' + (added > 1 ? 's' : '') + ' added'); }
+  if (added) { save('auto'); toast(added + ' recurring transaction' + (added > 1 ? 's' : '') + ' added'); }
 }
 function reminders(days) {   /* due (or overdue) reminders, and what is coming in the next days */
   const until = dstr(dnum(today()) + (days || 14));
@@ -2707,6 +2779,7 @@ function renderMoney() {
   const fa = document.getElementById('tx-acct'); if (fa) fa.onchange = () => { state.txAcct = fa.value; render(); };
   const fc = document.getElementById('tx-cat'); if (fc) fc.onchange = () => { state.txCat = fc.value; render(); };
   const ps = document.getElementById('p-sort'); if (ps) ps.onchange = () => { state.psort = ps.value; render(); };
+  const csel = document.getElementById('c-sort'); if (csel) csel.onchange = () => { state.csort = csel.value; render(); };
   const pq = document.getElementById('p-search'); if (pq) pq.oninput = () => { state.psearch = pq.value; clearTimeout(pq._t); pq._t = setTimeout(() => { const pos = pq.selectionStart; render(); const n = document.getElementById('p-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 350); };
   const fs = document.getElementById('tx-sort'); if (fs) fs.onchange = () => { state.txSort = fs.value; render(); };
 }
@@ -2904,13 +2977,21 @@ function recForm(id) {
 }
 /* ---- categories ---- */
 function categoriesHtml() {
-  const C = cats();
-  const block = (kind, title) => { const tops = C.rows.filter(c => !c.parent_id && c.kind === kind);
-    return `<h2 class="sect">${title}</h2><div class="card"><div class="catlist">${tops.map(t => `<div class="cat"><button class="catn" data-cat="${t.id}"><span class="cdot" style="background:${catColor(t.id)}"></span>${catIco(t.id)}${esc(t.name)} <span class="sub">${q('SELECT COUNT(*) n FROM transactions WHERE category_id=?', [t.id])[0].n || ''}</span></button>
-      ${C.rows.filter(c => c.parent_id === t.id).map(c => `<button class="catn sub2" data-cat="${c.id}">› ${catIco(c.id)}${esc(c.name)}</button>`).join('')}
+  /* 1.36: sort categories like payees: your order, name, most used, largest total, most recent */
+  const C = cats(), srt = state.csort || 'own', H = home(), st = {};
+  for (const r of q('SELECT t.category_id c, a.currency cur, COUNT(*) n, MAX(t.date) last, SUM(t.amount) amt FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.category_id IS NOT NULL GROUP BY t.category_id, a.currency')) {
+    const o = st[r.c] || (st[r.c] = { n: 0, amt: 0, last: '' }); o.n += r.n; o.amt += conv(r.amt, r.cur || H, H) || 0; if (r.last > o.last) o.last = r.last; }
+  const sum = id => { const o = { n: 0, amt: 0, last: '' }; for (const c of [C.byId[id], ...C.rows.filter(x => x.parent_id === id)]) { const z = c && st[c.id]; if (z) { o.n += z.n; o.amt += z.amt; if (z.last > o.last) o.last = z.last; } } return o; };
+  const order = (list, f) => srt === 'own' ? list : list.slice().sort(srt === 'name' ? (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })
+    : srt === 'n' ? (a, b) => f(b).n - f(a).n : srt === 'amt' ? (a, b) => f(b).amt - f(a).amt : (a, b) => (f(b).last || '') < (f(a).last || '') ? -1 : 1);
+  const info = o => o.n ? `${o.n} · ${whole(o.amt, H)}${srt === 'last' && o.last ? ' · ' + fmtDate(o.last) : ''}` : '';
+  const block = (kind, title) => { const tops = order(C.rows.filter(c => !c.parent_id && c.kind === kind), c => sum(c.id));
+    return `<h2 class="sect">${title}</h2><div class="card"><div class="catlist">${tops.map(t => `<div class="cat"><button class="catn" data-cat="${t.id}"><span class="cdot" style="background:${catColor(t.id)}"></span>${catIco(t.id)}${esc(t.name)} <span class="sub">${info(sum(t.id))}</span></button>
+      ${order(C.rows.filter(c => c.parent_id === t.id), c => st[c.id] || { n: 0, amt: 0, last: '' }).map(c => `<button class="catn sub2" data-cat="${c.id}">› ${catIco(c.id)}${esc(c.name)} <span class="sub">${info(st[c.id] || { n: 0 })}</span></button>`).join('')}
       <button class="catadd" data-addsub="${t.id}">+ subcategory</button></div>`).join('')}</div>
       <div class="btns"><button class="btn light" data-addcat="${kind}">+ ${title.replace(/s$/, '')} category</button></div></div>`; };
-  return block('out', 'Expenses') + block('in', 'Income') + block('save', 'Savings & investments') +
+  return `<div class="card"><label class="f" style="margin:0"><span>Sort</span><select id="c-sort">${[['own', 'Your order'], ['name', 'Name A–Z'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>` +
+block('out', 'Expenses') + block('in', 'Income') + block('save', 'Savings & investments') +
     `<div class="btns" style="padding:0 2px"><button class="btn light" data-act="cat-merge-many">Merge several categories…</button><button class="btn light" data-act="cat-clean">Remove categories nothing uses</button></div>` + rulesHtml() +
     `<p class="sub" style="padding:0 6px">Tap a name to rename, merge or move it. Subcategories go one level deep only, to keep things simple. Savings & investments (like buying metals) are not counted as spending.</p>`;
 }
@@ -3122,7 +3203,7 @@ function printReport() {
       ps.map(p => { const s = propertyStats(p), k = s.share, c = p.currency || H, cv = v => conv(v * k, c, H);
         let l12 = 0; const fl = []; for (const yr of s.rows) for (const f of yr.months) if (!f.future && f.owned) fl.push(f); for (const f of fl.slice(-12)) l12 += f.net;
         const n12 = propNext12(p, s), rn = rentNow(p, s.periods);
-        return `<tr><td>${esc(p.name)}<div class="psub">${rn.on ? 'Rented' : 'Not rented'} · ${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]}${p.address ? ' · ' + esc(p.address) : ''}${p.co_owners ? ' · with ' + esc(p.co_owners) : ''}</div></td>
+        return `<tr><td>${esc(p.name)}<div class="psub">${p.main_home ? 'Main home' : rn.on ? 'Rented' : 'Not rented'} · ${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]}${p.address ? ' · ' + esc(p.address) : ''}${p.co_owners ? ' · with ' + esc(p.co_owners) : ''}</div></td>
           ${td(shareLbl(p))}${td(m(cv(s.invested)))}${td(m(cv(s.value)))}${td(m(cv(l12)), sgn(l12))}${td(m(cv(n12.net)) + `<div class="psub">rent ${m(cv(n12.rent + n12.income))} · costs ${m(cv(n12.costs))}</div>`, sgn(n12.net))}</tr>`; }).join('') + `</tbody></table>`;
   }
   /* metals */
@@ -4205,7 +4286,7 @@ function foldBits(k, total) {
 }
 function toggleCard(k) {
   const F = folded(), key = 'overview:card:' + k; if (F.has(key)) F.delete(key); else F.add(key);
-  setSetting('folded', JSON.stringify(Array.from(F))); save();
+  setSetting('folded', JSON.stringify(Array.from(F))); save('auto');
   const c = view().querySelector(`.ocard[data-go="${k}"]`); if (c) c.classList.toggle('folded', F.has(key));
 }
 /* ---------------- 1.10: several transactions at once ----------------
@@ -4328,7 +4409,7 @@ function enhanceView() {
     const set = closed => { h.classList.toggle('closed', closed); body.hidden = closed; h.setAttribute('aria-expanded', String(!closed)); };
     const fdef = !!h.dataset.fdef;   /* folded until you open it (the app remembers that) */
     set(fdef ? !F.has(key + '!open') : F.has(key));
-    const toggle = () => { const c = !h.classList.contains('closed'); set(c); if (fdef) { if (c) F.delete(key + '!open'); else F.add(key + '!open'); } else if (c) F.add(key); else F.delete(key); setSetting('folded', JSON.stringify(Array.from(F))); save();
+    const toggle = () => { const c = !h.classList.contains('closed'); set(c); if (fdef) { if (c) F.delete(key + '!open'); else F.add(key + '!open'); } else if (c) F.add(key); else F.delete(key); setSetting('folded', JSON.stringify(Array.from(F))); save('auto');
       if (!c) for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } };
     h.onclick = toggle; h.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
   }
@@ -4593,7 +4674,7 @@ async function mergeFile() {
   const r = await native('importDb', {}); if (!r.b64) { if (r.error) toast('Could not open the file: ' + r.error); return; }
   const c = await openCopy(b64ToBytes(r.b64), 'This file'); if (!c) return toast('That file is not a KJT Finance database.');
   if (!await ask('Combine that file with the data here? Nothing is doubled: what is the same is recognised, and newer changes win.', 'Combine')) { c.close(); return; }
-  const s = mergeDb(c, true); c.close(); await saveNow(); syncSoon();
+  const s = mergeDb(c, true); c.close(); markUser(); await saveNow(); syncSoon();
   toast(`Combined: ${s.added} added, ${s.updated} updated, ${s.deleted} removed`); render();
 }
 function syncCard() {
@@ -4984,7 +5065,7 @@ async function checkUpdate(manual) {
   const plat = appInfo.platform || 'browser';
   const r = await native('httpGet', { url: UPDATE_URL + '?t=' + Math.floor(Date.now() / 600000) });
   let d = null; try { d = JSON.parse(r.body || ''); } catch (e) { d = null; }
-  setSetting('update_checked', new Date().toISOString()); save();
+  setSetting('update_checked', new Date().toISOString()); save('auto');
   if (!d) { if (manual) toast('Could not check for updates (no connection?)'); return; }
   const it = d[plat];
   if (it && newerThan(it.version, APP_VERSION)) {

@@ -769,3 +769,19 @@ main#view > h2.sect:first-child { margin-top: -14px; }
 .linkbtn { background: none; border: 0; padding: 0 2px; color: var(--brand); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .didmean { margin: -4px 2px 10px; }
 .simcard .btns { margin-top: 8px; }
+/* 1.36 */
+.rbadge.home { background: color-mix(in srgb, var(--brand) 16%, transparent); color: var(--brand); }
+:root[data-mode="dark"] .rbadge.home { color: color-mix(in srgb, var(--brand) 55%, #fff); }
+.fcsegs { display: flex; flex-wrap: wrap; gap: 6px; }
+.fcsegs .seg { flex: 0 0 auto; }
+.fcsegs.small .seg { padding: 5px 10px; font-size: .8rem; }
+.n12t td .sub.up { color: var(--up); } .n12t td .sub.down { color: var(--down); }
+/* undo and redo: in the top bar on wide screens; on a phone they float at the bottom left, so the page title keeps its room */
+@media (max-width: 699px) {
+  #undo, #redo { position: fixed; bottom: calc(82px + var(--safe-bottom, 0px)); left: 16px; z-index: 20; width: 46px; height: 46px; border-radius: 50%;
+    background: var(--card); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 3px 10px rgba(0, 0, 0, .2); display: grid; place-items: center; }
+  #redo { left: 70px; }
+  #undo[hidden], #redo[hidden], body.selecting #undo, body.selecting #redo { display: none; }
+  #undo svg, #redo svg { stroke: currentColor; }
+}
+.n12t td .sub .up { color: var(--up); } .n12t td .sub .down { color: var(--down); }
