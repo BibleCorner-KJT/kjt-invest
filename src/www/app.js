@@ -1,9 +1,9 @@
-/* KJT Finance 1.43 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.44 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.43';
+const APP_VERSION = '1.44';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1213,17 +1213,17 @@ function worthSeries(range) {
 
 /* ---------------- shared line chart (with touch read-out) ---------------- */
 window.__charts = {};
-function lineChart(cid, pts, two, M, shortDates, names) {
+function lineChart(cid, pts, two, M, shortDates, names, opts) {
   const W = 340, Hh = 170, L = 6, Rr = 6, T = 8, B = 20;
-  const vals = pts.flatMap(p => two ? [p[1], p[2]] : [p[1]]);
+  const vals = pts.flatMap(p => two ? [p[1], p[2]] : [p[1]]).filter(v => v != null);   /* 1.44: the second line may have gaps */
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.08 || hi * 0.05 || 1; lo -= pad; hi += pad;
   if (lo < 0 && Math.min(...vals) >= 0) lo = 0;
   const x = i => L + (W - L - Rr) * i / (pts.length - 1), y = v => T + (Hh - T - B) * (1 - (v - lo) / (hi - lo));
-  const path = j => pts.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[j]).toFixed(1)).join('');
+  const path = j => { let o = '', on = false; pts.forEach((p, i) => { if (p[j] == null) { on = false; return; } o += (on ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[j]).toFixed(1); on = true; }); return o; };
   const grid = niceTicks(lo, hi).map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" class="gl"/><text x="${L}" y="${y(v) - 3}" class="tl">${shortMoney(v, M)}</text>`).join('');
   const fmtD = d => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', shortDates ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short' });
   const xl = `<text x="${L}" y="${Hh - 4}" class="tl">${fmtD(pts[0][0])}</text><text x="${W - Rr}" y="${Hh - 4}" class="tl" text-anchor="end">${fmtD(pts[pts.length - 1][0])}</text>`;
-  window.__charts[cid] = { pts, two, M, names, geo: { W, Hh, x, y } };
+  window.__charts[cid] = { pts, two, M, names, dec: opts && opts.dec, geo: { W, Hh, x, y } };
   return `${two ? `<div class="legend"><span><i class="k1"></i>${names[0]}</span><span><i class="k2"></i>${names[1]}</span></div>` : ''}
     <div class="chart-wrap"><svg viewBox="0 0 ${W} ${Hh}" class="chart" data-cid="${cid}">${grid}${xl}
       ${two ? `<path d="${path(2)}" class="ln2"/>` : ''}<path d="${path(1)}" class="ln1"/>
@@ -1240,9 +1240,9 @@ function bindChart() {
       const p = c.pts[i], X = c.geo.x(i);
       const xh = svg.querySelector('.xh'); xh.setAttribute('x1', X); xh.setAttribute('x2', X); xh.setAttribute('visibility', 'visible');
       const d1 = svg.querySelector('.dot1'); d1.setAttribute('cx', X); d1.setAttribute('cy', c.geo.y(p[1])); d1.setAttribute('visibility', 'visible');
-      const d2 = svg.querySelector('.dot2'); if (d2) { d2.setAttribute('cx', X); d2.setAttribute('cy', c.geo.y(p[2])); d2.setAttribute('visibility', 'visible'); }
+      const d2 = svg.querySelector('.dot2'); if (d2) { if (p[2] == null) d2.setAttribute('visibility', 'hidden'); else { d2.setAttribute('cx', X); d2.setAttribute('cy', c.geo.y(p[2])); d2.setAttribute('visibility', 'visible'); } }
       tip.innerHTML = `<b>${new Date(p[0] + 'T12:00:00').toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' })}</b><br>` +
-        (c.two ? `${c.names[0]} ${money(p[1], c.M, { dec: 0 })}<br>${c.names[1]} ${money(p[2], c.M, { dec: 0 })}` : money(p[1], c.M));
+        (c.two ? `${c.names[0]} ${money(p[1], c.M, { dec: c.dec != null ? c.dec : 0 })}${p[2] != null ? `<br>${c.names[1]} ${money(p[2], c.M, { dec: c.dec != null ? c.dec : 0 })}` : ''}` : money(p[1], c.M));
       markAmounts(tip); tip.hidden = false; const left = X / c.geo.W * r.width; tip.style.left = Math.min(Math.max(left - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + 'px';
     };
     const hide = () => { tip.hidden = true; svg.querySelectorAll('.xh,.dot1,.dot2').forEach(el => el.setAttribute('visibility', 'hidden')); };
@@ -2312,7 +2312,7 @@ function goBack() {
 window.__onBack = () => goBack();
 window.addEventListener('resize', () => { for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-go],[data-fc],[data-inv],[data-itr],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
+  const el = e.target.closest('[data-act],[data-go],[data-fc],[data-irange],[data-inv],[data-itr],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
   const d = el.dataset;
   if (d.chart) { state.chart = d.chart; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.range) { state.range = d.range; const st = view().scrollTop; render(); view().scrollTop = st; }
@@ -2347,6 +2347,7 @@ view().addEventListener('click', e => {
   else if (d.remskip) { const r = q('SELECT * FROM recurring WHERE id=?', [+d.remskip])[0]; if (r) { advance(r); save(); toast('Skipped this time'); render(); } }
   else if (d.ie) { state.ieRange = d.ie; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.unfav) { setFavs(favs().filter(c => c !== d.unfav)); render(); }
+  else if (d.irange) { state.irange = d.irange; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.fc) { setSetting('fcst', d.fc); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.favmv) { const [c, dir] = d.favmv.split('|'), f = favs(), i = f.indexOf(c), j = i + +dir; if (i >= 0 && j >= 0 && j < f.length) { [f[i], f[j]] = [f[j], f[i]]; setFavs(f); const st = view().scrollTop; render(); view().scrollTop = st; } }
   else if (d.hpage) { const sc = document.getElementById('heroS'); if (sc) sc.scrollTo({ left: +d.hpage * sc.clientWidth, behavior: 'smooth' }); }
@@ -5625,15 +5626,18 @@ async function refreshStock(sym, now) {
 }
 /* past prices, for net worth over time: once per symbol, five years of weekly closes */
 async function stockHistory(sym) {
-  try { const path = `/v8/finance/chart/${encodeURIComponent(sym)}?range=5y&interval=1wk`, b = await getText(YQ(path), YQ(path, 2), 'Mozilla/5.0'); if (!b) return 0;
+  let n = 0; for (const [rg, iv] of [['5y', '1wk'], ['1y', '1d']]) n += await stockHistory1(sym, rg, iv); return n;   /* 1.44: five years weekly, the last year daily */
+}
+async function stockHistory1(sym, rg, iv) {
+  try { const path = `/v8/finance/chart/${encodeURIComponent(sym)}?range=${rg}&interval=${iv}`, b = await getText(YQ(path), YQ(path, 2), 'Mozilla/5.0'); if (!b) return 0;
     const res = JSON.parse(b).chart.result[0], ts = res.timestamp || [], cl = ((res.indicators || {}).quote || [{}])[0].close || [], k = { GBp: 0.01, ZAc: 0.01, ILA: 0.01 }[res.meta.currency] || 1;
-    const rows = []; ts.forEach((t, i) => { if (cl[i] > 0) rows.push(['S:' + sym, new Date(t * 1000).toISOString().slice(0, 10), cl[i] * k, 'Yahoo Finance (weekly)']); });
+    const rows = []; ts.forEach((t, i) => { if (cl[i] > 0) rows.push(['S:' + sym, new Date(t * 1000).toISOString().slice(0, 10), cl[i] * k, iv === '1d' ? 'Yahoo Finance (daily)' : 'Yahoo Finance (weekly)']); });
     if (rows.length) bulk('INSERT OR IGNORE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', rows); return rows.length; } catch (e) { return 0; }
 }
 async function updateStocks(now) {
   const syms = q("SELECT DISTINCT symbol FROM investments WHERE symbol IS NOT NULL AND symbol<>''").map(r => r.symbol); let n = 0;
   for (const s2 of syms) { if (await refreshStock(s2, now)) n++;
-    if (!q('SELECT COUNT(*) n FROM price_history WHERE symbol=?', ['S:' + s2])[0].n > 5) await stockHistory(s2); }
+    if (q('SELECT COUNT(*) n FROM price_history WHERE symbol=? AND date>=?', ['S:' + s2, dstr(dnum(today()) - 40)])[0].n < 10) await stockHistory(s2); }   /* 1.44: daily closes too */
   if (n) { clearHist(); save('auto'); } return n;
 }
 async function stockSearch(text) {
@@ -5747,9 +5751,10 @@ function renderInvestment(id) {
     </div>
     <div class="btns"><button class="btn" data-act="inv-buy">+ Buy more</button>${s2.qty > 0 ? '<button class="btn light" data-act="inv-sell">Sell</button>' : ''}<button class="btn light" data-act="inv-div">+ Dividend</button></div>
     <div class="btns"><button class="btn light" data-act="inv-price">Set the price yourself</button><button class="btn light" data-act="inv-edit">Edit</button></div></div>`;
+  h += invChart(i, s2);
   h += `<h2 class="sect">History</h2><div class="card">${tr.length ? `<div class="txns" style="margin-top:0">${tr.map(t => `<div class="txn${t.kind === 'sell' ? ' cost' : t.kind === 'div' ? ' inc' : ''}" data-itr="${t.id}"><div class="txn-top"><span class="txn-date">${fmtDate(t.date)}</span><span class="txn-desc">${{ buy: 'Bought', sell: 'Sold', div: 'Dividend' }[t.kind]}${t.kind !== 'div' ? ' ' + fmtNum(t.qty) : ''}</span></div>
     <div class="txn-body"><div class="sub">${t.kind !== 'div' ? '@ ' + money(t.price, c) + (t.fees ? ' + fees ' + money(t.fees, c) : '') : esc(t.note || '')}</div><div class="r"><div class="strongv">${money(t.kind === 'div' ? t.amount : t.qty * t.price + (t.kind === 'buy' ? 1 : -1) * (t.fees || 0), c)}</div></div></div></div>`).join('')}</div>` : '<p class="sub">Nothing yet.</p>'}</div>`;
-  view().innerHTML = h;
+  view().innerHTML = h; bindChart();
 }
 /* add an investment: find it, then how many, what you paid, which account */
 function invForm(id) {
@@ -5926,4 +5931,27 @@ async function fetchLogo(sym, force) {
     const b = b64ToBytes(r.b64), t = picType(b); if (!t || b.length < 120) continue;
     run('UPDATE investments SET logo=? WHERE symbol=?', ['data:image/' + t + ';base64,' + r.b64, sym]); return true; }
   setSetting('logo_try:' + sym, today()); return false;
+}
+
+/* ---- 1.44: price history of a stock, ETF or fund, with your average cost ---- */
+const IRANGES = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827], ['All', 0]];
+function invChart(i, s2) {
+  if (!i.symbol) return '';
+  const rg = IRANGES.find(r => r[0] === state.irange) || IRANGES[2], from = rg[1] ? dstr(dnum(today()) - rg[1]) : '0000';
+  const hist = q('SELECT date, price FROM price_history WHERE symbol=? AND date>=? ORDER BY date', ['S:' + i.symbol, from]);
+  if (s2.pr && s2.pr.price && (!hist.length || hist[hist.length - 1].date < today())) hist.push({ date: today(), price: s2.pr.price });
+  const chips = `<div class="segs fcsegs small">${IRANGES.map(([k]) => `<button class="seg${k === rg[0] ? ' on' : ''}" data-irange="${k}">${k}</button>`).join('')}</div>`;
+  if (hist.length < 3) return `<h2 class="sect">Price history</h2><div class="card">${chips}<p class="sub">No price history yet: it comes in with the next price update (↻) when you are online.</p></div>`;
+  /* your average cost on each day you held it */
+  const trs = q('SELECT * FROM inv_trades WHERE inv_id=? ORDER BY date, id', [i.id]); let qn = 0, cost = 0, k = 0;
+  const pts = hist.map(h0 => { while (k < trs.length && trs[k].date <= h0.date) { const t = trs[k++];
+      if (t.kind === 'buy') { qn += t.qty; cost += t.qty * t.price + (t.fees || 0); } else if (t.kind === 'sell') { const avg = qn > 0 ? cost / qn : 0, x = Math.min(t.qty, qn); cost -= avg * x; qn -= x; if (qn < 1e-9) { qn = 0; cost = 0; } } }
+    return [h0.date, h0.price, qn > 0 ? cost / qn : null]; });
+  const p0 = pts[0][1], p1 = pts[pts.length - 1][1], ch = p0 ? p1 / p0 - 1 : null, hi = Math.max(...pts.map(p => p[1])), lo = Math.min(...pts.map(p => p[1]));
+  const two = pts.some(p => p[2] != null);
+  return `<h2 class="sect">Price history</h2><div class="card">${chips}
+    ${lineChart('inv' + i.id, pts, two, s2.c, rg[1] && rg[1] <= 183, ['Price', 'Your average cost'], { dec: 2 })}
+    <div class="ie3" style="margin-top:6px"><div class="stat"><div class="k">${rg[0] === 'All' ? 'Since the first price' : 'Over ' + rg[0]}</div><div class="v ${signCls(ch)}">${pct(ch)}</div></div>
+      <div class="stat"><div class="k">High</div><div class="v">${money(hi, s2.c)}</div></div><div class="stat"><div class="k">Low</div><div class="v">${money(lo, s2.c)}</div></div></div>
+    <p class="sub" style="margin-bottom:0">Weekly closing prices, daily for the last year. ${two ? 'The second line is what you paid on average while you held it: above it you are up, below it down.' : ''}</p></div>`;
 }
