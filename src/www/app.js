@@ -1,9 +1,9 @@
-/* KJT Finance 1.39 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.40 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.39';
+const APP_VERSION = '1.40';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -227,7 +227,8 @@ function prepareDb() { BALC = {};
   /* 1.38: investments (stocks, ETFs, funds) and their buys, sells and dividends */
   run(`CREATE TABLE IF NOT EXISTS investments (id INTEGER PRIMARY KEY, kind TEXT DEFAULT 'stock', symbol TEXT, name TEXT NOT NULL, exchange TEXT, currency TEXT,
     account TEXT DEFAULT 'nonreg', broker TEXT, notes TEXT, price REAL, price_date TEXT, created INTEGER, color TEXT)`);
-  if (!q('PRAGMA table_info(investments)').some(r => r.name === 'color')) run('ALTER TABLE investments ADD COLUMN color TEXT');
+  for (const [col, ty] of [['color', 'TEXT'], ['principal', 'REAL'], ['rate', 'REAL'], ['start_date', 'TEXT'], ['maturity', 'TEXT'], ['comp', 'TEXT'], ['closed', 'INTEGER']])   /* 1.40: GICs and bonds */
+    if (!q('PRAGMA table_info(investments)').some(r => r.name === col)) run(`ALTER TABLE investments ADD COLUMN ${col} ${ty}`);
   run(`CREATE TABLE IF NOT EXISTS inv_trades (id INTEGER PRIMARY KEY, inv_id INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL,
     qty REAL DEFAULT 0, price REAL DEFAULT 0, fees REAL DEFAULT 0, amount REAL DEFAULT 0, note TEXT)`);
   if (!q('PRAGMA table_info(prices)').some(r => r.name === 'prev')) run('ALTER TABLE prices ADD COLUMN prev REAL');
@@ -1123,7 +1124,8 @@ function worthModel0() {
     const f1 = q('SELECT MIN(date) d FROM account_balances WHERE account_id=?', [a.id])[0].d, f2 = q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id])[0].d;
     const from = [f1, f2].filter(Boolean).sort()[0]; if (!from) continue;
     const bf = balanceFn(a); items.push({ kind: 'c', from, at: d => { const b = bf(d); return b == null ? 0 : (c === H ? b * k : convOn(b * k, c, H, d)); }, paid: null }); }
-  for (const iv of q('SELECT * FROM investments')) { const c = iv.currency || H, tr = q('SELECT date FROM inv_trades WHERE inv_id=? ORDER BY date LIMIT 1', [iv.id])[0]; if (!tr) continue;
+  for (const iv of q('SELECT * FROM investments')) { const c = iv.currency || H, tr = q('SELECT date FROM inv_trades WHERE inv_id=? ORDER BY date LIMIT 1', [iv.id])[0] || (iv.start_date ? { date: iv.start_date } : null); if (!tr) continue;
+    if (iv.kind === 'gic' || iv.kind === 'bond') { items.push({ kind: 'i', from: iv.start_date || tr.date, at: d => convOn(fixedValue(iv, d), c, H, d), paid: d => convOn(iv.principal || 0, c, H, d) }); continue; }
     const pnow = () => { const pr = invPrice(iv); return pr ? pr.price : null; };
     items.push({ kind: 'i', from: tr.date, at: d => { const qn = invPos(iv, d).qty; if (!qn) return 0; const p = d >= now ? pnow() : (iv.symbol ? lastOnOrBefore(series('S:' + iv.symbol), d) : null) ?? pnow(); return p == null ? null : convOn(qn * p, c, H, d); },
       fallback: () => { const p = pnow(); return p == null ? null : conv(invPos(iv).qty * p, c, H); }, paid: d => convOn(invPos(iv, d).cost, c, H, d) }); }
@@ -2414,8 +2416,9 @@ view().addEventListener('click', e => {
     case 'print-report': printReport(); break;
     case 'print-menu': printMenu(); break;
     case 'giving-cats': givingCatsForm(); break;
-    case 'add-inv': invForm(); break;
-    case 'inv-edit': invForm(state.invId); break;
+    case 'add-inv': invTypeSheet(); break;
+    case 'inv-edit': { const k = (q('SELECT kind FROM investments WHERE id=?', [state.invId])[0] || {}).kind; k === 'gic' || k === 'bond' ? fixedForm(k, state.invId) : invForm(state.invId); break; }
+    case 'inv-cash': invCash(state.invId); break;
     case 'inv-buy': invTradeForm(state.invId, 'buy'); break;
     case 'inv-sell': invTradeForm(state.invId, 'sell'); break;
     case 'inv-div': invTradeForm(state.invId, 'div'); break;
@@ -2672,6 +2675,7 @@ function ieModel0() {
   /* 1.38: dividends and distributions you recorded on an investment */
   for (const d of q("SELECT t.date, t.amount, i.currency FROM inv_trades t JOIN investments i ON i.id=t.inv_id WHERE t.kind='div'"))
     if (d.date <= now) { const x = slot(d.date.slice(0, 7)); x.div = (x.div || 0) + (convOn(d.amount, d.currency || H, H, d.date) || 0); }
+  for (const iv of q("SELECT * FROM investments WHERE kind IN ('gic','bond')")) for (const [ym, v] of Object.entries(fixedIncome(iv, '0000', now))) { const x = slot(ym); x.div = (x.div || 0) + (convOn(v, iv.currency || H, H, ym + '-15') || 0); }
   /* interest from loans you made, received outside your accounts (in your accounts it is already a transaction) */
   for (const p of q('SELECT p.*, l.currency FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.interest>0 AND p.account_id IS NULL'))
     if (p.date <= now) slot(p.date.slice(0, 7)).hin += convOn(p.interest, p.currency || H, H, p.date) || 0;
@@ -2710,7 +2714,7 @@ function ieCard() {
   const bars = `<div class="iebars">${t.months.map(x => `<div class="ieb${x.current ? ' cur' : ''}"><div class="iebp"><i class="in" style="height:${(x.inc / max * 100).toFixed(1)}%"></i><i class="out" style="height:${(x.out / max * 100).toFixed(1)}%"></i></div><span>${MONTHS[+x.key.slice(5, 7) - 1][0]}</span></div>`).join('')}</div>
     <div class="legend"><span><i class="lin"></i>Income</span><span><i class="lout"></i>Expenses</span></div>`;
   const rows = (list, total) => list.filter(([, v]) => v > 0.5).map(([l, v, ck]) => `<div class="arow ie${ck ? ' tap' : ''}"${ck ? ` data-iecat="${ck}"` : ''}><span class="al">${l}${ck ? ' <span class="chev">›</span>' : ''}</span><span class="av">${whole(v, H)}</span><span class="ap">${total ? Math.round(v / total * 100) + '%' : ''}</span></div>`).join('') || '<p class="sub">None in this period.</p>';
-  const inc = [['Your income (transactions)', t.hin], ['Rent', t.rent], ['Other property income', t.other], ['Dividends', t.div], ['Interest (estimated)', t.interest]];
+  const inc = [['Your income (transactions)', t.hin], ['Rent', t.rent], ['Other property income', t.other], ['Dividends & interest', t.div], ['Interest (estimated)', t.interest]];
   const CC = cats(), catKey = kk => { if (!kk.startsWith('cat:')) return ''; const nm = kk.slice(4); if (nm === 'No category') return 'none'; const c = CC.rows.find(x => !x.parent_id && x.name === nm); return c ? String(c.id) : ''; };
   const exp = Object.entries(t.byKind).sort((a, b) => b[1] - a[1]).map(([kk, v]) => [esc(kk.startsWith('cat:') ? kk.slice(4) : pmeta(kk)[0] + ' (property)'), v, catKey(kk)]);
   const n = t.months.length || 1;
@@ -2879,14 +2883,16 @@ function expiringCards() { return q("SELECT * FROM accounts WHERE type='credit' 
 function remindersCard() {
   const rs = reminders(14), now = today(), until = dstr(dnum(now) + 14);
   const ls = q('SELECT * FROM loans WHERE closed=0 AND due_date IS NOT NULL AND due_date<=? ORDER BY due_date', [until]);
-  const cards = expiringCards();
-  if (!rs.length && !ls.length && !cards.length) return '';
+  const cards = expiringCards(), mats = q("SELECT * FROM investments WHERE kind IN ('gic','bond') AND (closed IS NULL OR closed=0) AND maturity IS NOT NULL AND maturity<=?", [dstr(dnum(now) + 30)]);
+  if (!rs.length && !ls.length && !cards.length && !mats.length) return '';
+  const matRows = mats.map(i => `<div class="txn inc" data-go="invest" data-invid="${i.id}"><div class="txn-top"><span class="txn-date${i.maturity < now ? ' warn-t' : ''}">${i.maturity < now ? 'matured · ' : 'matures · '}${fmtDate(i.maturity)}</span><span class="txn-desc">${esc(i.name)}</span></div>
+      <div class="txn-body"><div class="sub">${i.kind === 'gic' ? 'GIC' : 'Bond'}: decide to renew or move the money, then mark it cashed.</div><div class="r"><div class="strongv">${money(fixedValue(i, i.maturity), i.currency || home())}</div></div></div></div>`).join('');
   const cardRows = cards.map(([a, e]) => `<div class="txn cost" data-acct="${a.id}"><div class="txn-top"><span class="txn-date warn-t">${e.gone ? 'expired · ' : 'expires · '}${e.label}</span><span class="txn-desc">${esc(a.name)}</span></div>
       <div class="txn-body"><div class="sub">${e.gone ? 'This card has expired. ' : `In ${e.days} day${e.days === 1 ? '' : 's'}. `}Activate the new card, update payments that use it, then change the date here.</div></div></div>`).join('');
   const loanRows = ls.map(l => { const s = loanStats(l); if (s.owed <= 0.005) return ''; const late = l.due_date < now;
     return `<div class="txn ${late ? 'cost' : 'inc'}" data-go="loans" data-loanid="${l.id}"><div class="txn-top"><span class="txn-date${late ? ' warn-t' : ''}">${late ? 'overdue · ' : ''}${fmtDate(l.due_date)}</span><span class="txn-desc">${esc(l.person)} repays you</span></div>
       <div class="txn-body"><div class="sub">loan of ${money(l.amount, l.currency || home(), { dec: 0 })}</div><div class="r"><div class="strongv">${money(s.owed, l.currency || home())}</div></div></div></div>`; }).join('');
-  return `<h2 class="sect" data-ftot="${rs.length + ls.length + cards.length} coming">Coming up <span class="sub">next 14 days</span></h2><div class="card"><div class="txns" style="margin-top:0">` + cardRows + loanRows + rs.map(r => {
+  return `<h2 class="sect" data-ftot="${rs.length + ls.length + cards.length + mats.length} coming">Coming up <span class="sub">next 14 days</span></h2><div class="card"><div class="txns" style="margin-top:0">` + cardRows + matRows + loanRows + rs.map(r => {
     const a = q('SELECT * FROM accounts WHERE id=?', [r.account_id])[0], c = (a && a.currency) || home(), due = r.next_date <= now;
     return `<div class="txn tap ${r.kind === 'in' ? 'inc' : 'cost'}" data-rec="${r.id}"><div class="txn-top"><span class="txn-date${due ? ' warn-t' : ''}">${due ? (r.next_date < now ? 'overdue · ' : 'today · ') : ''}${fmtDate(r.next_date)}</span><span class="txn-desc">${esc(r.payee || cats().label(r.category_id))}</span></div>
       <div class="txn-body"><div class="sub">${esc(FREQS[r.freq] || '')} · ${esc(a ? a.name : '')}${r.auto ? ' · added by itself' : ''}</div><div class="r"><div class="strongv">${r.kind === 'in' ? '+' : '−'}${money(r.amount, c)}</div></div></div>
@@ -3225,7 +3231,7 @@ function spendBy(a, b) {   /* household spending by top category (in home curren
   /* 1.23: rent, other property income and property costs (your share), and estimated interest: the same figures as Overview */
   const m = ieModel(), y0 = a.slice(0, 7), y1 = b.slice(0, 7), addIn = (k, v) => { if (v > 0.005) { inc[k] = (inc[k] || 0) + v; totalIn += v; } };
   for (const [ym, x] of Object.entries(m)) { if (ym < y0 || ym > y1) continue;
-    addIn('Rent', x.rent); addIn('Other property income', x.other); addIn('Interest (estimated)', x.interest); addIn('Dividends', x.div || 0);
+    addIn('Rent', x.rent); addIn('Other property income', x.other); addIn('Interest (estimated)', x.interest); addIn('Dividends & interest', x.div || 0);
     for (const [kk, v] of Object.entries(x.byKind)) { if (v <= 0.005) continue;
       const name = kk === 'cat:Loans written off' ? 'Loans written off' : kk.startsWith('cat:') ? null : pmeta(kk)[0] + ' (property)';
       if (name) { out[name] = (out[name] || 0) + v; total += v; count++; } } }
@@ -3426,7 +3432,7 @@ function printReport() {
   const model = ieModel();
   if (Object.keys(model).length) {
     const r = ieRange(model, 'L12');
-    const inc = [['Your income (transactions)', r.hin], ['Rent', r.rent], ['Other property income', r.other], ['Dividends', r.div || 0], ['Interest (estimated)', r.interest]].filter(x => x[1] > 0.5);
+    const inc = [['Your income (transactions)', r.hin], ['Rent', r.rent], ['Other property income', r.other], ['Dividends & interest', r.div || 0], ['Interest (estimated)', r.interest]].filter(x => x[1] > 0.5);
     const exp = Object.entries(r.byKind).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k.startsWith('cat:') ? k.slice(4) : pmeta(k)[0] + ' (property)', v]);
     h += `<h2>Income & expenses <small>last 12 months</small></h2><div class="pcols"><table><thead><tr><th>Income</th><th class="n"></th><th class="n">%</th></tr></thead><tbody>` +
       inc.map(([l, v]) => `<tr><td>${esc(l)}</td>${td(m(v))}${td(Math.round(v / (r.income || 1) * 100) + '%')}</tr>`).join('') + `<tr class="tot"><td>Total</td>${td(m(r.income))}<td></td></tr></tbody></table>
@@ -5226,7 +5232,7 @@ function monthSheet() {
     <h3 class="ieh">Income (this month)</h3><div class="alloc">
       ${row('Your income transactions', x.hin || 0, 'up', 'money in, without savings, loans and property-linked ones; your share of joint accounts')}
       ${x.rent ? row('Rent', x.rent, 'up', 'from the rent set on your properties (your share)') : ''}${x.other ? row('Other property income', x.other, 'up', 'set on the property, plus property-linked money in') : ''}
-      ${x.interest ? row('Interest (estimated)', x.interest, 'up', 'from the interest rate set on savings accounts') : ''}${x.div ? row('Dividends', x.div, 'up', 'recorded on your investments') : ''}
+      ${x.interest ? row('Interest (estimated)', x.interest, 'up', 'from the interest rate set on savings accounts') : ''}${x.div ? row('Dividends & interest', x.div, 'up', 'dividends recorded on your investments, GIC interest paid out, bond coupons') : ''}
       ${row('<b>Income</b>', inc, 'up')}</div>
     <h3 class="ieh">Expenses (this month)</h3><div class="alloc">
       ${row('Your spending transactions', catOut, 'down', 'money out, without savings, loans and property-linked ones; your share of joint accounts')}
@@ -5619,7 +5625,38 @@ function invPrice(inv) {
   const own = inv.price > 0 ? { price: inv.price, prev: null, date: inv.price_date || '', src: 'your price', cur: inv.currency } : null;
   if (own && (!feed || own.date > feed.date)) return own; return feed;
 }
+/* 1.40: GICs and bonds. A GIC grows by its rate from the start date to maturity: compounded yearly, simple interest, or
+   paid out (then its value stays the amount, and the interest is income each month). A bond: value moves in a straight line
+   from what you paid to its face value at maturity, unless you set a market price (% of face); coupons are income twice a year. */
+function yearsBetween(a, b) {   /* whole years by anniversary, then the days left over a year of 365 (366 with Feb 29) days */
+  if (b <= a) return 0; let n = 0; while (addMonths(a, 12 * (n + 1)) <= b) n++;
+  const s0 = addMonths(a, 12 * n), s1 = addMonths(a, 12 * (n + 1)); return n + (dnum(b) - dnum(s0)) / (dnum(s1) - dnum(s0));
+}
+function fixedValue(inv, d) {
+  d = d || today(); const P = inv.principal || 0, r = (inv.rate || 0) / 100;
+  if (!inv.start_date || d < inv.start_date) return 0; if (inv.closed && inv.price_date && d >= inv.price_date) return 0;
+  const end = inv.maturity && d > inv.maturity ? inv.maturity : d, yrs = yearsBetween(inv.start_date, end);
+  if (inv.kind === 'gic') return inv.comp === 'paid' ? P : inv.comp === 'simple' ? P * (1 + r * yrs) : P * Math.pow(1 + r, yrs);
+  /* bond: P = face value, purchase cost in inv.price_paid → stored as 'price' when a market price is set (% of face) */
+  const cost = invPos(inv).cost || P;
+  if (inv.price > 0 && inv.price_date && inv.price_date <= d) return P * inv.price / 100;
+  if (!inv.maturity || dnum(inv.maturity) <= dnum(inv.start_date)) return cost;
+  const f = Math.min(1, (dnum(end) - dnum(inv.start_date)) / (dnum(inv.maturity) - dnum(inv.start_date))); return cost + (P - cost) * f;
+}
+function fixedIncome(inv, a, b) {   /* interest paid out (GIC) or bond coupons between two days, by month: { 'YYYY-MM': amount } */
+  const out = {}, P = inv.principal || 0, r = (inv.rate || 0) / 100; if (!inv.start_date || !r) return out;
+  const last = inv.maturity && inv.maturity < b ? inv.maturity : b;
+  if (inv.kind === 'gic' && inv.comp === 'paid') { let d = inv.start_date; for (let i = 1; i < 1200; i++) { const [y, m] = inv.start_date.split('-').map(Number), mm = m - 1 + i, d2 = `${y + Math.floor(mm / 12)}-${String(mm % 12 + 1).padStart(2, '0')}-${inv.start_date.slice(8, 10)}`; if (d2 > last) break; if (d2 >= a) out[d2.slice(0, 7)] = (out[d2.slice(0, 7)] || 0) + P * r / 12; d = d2; } }
+  if (inv.kind === 'bond' && inv.maturity) { for (let i = 0; i < 400; i++) { const [y, m, dd] = inv.maturity.split('-').map(Number), mm = m - 1 - 6 * i, d2 = `${y + Math.floor(mm / 12)}-${String(((mm % 12) + 12) % 12 + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+      if (d2 <= inv.start_date) break; if (d2 <= last && d2 >= a) out[d2.slice(0, 7)] = (out[d2.slice(0, 7)] || 0) + P * r / 2; } }
+  return out;
+}
 function invStats(inv) {
+  if (inv.kind === 'gic' || inv.kind === 'bond') { const H = home(), c = inv.currency || H, value = inv.closed ? 0 : fixedValue(inv), cost = inv.kind === 'gic' ? inv.principal || 0 : (invPos(inv).cost || inv.principal || 0);
+    const inc = Object.values(fixedIncome(inv, inv.start_date || '0000', today())).reduce((x, y) => x + y, 0), y0 = today().slice(0, 4) + '-01-01';
+    const incY = Object.values(fixedIncome(inv, y0, today())).reduce((x, y) => x + y, 0), qty = inv.closed ? 0 : 1, gain = qty ? value - cost : null;
+    return { qty, cost: qty ? cost : 0, realized: 0, div: inc, divYear: incY, realYear: 0, pr: { price: value, date: today(), src: inv.kind === 'gic' ? 'worked out from the rate' : inv.price > 0 ? 'your price' : 'from what you paid toward face value' }, c, value: qty ? value : null,
+      gain, gainPct: gain != null && cost > 0 ? gain / cost : null, day: null, valueH: qty ? conv(value, c, H) : null, costH: conv(qty ? cost : 0, c, H), totalRet: gain != null ? gain + inc : null, stale: false, fixed: true }; }
   const H = home(), pos = invPos(inv), pr = invPrice(inv), c = inv.currency || (pr && pr.cur) || H;
   const value = pr ? pos.qty * pr.price : null, gain = value != null ? value - pos.cost : null;
   return Object.assign(pos, { pr, c, value, gain, gainPct: gain != null && pos.cost > 0 ? gain / pos.cost : null,
@@ -5644,22 +5681,25 @@ function renderInvestments() {
       sub: [`${T.n} holding${T.n === 1 ? '' : 's'}${T.day ? ` · today <span class="${signCls(T.day)}">${sgnW(T.day, H)}</span>` : ''}`],
       stats: [['Book cost', whole(T.cost, H)], ['Up or down', sgnW(T.value - T.cost, H), signCls(T.value - T.cost)], ['Change', pct(ch), signCls(ch)]],
       rowsTitle: 'By account', rows: Object.entries(T.byAcct).sort((a, b) => b[1].v - a[1].v).map(([k, b]) => [invAcctName(k), whole(b.v, H), '', `${b.n} · <span class="${signCls(b.v - b.c)}">${b.c ? pct(b.v / b.c - 1) : ''}</span>`]),
-      foot: [T.div ? `Dividends and distributions this year: ${whole(T.div, H)}` : '', T.real ? `Gains or losses from sales this year: ${sgnW(T.real, H)}` : '', T.missing ? '<span class="warn-t">An investment has no price yet: press ↻ when online, or set its price.</span>' : ''] }); }
+      foot: [T.div ? `Dividends, interest and coupons this year: ${whole(T.div, H)}` : '', T.real ? `Gains or losses from sales this year: ${sgnW(T.real, H)}` : '', T.missing ? '<span class="warn-t">An investment has no price yet: press ↻ when online, or set its price.</span>' : ''] }); }
   const groups = {}; for (const x of held) (groups[x[0].account] = groups[x[0].account] || []).push(x);
   for (const [k] of INV_ACCTS) { const g = groups[k]; if (!g) continue; const tv = g.reduce((a, [, s2]) => a + (s2.valueH || 0), 0);
     h += `<h2 class="sect" data-ftot="${esc(whole(tv, H))}">${invAcctName(k)}</h2><div class="card"><div class="txns" style="margin-top:0">${g.sort((a, b) => (b[1].valueH || 0) - (a[1].valueH || 0)).map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`; }
   if (!held.length) h += `<div class="card empty"><b>No investments yet</b><p class="sub">Stocks, ETFs and funds: find one by its symbol or name, say how many and what you paid. Prices come in by themselves.</p>${versesOn() ? verseHtml('Matthew 25:21') : ''}</div>`;
   h += `<button class="btn wide" data-act="add-inv">+ Add an investment</button>`;
-  if (past.length) h += `<h2 class="sect" data-fdef="1">Sold <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
+  if (past.length) h += `<h2 class="sect" data-fdef="1">Sold or cashed <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
   view().innerHTML = h;
 }
 function invRow(i, s2) {
+  if (s2.fixed) return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top"><span class="txn-date">${i.kind === 'gic' ? 'GIC' : 'Bond'} · ${+(i.rate || 0)}%${i.maturity ? ' · matures ' + fmtDate(i.maturity) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
+    <div class="txn-body"><div class="sub">${i.closed ? 'cashed' : i.broker ? esc(i.broker) : ''}</div><div class="r">${s2.qty ? `<div class="strongv">${money(s2.value, s2.c, { dec: 0 })}</div><div class="sub ${signCls(s2.gain)}">${s2.gain ? (s2.gain >= 0 ? '+' : '−') + money(Math.abs(s2.gain), s2.c, { dec: 0 }) : ''}</div>` : ''}</div></div></div>`;
   return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top"><span class="txn-date">${esc(i.symbol || '')}${i.exchange ? ' · ' + esc(i.exchange) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
     <div class="txn-body"><div class="sub">${s2.qty > 0 ? `${fmtNum(s2.qty)} × ${s2.pr ? money(s2.pr.price, s2.c) : '—'}${s2.stale ? ' <span class="warn-t">(' + fmtDate(s2.pr.date) + ')</span>' : ''}` : 'sold' + (s2.realized ? ` · ${s2.realized >= 0 ? 'gain' : 'loss'} ${money(Math.abs(s2.realized), s2.c, { dec: 0 })}` : '')}</div>
       <div class="r">${s2.qty > 0 ? `<div class="strongv">${s2.value != null ? money(s2.value, s2.c, { dec: 0 }) : '—'}</div><div class="sub ${signCls(s2.gainPct)}">${s2.gainPct != null ? pct(s2.gainPct) : ''}</div>` : ''}</div></div></div>`;
 }
 function renderInvestment(id) {
   const i = q('SELECT * FROM investments WHERE id=?', [id])[0]; if (!i) { state.invId = null; return renderInvestments(); }
+  if (i.kind === 'gic' || i.kind === 'bond') return renderFixed(i);
   setTitle(i.symbol || i.name, true);
   const s2 = invStats(i), c = s2.c, H = home(), tr = q('SELECT * FROM inv_trades WHERE inv_id=? ORDER BY date DESC, id DESC', [id]);
   let h = `<div class="card"><div class="phead"><span class="pbadge">${SUBICON.invest()}</span><div><h3>${esc(i.name)}</h3><div class="sub">${esc([i.symbol, i.exchange, invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
@@ -5755,4 +5795,70 @@ function invPriceForm(id) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       const d = formData(box), pv = num(d.price); if (!(pv > 0)) return bad('Enter the price.');
       run('UPDATE investments SET price=?, price_date=? WHERE id=?', [pv, d.date || today(), id]); save(); closeSheet(); render(); }; });
+}
+
+/* ---- 1.40: GICs, term deposits and bonds ---- */
+function invTypeSheet() {
+  openSheet(`<h2>Add an investment</h2><div class="choice"><button class="btn" data-f="stock">Stock, ETF or fund</button><p class="sub">Found by its symbol or name; prices come in by themselves.</p></div>
+    <div class="choice"><button class="btn light" data-f="gic">GIC or term deposit</button><p class="sub">The amount, the rate and the term: its value is worked out exactly.</p></div>
+    <div class="choice"><button class="btn light" data-f="bond">Bond</button><p class="sub">Face value, coupon and maturity. A bond ETF is added as a stock, ETF or fund.</p></div>
+    <div class="btns"><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'stock') invForm(); else if (f !== 'cancel') fixedForm(f); }; });
+}
+const TERMS = [[3, '3 months'], [6, '6 months'], [9, '9 months'], [12, '1 year'], [18, '18 months'], [24, '2 years'], [36, '3 years'], [48, '4 years'], [60, '5 years']];
+function addMonths(d, n) { const [y, m, dd] = d.split('-').map(Number), mm = m - 1 + n, yy = y + Math.floor(mm / 12), mo = ((mm % 12) + 12) % 12 + 1, last = new Date(Date.UTC(yy, mo, 0)).getUTCDate(); return `${yy}-${String(mo).padStart(2, '0')}-${String(Math.min(dd, last)).padStart(2, '0')}`; }
+function fixedForm(kind, id) {
+  const i = id ? q('SELECT * FROM investments WHERE id=?', [id])[0] : { kind, start_date: today(), currency: home(), account: getSetting('inv_last_acct', 'tfsa'), comp: 'annual' };
+  const paid = id && kind === 'bond' ? (q("SELECT qty*price+fees v FROM inv_trades WHERE inv_id=? AND kind='buy' ORDER BY id LIMIT 1", [id])[0] || {}).v : null;
+  const isG = kind === 'gic';
+  openSheet(`<h2>${id ? 'Edit' : 'Add'} ${isG ? 'a GIC or term deposit' : 'a bond'}</h2>
+    ${field('name', 'Name', i.name, `autocomplete="off" placeholder="${isG ? 'e.g. EQ Bank 1-year GIC' : 'e.g. Canada 3.5% 2030'}"`)}
+    <div class="f2"><label class="f"><span>Account</span><select name="account">${INV_ACCTS.map(([k, l]) => `<option value="${k}"${k === i.account ? ' selected' : ''}>${l}</option>`).join('')}</select></label>${field('broker', 'Bank or broker (optional)', i.broker, 'autocomplete="off"')}</div>
+    <div class="f2">${field('principal', isG ? 'Amount' : 'Face value', i.principal, 'inputmode="decimal"')}${field('rate', isG ? 'Rate (% a year)' : 'Coupon (% a year)', i.rate, 'inputmode="decimal"')}</div>
+    <div class="f2">${field('start_date', isG ? 'Start date' : 'Bought on', i.start_date, 'type="date"')}${isG ? `<label class="f"><span>Term</span><select name="term"><option value="">Maturity date below</option>${TERMS.map(([n, l]) => `<option value="${n}"${i.maturity && i.start_date && addMonths(i.start_date, n) === i.maturity ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : field('paid', 'What you paid in all', paid != null ? +paid.toFixed(2) : '', 'inputmode="decimal"')}</div>
+    ${field('maturity', 'Maturity date', i.maturity, 'type="date"')}
+    ${isG ? `<label class="f"><span>Interest</span><select name="comp">${[['annual', 'Compounded yearly, paid at maturity'], ['simple', 'Simple interest, paid at maturity'], ['paid', 'Paid out to you each month']].map(([k, l]) => `<option value="${k}"${k === i.comp ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`
+      : `${field('price', 'Market price today, % of face (optional)', i.price, 'inputmode="decimal" placeholder="e.g. 98.75"')}<p class="hint">Without a market price, the value moves from what you paid toward the face value at maturity.</p>`}
+    ${field('currency', 'Currency', i.currency, 'autocomplete="off"')}
+    ${id ? colorField('investments', id, i.color) : ''}
+    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
+    ${id ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
+    const tm = box.querySelector('[name=term]'), sd = box.querySelector('[name=start_date]'), mt = box.querySelector('[name=maturity]');
+    const sync = () => { if (tm && tm.value && sd.value) mt.value = addMonths(sd.value, +tm.value); }; if (tm) { tm.onchange = sync; sd.addEventListener('change', sync); }
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'delete') { ask(`Delete ${i.name}?`).then(y => { if (!y) return; run('DELETE FROM inv_trades WHERE inv_id=?', [id]); run('DELETE FROM investments WHERE id=?', [id]); state.invId = null; save(); closeSheet(); render(); }); return; }
+      const d = formData(box), P = num(d.principal), r = num(d.rate), cur = (d.currency || '').trim().toUpperCase() || home();
+      if (!(d.name || '').trim()) return bad('Give it a name.'); if (!(P > 0)) return bad(isG ? 'Enter the amount.' : 'Enter the face value.');
+      if (r == null || r < 0 || r > 50) return bad('The rate is a % between 0 and 50.'); if (!d.start_date) return bad('Choose the date.');
+      if (d.maturity && d.maturity <= d.start_date) return bad('The maturity date comes after the start.'); if (!/^[A-Z]{3}$/.test(cur)) return bad('The currency is a 3-letter code.');
+      const mp = isG ? null : num(d.price); if (mp != null && !(mp > 0 && mp < 300)) return bad('The market price is a % of face, like 98.75.');
+      const vals = [d.name.trim(), d.account, d.broker || null, P, r, d.start_date, d.maturity || null, isG ? d.comp : null, cur, mp, mp != null ? today() : null];
+      if (id) run('UPDATE investments SET name=?, account=?, broker=?, principal=?, rate=?, start_date=?, maturity=?, comp=?, currency=?, price=?, price_date=? WHERE id=?', [...vals, id]);
+      else { run('INSERT INTO investments(name,account,broker,principal,rate,start_date,maturity,comp,currency,price,price_date,kind,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', [...vals, kind, Date.now()]); state.invId = q('SELECT MAX(id) id FROM investments')[0].id; }
+      if (!isG) { const pd = num(d.paid); run("DELETE FROM inv_trades WHERE inv_id=? AND kind='buy'", [id || state.invId]); run("INSERT INTO inv_trades(inv_id,date,kind,qty,price,fees) VALUES(?,?,'buy',1,?,0)", [id || state.invId, d.start_date, pd > 0 ? pd : P]); }
+      setSetting('inv_last_acct', d.account); save(); closeSheet(); state.tab = 'invest'; render(); }; });
+}
+function renderFixed(i) {
+  setTitle(i.kind === 'gic' ? 'GIC' : 'Bond', true);
+  const s2 = invStats(i), c = s2.c, H = home(), mv = i.maturity ? fixedValue(i, i.maturity) : null, days = i.maturity ? dnum(i.maturity) - dnum(today()) : null;
+  const incAll = fixedIncome(i, '0000', i.maturity || dstr(dnum(today()) + 3650)), incSum = Object.values(incAll).reduce((a, b) => a + b, 0);
+  view().innerHTML = `<div class="card"><div class="phead"><span class="pbadge">${SUBICON.invest()}</span><div><h3>${esc(i.name)}${i.closed ? ' <span class="badge">cashed</span>' : ''}</h3><div class="sub">${esc([i.kind === 'gic' ? 'GIC' : 'Bond', invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
+    <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Value today</div><div class="v">${s2.qty ? money(s2.value, c) : '—'}</div>${c !== H && s2.valueH != null ? `<div class="sub">${whole(s2.valueH, H)}</div>` : ''}</div>
+      <div class="stat"><div class="k">${i.kind === 'gic' ? 'Rate' : 'Coupon'}</div><div class="v">${+(i.rate || 0)}%</div></div><div class="stat"><div class="k">Matures</div><div class="v">${i.maturity ? fmtDate(i.maturity) : '—'}</div>${days != null && days >= 0 ? `<div class="sub">in ${days} day${days === 1 ? '' : 's'}</div>` : ''}</div></div>
+    <div class="rows" style="margin-top:8px">
+      <div class="row"><span class="k">${i.kind === 'gic' ? 'Amount invested' : 'What you paid'}</span><span class="v">${money(s2.cost || invPos(i).cost || i.principal, c)}</span></div>
+      ${i.kind === 'bond' ? `<div class="row"><span class="k">Face value</span><span class="v">${money(i.principal, c)}</span></div>` : ''}
+      ${s2.gain ? `<div class="row"><span class="k">${i.kind === 'gic' ? 'Interest earned so far' : 'Value change'}</span><span class="v ${signCls(s2.gain)}">${s2.gain >= 0 ? '+' : '−'}${money(Math.abs(s2.gain), c)}</span></div>` : ''}
+      ${s2.div ? `<div class="row"><span class="k">${i.kind === 'gic' ? 'Interest paid out so far' : 'Coupons received so far'}</span><span class="v up">${money(s2.div, c)}</span></div>` : ''}
+      ${mv != null ? `<div class="row strong"><span class="k">At maturity</span><span class="v">${money(mv, c)}${incSum ? ` <span class="sub">+ ${money(incSum - s2.div, c)} more ${i.kind === 'gic' ? 'interest' : 'coupons'}</span>` : ''}</span></div>` : ''}
+      <div class="row"><span class="k">How the value is worked out</span><span class="v sub">${esc(s2.pr.src)}</span></div></div>
+    <div class="btns"><button class="btn light" data-act="inv-edit">Edit</button>${i.closed ? '' : '<button class="btn light" data-act="inv-cash">It matured or was cashed</button>'}</div></div>`;
+}
+function invCash(id) {
+  const i = q('SELECT * FROM investments WHERE id=?', [id])[0]; if (!i) return;
+  openSheet(`<h2>${esc(i.name)}: cashed</h2><p class="sub">From this date it no longer counts in your investments. If the money went into one of your accounts, it will show there through your bank file or a transaction you add.</p>
+    ${field('date', 'Date', i.maturity && i.maturity <= today() ? i.maturity : today(), 'type="date"')}
+    <div class="btns"><button class="btn" data-f="save">Mark it cashed</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      run('UPDATE investments SET closed=1, price_date=? WHERE id=?', [formData(box).date || today(), id]); save(); closeSheet(); render(); }; });
 }
