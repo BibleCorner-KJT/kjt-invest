@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.43",
+  "version": "1.44",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "060e07e4b8e1525ac105096b447d82da2616b7651cc9ec709feb73c5098d2d74",
-  "notes": "Full-width buttons line up with the page on wide screens."
+  "sha256": "6698d604c0b20a515724b4d0be4ef54c67da180b72d07cd51a31ef80f2f703b4",
+  "notes": "Price history charts for stocks, ETFs and funds (1 month to all), with your average cost, the change, the high and the low."
  },
  "linux": {
-  "version": "1.43",
+  "version": "1.44",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Full-width buttons line up with the page on wide screens.",
+  "notes": "Price history charts for stocks, ETFs and funds (1 month to all), with your average cost, the change, the high and the low.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "9b34c63a08a863a899b9247ad7bd00c4f71a909976b5f5326ae17a7d925040ae"
+   "sha256": "1bbfdfe9cb6c6ad4c67fbd76f87a7d48210bf921b5a8f0539a7c287a8d78247c"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "9e5e7544930f7f2c434402c24003b03104b390d8692fcb03bc8b23440a6294d0"
+   "sha256": "5344e2b0d382de94090cefa4904fba0d8611e8508b2b637b6d8a3ea876129793"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "c789a558c9c13392898ac589a628a5045c4d7daa8ccb1261055b0971bdafaa20"
+   "sha256": "4fa28c209f5af3aee3753921298c00349755ed5104bbeeffdb0affcd9d19368b"
   }
  }
 }
