@@ -1,9 +1,9 @@
-/* KJT Finance 1.34 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.35 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.34';
+const APP_VERSION = '1.35';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -218,7 +218,7 @@ function prepareDb() { BALC = {};
   /* 1.19: an account can be hidden (still counted) or closed */
   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'status')) { run('ALTER TABLE accounts ADD COLUMN status TEXT'); run("UPDATE accounts SET status='closed' WHERE notes LIKE '%(closed in MMEX)%'"); }
   /* 1.34: a yearly growth % for property and other assets; an icon and a colour for categories */
-  for (const [tb, col, ty] of [['properties', 'growth_pct', 'REAL'], ['other_assets', 'growth_pct', 'REAL'], ['categories', 'icon', 'TEXT'], ['categories', 'color', 'TEXT']])
+  for (const [tb, col, ty] of [['properties', 'growth_pct', 'REAL'], ['other_assets', 'growth_pct', 'REAL'], ['categories', 'icon', 'TEXT'], ['categories', 'color', 'TEXT'], ['payee_rules', 'name', 'TEXT']])
     if (!q(`PRAGMA table_info(${tb})`).some(r => r.name === col)) run(`ALTER TABLE ${tb} ADD COLUMN ${col} ${ty}`);
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
   if (+getSetting('schema', 1) < SCHEMA) setSetting('schema', SCHEMA);
@@ -361,6 +361,23 @@ function monthFlow(p, periods, items, y, m) {
   out.net = out.rent + out.income - out.costs;
   return out;
 }
+/* 1.35: rented or not today, and the tenant's rent */
+function rentNow(p, periods) { const t = today(); periods = periods || q('SELECT * FROM rent_periods WHERE property_id=?', [p.id]);
+  const now = periods.find(r => r.start_date <= t && (!r.end_date || r.end_date >= t));
+  if (now) return { on: true, r: now, ends: now.end_date };
+  const next = periods.filter(r => r.start_date > t).sort((a, b) => a.start_date < b.start_date ? -1 : 1)[0];
+  return { on: false, next }; }
+function rentBadge(p, periods) { const r = rentNow(p, periods);
+  if (r.on) { const soon = r.ends && dnum(r.ends) - dnum(today()) <= 60;
+    return `<span class="rbadge ${soon ? 'soon' : 'on'}">${soon ? 'Rented until ' + fmtDate(r.ends) : 'Rented'}</span>`; }
+  return `<span class="rbadge off">${r.next ? 'Empty · rented from ' + fmtDate(r.next.start_date) : 'Not rented'}</span>`; }
+/* 1.35: an estimate of the next 12 months (from next month): rent periods and costs as entered; a rent without an end goes on */
+function propNext12(p, st) { st = st || propertyStats(p); let y = +today().slice(0, 4), m = +today().slice(5, 7);
+  const o = { rent: 0, income: 0, costs: 0, net: 0, empty: 0, from: '', to: '' };
+  for (let i = 0; i < 12; i++) { m++; if (m > 12) { m = 1; y++; } const f = monthFlow(p, st.periods, st.items, y, m);
+    if (!i) o.from = `${y}-${String(m).padStart(2, '0')}`; o.to = `${y}-${String(m).padStart(2, '0')}`;
+    o.rent += f.rent; o.income += f.income; o.costs += f.costs; o.empty += f.empty || 0; }
+  o.net = o.rent + o.income - o.costs; return o; }
 function propertyValues(p) {   /* [[date, value]]: the purchase, then your estimates */
   const an = [[p.purchase_date || '0000-01-01', p.purchase_price || 0]];
   for (const r of q('SELECT date, value FROM property_values WHERE property_id=? ORDER BY date, id', [p.id])) an.push([r.date, r.value]);
@@ -1312,20 +1329,30 @@ function renderProperties() {
       stats: [['Initial investment', whole(inv, H)], ['Up or down', sgnW(val - inv, H), signCls(val - inv)], ['Change', pct(ch), signCls(ch)]],
       rowsTitle: 'This month', rows: [['Rent and other income', whole(rentM, H), 'up'], ['Costs', costM ? '−' + whole(costM, H) : whole(0, H), costM ? 'down' : ''], ['<b>Net</b>', '<b>' + sgnW(netM, H) + '</b>', signCls(netM), val ? `${pct(netM * 12 / val)} a year on the value` : '']].concat(ps.length > 1 ? perRows : []),
       foot: [`Net rent and costs since you bought: ${sgnW(inc, H)}`, miss ? '<span class="warn-t">One property is not counted: an exchange rate is missing.</span>' : ''] });
+    /* 1.35: the coming year, estimated */
+    let tr = 0, tc = 0, rowsN = '', rng = '';
+    for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, n = propNext12(p, st); rng = ymLabel(n.from) + ' – ' + ymLabel(n.to);
+      const r1 = conv((n.rent + n.income) * k, c, H), c1 = conv(n.costs * k, c, H); if (r1 == null || c1 == null) continue; tr += r1; tc += c1;
+      rowsN += `<tr><td>${esc(p.name)}${n.empty > 0.05 ? `<div class="sub">${Math.round(n.empty * 10) / 10} month${Math.abs(n.empty - 1) < 0.05 ? '' : 's'} empty</div>` : ''}</td><td class="n up">${whole(r1, H)}</td><td class="n down">${whole(c1, H)}</td><td class="n ${signCls(r1 - c1)}">${sgnW(r1 - c1, H)}</td></tr>`; }
+    h += `<h2 class="sect" data-ftot="${esc(sgnW(tr - tc, H))}">Next 12 months <span class="sub">estimate</span></h2><div class="card"><p class="sub" style="margin-top:0">${rng}: rent periods and costs as you entered them; a rent with no end date is taken to go on.</p>
+      <div class="tblwrap"><table class="n12t"><thead><tr><th>Property</th><th class="n">Rent & income</th><th class="n">Costs</th><th class="n">Net</th></tr></thead><tbody>${rowsN}</tbody>
+      <tfoot><tr><td>Total</td><td class="n up">${whole(tr, H)}</td><td class="n down">${whole(tc, H)}</td><td class="n ${signCls(tr - tc)}">${sgnW(tr - tc, H)}</td></tr></tfoot></table></div>
+      ${val ? `<p class="sub" style="margin-bottom:0">Net ${pct((tr - tc) / val)} of today's value.</p>` : ''}</div>`;
 
   }
   h += `<h2 class="sect"${propTot ? ` data-ftot="${esc(propTot)}"` : ''}>Your properties</h2>`;
   if (!ps.length) h += `<div class="card empty">No properties yet.</div>`;
   for (const p of ps) {
     const s = propertyStats(p), c = p.currency || home(), k = s.share;
-    h += `<div class="card tap" data-prop="${p.id}"><div class="phead"><span class="pbadge">${propIcon(p.type)}</span><div><h3>${esc(p.name)}</h3>
+    const n12 = propNext12(p, s);
+    h += `<div class="card tap pcard ${rentNow(p, s.periods).on ? 'is-rented' : 'is-empty'}" data-prop="${p.id}"><div class="phead"><span class="pbadge">${propIcon(p.type)}</span><div style="flex:1;min-width:0"><h3>${esc(p.name)} ${rentBadge(p, s.periods)}</h3>
       <div class="sub">${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]}${p.address ? ' · ' + esc(p.address) : ''}${s.share < 1 ? ' · your share ' + shareLbl(p) : ''}</div></div></div>
       <div class="grid2" style="margin-top:10px">
         <div class="stat"><div class="k">Value${s.share < 1 ? ' (your share)' : ''}</div><div class="v">${whole(s.value * k, c)}</div></div>
         <div class="stat"><div class="k">Invested${s.share < 1 ? ' (your share)' : ''}</div><div class="v">${whole(s.invested * k, c)}</div></div>
         <div class="stat"><div class="k">Net per month</div><div class="v ${signCls(s.perMonth)}">${s.perMonth == null ? '—' : whole(s.perMonth * k, c)}</div></div>
         <div class="stat"><div class="k">${s.annual != null ? 'Per year, overall' : 'Overall return'}</div><div class="v ${signCls(s.overall)}">${pct(s.annual != null ? s.annual : s.overall)}</div></div>
-      </div></div>`;
+      </div><div class="n12"><span class="k">Next 12 months (estimate)</span> rent ${whole((n12.rent + n12.income) * k, c)} · costs ${whole(n12.costs * k, c)} · <b class="${signCls(n12.net)}">net ${sgnW(n12.net * k, c)}</b></div></div>`;
   }
   h += `<button class="btn wide" data-act="add-property">+ Add property</button><button class="btn wide light" data-act="match-buys">Find these purchases in your accounts</button>`;
   view().innerHTML = h;
@@ -1335,7 +1362,8 @@ function renderProperty(id) {
   if (!p) { state.propertyId = null; return renderProperties(); }
   setTitle(p.name, true);
   const s = propertyStats(p), c = p.currency || home(), k = s.share, sh = v => whole(v * k, c);
-  let h = `<div class="card"><div class="phead"><span class="pbadge">${propIcon(p.type)}</span><div><h3>${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]}</h3>${p.address ? `<div class="sub">${esc(p.address)}</div>` : ''}</div></div>
+  const n12 = propNext12(p, s);
+  let h = `<div class="card"><div class="phead"><span class="pbadge">${propIcon(p.type)}</span><div><h3>${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]} ${rentBadge(p, s.periods)}</h3>${p.address ? `<div class="sub">${esc(p.address)}</div>` : ''}</div></div>
     ${s.share < 1 ? `<div class="note" style="margin-top:10px">Your share is ${shareLbl(p)}${p.co_owners ? ' (owned with ' + esc(p.co_owners) + ')' : ''}: amounts show your share. Whole property value ${whole(s.value, c)}.</div>` : ''}
     <div class="row strong" style="margin-top:6px"><span class="k">Value (your estimate)</span><span class="v">${sh(s.value)}</span></div>
     <div class="row"><span class="k">Purchase price${p.purchase_costs ? ' + costs' : ''}</span><span class="v">${sh(s.invested)}</span></div>
@@ -1343,6 +1371,7 @@ function renderProperty(id) {
     <div class="row"><span class="k">Net cashflow, all time</span><span class="v ${signCls(s.sumNet)}">${sh(s.sumNet)}</span></div>
     ${s.perMonth != null ? `<div class="row"><span class="k">Net cashflow per month (last 12)</span><span class="v ${signCls(s.perMonth)}">${sh(s.perMonth)}</span></div>` : ''}
     <div class="row strong"><span class="k">Total return</span><span class="v ${signCls(s.gain)}">${sh(s.gain)} (${pct(s.overall)})</span></div>
+    <div class="row"><span class="k">Next 12 months, estimate (${ymLabel(n12.from)} – ${ymLabel(n12.to)})</span><span class="v">rent ${sh(n12.rent + n12.income)} · costs ${sh(n12.costs)} · <b class="${signCls(n12.net)}">${n12.net >= 0 ? '+' : '−'}${sh(Math.abs(n12.net))}</b></span></div>
     ${s.annual != null ? `<div class="row"><span class="k">Per year, on average</span><span class="v ${signCls(s.annual)}">${pct(s.annual)}</span></div>` : ''}
     ${p.purchase_date ? `<div class="sub" style="margin-top:6px">Bought ${fmtDate(p.purchase_date)}${c !== home() ? ' · amounts in ' + c : ''}</div>` : ''}
     <div class="btns"><button class="btn light" data-act="edit-property" data-id="${p.id}">Edit</button><button class="btn light" data-act="dup-property" data-id="${p.id}">Duplicate</button></div></div>`;
@@ -1468,7 +1497,7 @@ function renderAccounts() {
   setTitle('Bank accounts & cash');
   state.txAcct = '';
   const H = home(), as = q('SELECT * FROM accounts ORDER BY type, name');
-  let h = missingWarn(), total = 0, yearly = 0;
+  let h = missingWarn() + simCard(), total = 0, yearly = 0;
   const groups = {};
   for (const a of as) { const g = acctOpen(a) ? a.type : '_off'; (groups[g] = groups[g] || []).push(a); }
   let body = '';
@@ -2166,6 +2195,8 @@ view().addEventListener('click', e => {
     case 'match-buys': matchPurchases(); break;
     case 'find-repeat': findRepeatSheet(); break;
     case 'p-similar': similarPayeesSheet(); break;
+    case 'sim-new': { const since = +getSetting('sim_since', '0'); similarPayeesSheet(new Set(q('SELECT DISTINCT payee FROM transactions WHERE created>=?', [since]).map(r => r.payee))); break; }
+    case 'sim-later': setSetting('sim_since', ''); save(); render(); break;
     case 'p-tickall': { const srch = low(state.psearch); state.psel = new Set(payeeList().filter(r => !srch || low(r.payee).includes(srch)).map(r => r.payee)); render(); break; }
     case 'cat-merge-many': catMergeMany(); break;
     case 'err-add': errorForm(+d.id); break;
@@ -2662,7 +2693,7 @@ const MSECS = [['tx', 'Transactions'], ['recurring', 'Recurring'], ['categories'
 function renderMoney() {
   setTitle('Cash flow');
   state.msec = state.msec || 'tx';
-  let h = `<div class="subnav">${MSECS.map(([k, l]) => subBtn(k, l, k === state.msec, 'data-msec')).join('')}</div>`;
+  let h = `<div class="subnav">${MSECS.map(([k, l]) => subBtn(k, l, k === state.msec, 'data-msec')).join('')}</div>` + (state.msec === 'tx' ? simCard() : '');
   if (!q('SELECT COUNT(*) n FROM accounts')[0].n) {
     view().innerHTML = h + `<div class="card empty">First add a bank account, a credit card or cash under Assets › Accounts; then your transactions go here.<div class="btns"><button class="btn" data-act="add-account">Add an account</button></div></div>`; return;
   }
@@ -2798,6 +2829,13 @@ function txForm(id, copyOf, preset) {
     if (pe && !id) pe.onchange = () => { const cs = box.querySelector('[name=category_id]'); if (cs.value) return;
       const rl = matchRule(pe.value), last = rl && rl.category_id ? { category_id: rl.category_id, kind: (cats().byId[rl.category_id] || {}).kind === 'in' ? 'in' : 'out' } : q("SELECT category_id, kind FROM transactions WHERE payee=? AND category_id IS NOT NULL ORDER BY date DESC, id DESC LIMIT 1", [pe.value.trim()])[0];
       if (!last) return; const kr = box.querySelector(`[name=kind][value="${last.kind}"]`); if (kr && !kr.checked) { kr.checked = true; sync(); } cs.value = String(last.category_id); };
+    if (pe) pe.addEventListener('change', () => {   /* 1.35: a name you taught it, or one that looks like a payee you already have */
+      const v = pe.value.trim(), old = box.querySelector('.didmean'); if (old) old.remove(); if (!v) return;
+      const nr = matchRule(v, null, 'name'); if (nr && nr.name && nr.name !== v) { pe.value = nr.name; return; }
+      if (payees.includes(v)) return; const k = simKey(v); if (k.length < 3) return;
+      const hit = payees.find(x => x !== v && simKey(x) === k); if (!hit) return;
+      pe.closest('label').insertAdjacentHTML('afterend', `<div class="didmean sub">Same as <button type="button" class="linkbtn" data-dm="1">${esc(hit)}</button>? <button type="button" class="linkbtn" data-dm="2">Yes, and remember</button></div>`);
+      box.querySelectorAll('[data-dm]').forEach(bn => bn.onclick = () => { if (bn.dataset.dm === '2') learnName(v, hit); pe.value = hit; pe.dispatchEvent(new Event('change')); }); });
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, t); delete cp.id; delete cp.recurring_id; return txForm(null, cp); }
@@ -2880,15 +2918,16 @@ function rulesHtml() {
   const rs = q('SELECT * FROM payee_rules ORDER BY pattern'), A = Object.fromEntries(q('SELECT id, name FROM accounts').map(a => [a.id, a.name]));
   return `<h2 class="sect">Remembered payees <span class="sub">used when you import and type</span></h2><div class="card">` +
     (rs.length ? `<div class="txns" style="margin-top:0">${rs.map(r => `<div class="txn" data-rule="${r.id}"><div class="txn-top"><span class="txn-desc">${esc(r.pattern.toUpperCase())}</span></div>
-      <div class="txn-body"><div class="sub">→ ${r.to_account_id ? 'transfer to ' + esc(A[r.to_account_id] || '?') : esc(cats().label(r.category_id))}</div></div></div>`).join('')}</div>`
+      <div class="txn-body"><div class="sub">${r.name ? 'shown as <b>' + esc(r.name) + '</b>' : ''}${r.name && (r.category_id || r.to_account_id) ? ' · ' : ''}${r.to_account_id ? '→ transfer to ' + esc(A[r.to_account_id] || '?') : r.category_id ? '→ ' + esc(cats().label(r.category_id)) : ''}</div></div></div>`).join('')}</div>`
       : `<p class="sub">None yet. When you give a payee a category, the app remembers it here, and imports use it next time.</p>`) +
-    `<div class="btns"><button class="btn light" data-act="add-rule">+ Add one</button></div></div>`;
+    `<div class="btns"><button class="btn light" data-act="add-rule">+ Add one</button><button class="btn light" data-act="p-similar">Find payees that look alike</button></div></div>`;
 }
 function ruleForm(id) {
   const r = id ? q('SELECT * FROM payee_rules WHERE id=?', [id])[0] : {}, accts = q('SELECT * FROM accounts ORDER BY name').filter(a => acctOpen(a) || a.id === r.to_account_id);
   openSheet(`<h2>${id ? 'Remembered payee' : 'New remembered payee'}</h2>
     ${field('pattern', 'Description contains', r.pattern ? r.pattern.toUpperCase() : '', 'autocomplete="off" placeholder="e.g. METRO or ATM"')}
-    <div class="freqs" style="grid-template-columns:1fr 1fr"><label class="freqo"><input type="radio" name="what" value="cat"${r.to_account_id ? '' : ' checked'}><span>Category</span></label><label class="freqo"><input type="radio" name="what" value="acct"${r.to_account_id ? ' checked' : ''}><span>Transfer to an account</span></label></div>
+    ${field('name', 'Show it as (optional)', r.name, 'autocomplete="off" placeholder="e.g. Metro"')}
+    <div class="freqs" style="grid-template-columns:1fr 1fr 1fr"><label class="freqo"><input type="radio" name="what" value="cat"${r.to_account_id || (r.name && !r.category_id) ? '' : ' checked'}><span>Category</span></label><label class="freqo"><input type="radio" name="what" value="none"${r.name && !r.category_id && !r.to_account_id ? ' checked' : ''}><span>Name only</span></label><label class="freqo"><input type="radio" name="what" value="acct"${r.to_account_id ? ' checked' : ''}><span>Transfer to an account</span></label></div>
     <label class="f" id="r-cat"><span>Category</span><select name="category_id">${catOptions('any', r.category_id)}</select></label>
     <label class="f" id="r-acct"><span>Account (for example your cash in hand)</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === r.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
@@ -2901,10 +2940,11 @@ function ruleForm(id) {
       const d = formData(box), pat = normPayee(d.pattern);
       if (!pat) return bad('Type a word from the description.');
       const cat = d.what === 'cat' ? +d.category_id || null : null, acc = d.what === 'acct' ? +d.to_account_id || null : null;
-      if (!cat && !acc) return bad(d.what === 'cat' ? 'Choose a category.' : 'Choose an account.');
+      const nm = (d.name || '').trim() || null;
+      if (!cat && !acc && !(d.what === 'none' && nm)) return bad(d.what === 'none' ? 'Type the name to show.' : d.what === 'cat' ? 'Choose a category.' : 'Choose an account.');
       if (q('SELECT id FROM payee_rules WHERE pattern=? AND id<>?', [pat, id || -1]).length) return bad('There is already one for this description.');
-      if (id) run('UPDATE payee_rules SET pattern=?, category_id=?, to_account_id=? WHERE id=?', [pat, cat, acc, id]);
-      else run('INSERT INTO payee_rules(pattern,category_id,to_account_id,created) VALUES(?,?,?,?)', [pat, cat, acc, Date.now()]);
+      if (id) run('UPDATE payee_rules SET pattern=?, category_id=?, to_account_id=?, name=? WHERE id=?', [pat, cat, acc, nm, id]);
+      else run('INSERT INTO payee_rules(pattern,category_id,to_account_id,name,created) VALUES(?,?,?,?,?)', [pat, cat, acc, nm, Date.now()]);
       save(); closeSheet(); render(); };
   });
 }
@@ -3052,17 +3092,21 @@ function printReport() {
   const sgn = v => v == null ? '' : v >= 0 ? 'up' : 'down';
   let h = `<header class="ph"><div><h1>Financial report</h1><div class="pmeta">${new Date(now + 'T12:00:00').toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' })} · amounts in ${H}, your share</div></div>
     <div class="plogo">KJT Finance</div></header>`;
-  /* net worth */
-  const debt = t.debt || 0, cashOnly = t.cash + debt;
-  h += `<h2>Net worth</h2><table><tbody>
-    <tr><td>Bank accounts & cash</td>${td(m(cashOnly))}</tr>
-    ${debt > 0.005 ? `<tr><td>Owed on credit cards</td>${td('−' + m(debt), 'down')}</tr>` : ''}
-    <tr><td>Real estate (your estimate)</td>${td(m(t.re))}</tr>
-    <tr><td>Precious metals</td>${td(m(t.metals))}</tr>
-    ${t.loans ? `<tr><td>Loans you made (still owed to you)</td>${td(m(t.loans))}</tr>` : ''}
-    <tr><td>Other assets</td>${td(m(t.other))}</tr>
-    <tr class="tot"><td>Total</td>${td(m(t.total))}</tr></tbody></table>
-    ${t.missing ? '<p class="pnote">Some items have no price or exchange rate yet and are left out.</p>' : ''}`;
+  /* 1.35: where you stand: value, what was paid, profit or loss, per kind of asset */
+  { const pr = []; let mv = 0, mc = 0, mvAll = 0;
+    for (const x of q('SELECT * FROM metal_holdings')) { const s2 = holdingStats(x); if (s2.valueHome == null) continue; mvAll += s2.valueHome; if (s2.costHome != null) { mv += s2.valueHome; mc += s2.costHome; } }
+    let lv = 0, ll = 0; for (const l of q('SELECT * FROM loans WHERE closed=0 OR closed IS NULL')) { const s2 = loanStats(l), c = l.currency || H; lv += conv(s2.owed, c, H) || 0; ll += conv(l.amount, c, H) || 0; }
+    let pnet = 0; for (const p of q('SELECT * FROM properties')) { const s2 = propertyStats(p); pnet += conv((s2.sumNet || 0) * s2.share, p.currency || H, H) || 0; }
+    const row = (l, v, paid, note, noCh) => { const ch = !noCh && paid != null && v != null ? v - paid : null; pr.push(`<tr><td>${l}${note ? `<div class="psub">${note}</div>` : ''}</td>${td(v < 0 ? '−' + m(-v) : m(v), v < 0 ? 'down' : '')}${td(paid != null ? m(paid) : '')}${td(ch != null ? (ch >= 0 ? '+' : '−') + m(Math.abs(ch)) : '', sgn(ch))}${td(ch != null && paid ? pct(ch / paid) : '', sgn(ch))}</tr>`); };
+    row('Bank accounts & cash', t.cash + (t.debt || 0));
+    if (t.debt > 0.005) row('Owed on credit cards', -t.debt);
+    if (t.re) row('Real estate', t.re, t.reInvested, `value change only; rent less costs since bought: ${pnet >= 0 ? '+' : '−'}${m(Math.abs(pnet))}`);
+    if (mvAll) row('Precious metals', mvAll, mc || null, mvAll - mv > 0.5 ? `change counted on holdings with a price paid (${m(mv)} of ${m(mvAll)})` : '');
+    if (t.loans) row('Loans you made, still owed', lv, ll, 'still owed, and what you lent, on open loans', true);
+    if (t.other) row('Other assets', t.other, t.otherCost || null);
+    h += `<h2>Where you stand</h2><table><thead><tr><th></th><th class="n">Value today</th><th class="n">Paid</th><th class="n">Profit / loss</th><th class="n">%</th></tr></thead><tbody>${pr.join('')}
+      <tr class="tot"><td>Net worth</td>${td(m(t.total))}<td></td><td></td><td></td></tr></tbody></table>`; }
+  if (t.missing) h += '<p class="pnote">Some items have no price or exchange rate yet and are left out.</p>';
   /* accounts */
   const as = q('SELECT * FROM accounts ORDER BY type, name');
   if (as.length) {
@@ -3074,11 +3118,12 @@ function printReport() {
   /* property */
   const ps = q('SELECT * FROM properties ORDER BY name');
   if (ps.length) {
-    h += `<h2>Real estate</h2><table><thead><tr><th>Property</th><th class="n">Share</th><th class="n">Invested</th><th class="n">Value</th><th class="n">Net cashflow, last 12 months</th></tr></thead><tbody>` +
+    h += `<h2>Real estate</h2><table><thead><tr><th>Property</th><th class="n">Share</th><th class="n">Invested</th><th class="n">Value</th><th class="n">Net cashflow, last 12 months</th><th class="n">Next 12 months, est.</th></tr></thead><tbody>` +
       ps.map(p => { const s = propertyStats(p), k = s.share, c = p.currency || H, cv = v => conv(v * k, c, H);
         let l12 = 0; const fl = []; for (const yr of s.rows) for (const f of yr.months) if (!f.future && f.owned) fl.push(f); for (const f of fl.slice(-12)) l12 += f.net;
-        return `<tr><td>${esc(p.name)}<div class="psub">${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]}${p.address ? ' · ' + esc(p.address) : ''}${p.co_owners ? ' · with ' + esc(p.co_owners) : ''}</div></td>
-          ${td(shareLbl(p))}${td(m(cv(s.invested)))}${td(m(cv(s.value)))}${td(m(cv(l12)), sgn(l12))}</tr>`; }).join('') + `</tbody></table>`;
+        const n12 = propNext12(p, s), rn = rentNow(p, s.periods);
+        return `<tr><td>${esc(p.name)}<div class="psub">${rn.on ? 'Rented' : 'Not rented'} · ${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]}${p.address ? ' · ' + esc(p.address) : ''}${p.co_owners ? ' · with ' + esc(p.co_owners) : ''}</div></td>
+          ${td(shareLbl(p))}${td(m(cv(s.invested)))}${td(m(cv(s.value)))}${td(m(cv(l12)), sgn(l12))}${td(m(cv(n12.net)) + `<div class="psub">rent ${m(cv(n12.rent + n12.income))} · costs ${m(cv(n12.costs))}</div>`, sgn(n12.net))}</tr>`; }).join('') + `</tbody></table>`;
   }
   /* metals */
   const hs = q('SELECT * FROM metal_holdings ORDER BY metal, description');
@@ -3429,7 +3474,8 @@ function prepareImport(parsed, accountId, opts) {
         if (mb) { used.add(mb.id); dup = 'maybe'; x.maybe = mb; } }
     }
     if (!dup && opts.cutoff && x.date <= opts.cutoff) dup = 'before';
-    const kind = x.amount >= 0 ? 'in' : 'out', rule = matchRule(x.payee, rules);
+    const nr = matchRule(x.payee, rules, 'name'); if (nr && nr.name && nr.name !== x.payee) { if (!x.memo) x.memo = x.payee; x.payee = nr.name; }   /* 1.35: a name you taught it */
+    const kind = x.amount >= 0 ? 'in' : 'out', rule = matchRule(x.payee, rules) || (nr && (nr.category_id || nr.to_account_id) ? nr : null);
     let cat = null, transferTo = null;
     if (rule && rule.to_account_id && rule.to_account_id !== accountId && q('SELECT id FROM accounts WHERE id=?', [rule.to_account_id]).length) transferTo = rule.to_account_id;
     else if (rule && rule.category_id) cat = rule.category_id;
@@ -3455,6 +3501,7 @@ function prepareImport(parsed, accountId, opts) {
 function commitImport(parsed, id, prep) {
   prep = prep || prepareImport(parsed, id, { cutoff: lastOwnDate(id) });
   const a = prep.account, now = Date.now(), dates = parsed.txs.map(x => x.date).sort(); let n = 0, newCash = null;
+  if (!+getSetting('sim_since', '0')) setSetting('sim_since', String(now));   /* 1.35: then ask about look-alike payee names */
   for (const r of prep.rows) {
     if (r.dup === 'match') {   /* your own entry, now confirmed by the bank (an MMEX entry keeps its MMEX number) */
       const m = q('SELECT account_id, to_account_id, kind FROM transactions WHERE id=?', [r.matchId])[0];
@@ -3536,9 +3583,16 @@ function multiReview(parts) {
    Imports use the rules first. You can see, change and delete them under Cash flow > Categories. */
 const ATM_RE = /\b(atm|abm|gab|retrait|guichet|withdrawal|cash withdrawal|wdl)\b/i;
 function payeeRules() { return q('SELECT * FROM payee_rules ORDER BY LENGTH(pattern) DESC'); }
-function matchRule(payee, rules) {
+function matchRule(payee, rules, want) {   /* want: 'name' = a rule that renames; otherwise one that gives a category or an account */
   const n = normPayee(payee); if (!n) return null;
-  return (rules || payeeRules()).find(r => n === r.pattern || (r.pattern.length >= 4 && n.includes(r.pattern))) || null;
+  if (want === 'name') return (rules || payeeRules()).find(r => r.name && (n === r.pattern || n.startsWith(r.pattern + ' '))) || null;   /* a name: the same words, or those words first */
+  return (rules || payeeRules()).find(r => (r.category_id || r.to_account_id) && (n === r.pattern || (r.pattern.length >= 4 && n.includes(r.pattern)))) || null;
+}
+/* 1.35: remember that a bank description is shown under a cleaner name */
+function learnName(raw, name) {
+  const pat = normPayee(raw); if (!pat || pat.length < 2 || !name) return;
+  const ex = q('SELECT id FROM payee_rules WHERE pattern=?', [pat])[0];
+  if (ex) run('UPDATE payee_rules SET name=? WHERE id=?', [name, ex.id]); else run('INSERT INTO payee_rules(pattern,name,created) VALUES(?,?,?)', [pat, name, Date.now()]);
 }
 function learnRule(payee, catId, toAcct) {
   const pat = normPayee(payee); if (!pat || pat.length < 2 || (!catId && !toAcct)) return;
@@ -3758,20 +3812,31 @@ function catMergeMany() {
 function nicePayee(p) { let n = String(p || '').replace(/\s*[#*]\s*\d+.*$/, '').replace(/\s+\d{2,}\s*$/, '').replace(/\s+(inc|ltd|ltee|llc)\.?$/i, '').replace(/[\s\-–·:,]+$/, '').trim() || String(p || '').trim();
   if (n === n.toUpperCase()) n = n.toLowerCase().replace(/(^|[\s\-\/&(])([a-z])/g, (m, a, b) => a + b.toUpperCase()); return n; }
 const simKey = s => normPayee(s).replace(/\b(inc|ltd|ltee|llc|corp|co|ca|com|www|the|store|stores|magasin)\b/g, ' ').replace(/\s+/g, ' ').trim();
-function similarPayeesSheet() {
-  const list = payeeList(), groups = new Map();
-  for (const r of list) { const k = simKey(r.payee); if (k.length < 3) continue; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
-  const gs = [...groups.values()].filter(g => g.length > 1).sort((a, b) => b.length - a.length);
-  if (!gs.length) return toast('No payees look alike');
+function similarGroups(focus) {
+  const groups = new Map();
+  for (const r of payeeList()) { const k = simKey(r.payee); if (k.length < 3) continue; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  return [...groups.values()].filter(g => g.length > 1 && (!focus || g.some(r => focus.has(r.payee)))).sort((a, b) => b.length - a.length);
+}
+/* 1.35: payees brought in by the last import that look like ones you already have */
+function newLookalikes() { const since = +getSetting('sim_since', '0'); if (!since) return [];
+  const fresh = new Set(q('SELECT DISTINCT payee FROM transactions WHERE created>=? AND payee IS NOT NULL', [since]).map(r => r.payee)); return fresh.size ? similarGroups(fresh) : []; }
+function simCard() { const gs = newLookalikes(); if (!gs.length) return '';
+  return `<div class="card note simcard"><b>${gs.length} new payee name${gs.length > 1 ? 's look' : ' looks'} like ${gs.length > 1 ? 'ones' : 'one'} you have</b><div class="sub">${esc(gs.slice(0, 3).map(g => g.map(r => r.payee).slice(0, 2).join(' = ')).join(' · '))}${gs.length > 3 ? ' …' : ''}</div>
+    <div class="btns"><button class="btn" data-act="sim-new">Use one name and remember it</button><button class="btn light" data-act="sim-later">Not now</button></div></div>`; }
+function similarPayeesSheet(focus) {
+  const gs = similarGroups(focus);
+  if (!gs.length) { setSetting('sim_since', ''); save(); return toast('No payees look alike'); }
   const nice = g => nicePayee(g.slice().sort((a, b) => b.n - a.n)[0].payee);
   openSheet(`<h2>Similar payees</h2><p class="sub">${gs.length} group${gs.length > 1 ? 's' : ''} that look like the same payee. Ticked groups are merged under the name in the box (you can change it).</p>
     <div class="simgs">${gs.map((g, i) => `<div class="simg"><label class="maybe"><input type="checkbox" data-sg="${i}" checked><span><b>${g.length} names</b> · ${g.reduce((n, r) => n + r.n, 0)} transactions<br><small>${g.slice(0, 6).map(r => esc(r.payee)).join(' · ')}${g.length > 6 ? ' …' : ''}</small></span></label>
       <input class="simname" data-sn="${i}" value="${esc(nice(g))}" autocomplete="off"></div>`).join('')}</div>
+    <label class="switch"><span>Remember: show these under the same name in future imports</span><input type="checkbox" name="learn" checked></label>
     <div class="btns"><button class="btn" data-f="go">Merge the ticked groups</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      const learn = box.querySelector('[name=learn]').checked;
       let n = 0; db.exec('BEGIN');
       try { box.querySelectorAll('[data-sg]:checked').forEach(c => { const i = +c.dataset.sg, nn = (box.querySelector(`[data-sn="${i}"]`).value || '').trim(); if (!nn) return;
-          for (const r of gs[i]) { run('UPDATE transactions SET payee=? WHERE payee=?', [nn, r.payee]); run('UPDATE recurring SET payee=? WHERE payee=?', [nn, r.payee]); } n++; }); db.exec('COMMIT'); }
+          for (const r of gs[i]) { run('UPDATE transactions SET payee=? WHERE payee=?', [nn, r.payee]); run('UPDATE recurring SET payee=? WHERE payee=?', [nn, r.payee]); if (learn && r.payee !== nn) learnName(r.payee, nn); } n++; }); setSetting('sim_since', ''); db.exec('COMMIT'); }
       catch (er) { db.exec('ROLLBACK'); return bad('Could not merge: ' + er.message); }
       state.psel = new Set(); save(); closeSheet(); toast(n + ' group' + (n === 1 ? '' : 's') + ' merged'); render(); };
   });

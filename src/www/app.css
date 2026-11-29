@@ -751,3 +751,21 @@ main#view > h2.sect:first-child { margin-top: -14px; }
 #dlg [data-y].danger { background: var(--down); border-color: var(--down); color: #fff; }
 .f input[name=icon2] { width: 100%; padding: 11px 12px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--bg); min-height: 46px; font: inherit; color: var(--ink); }
 .f input[name=icon2]:focus { outline: none; border-color: var(--brand); }
+/* 1.35: rented or not; next 12 months; payee hints */
+.rbadge { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 2px 9px; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .01em; white-space: nowrap; }
+.rbadge.on { background: color-mix(in srgb, var(--up) 16%, transparent); color: var(--up); }
+.rbadge.soon { background: color-mix(in srgb, #c98a12 20%, transparent); color: #a86d00; }
+.rbadge.off { background: color-mix(in srgb, var(--down) 14%, transparent); color: var(--down); }
+:root[data-mode="dark"] .rbadge.soon { color: #f0b54a; }
+.n12 { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); font-size: .88rem; color: var(--muted); }
+.n12 .k { display: block; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; margin-bottom: 2px; }
+.n12 b { color: inherit; } .n12 b.up { color: var(--up); } .n12 b.down { color: var(--down); }
+.tblwrap { overflow-x: auto; }
+.n12t { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.n12t th, .n12t td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+.n12t .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.n12t tfoot td { font-weight: 750; border-bottom: 0; }
+.n12t td .sub { font-size: .76rem; }
+.linkbtn { background: none; border: 0; padding: 0 2px; color: var(--brand); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.didmean { margin: -4px 2px 10px; }
+.simcard .btns { margin-top: 8px; }
