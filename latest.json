@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.49",
+  "version": "1.50",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "b4a9a0b1b11660f68754fed9cae91dc6756cb57c7355340b0dc54c9ca2d48f01",
-  "notes": "Stocks, ETFs, funds and markets to watch on the Prices page, with charts; favourite currencies in the currency box; each kind of account folds on its own."
+  "sha256": "d4676b6d0074e3201042f3568e1dddae8be2d72bd45281043dc4cac9728781da",
+  "notes": "Thirteen themes; watchlist mini charts; charts up to 20 years and the whole history; market watch in the practice world; the Linux window remembers its size."
  },
  "linux": {
-  "version": "1.49",
+  "version": "1.50",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Stocks, ETFs, funds and markets to watch on the Prices page, with charts; favourite currencies in the currency box; each kind of account folds on its own.",
+  "notes": "Thirteen themes; watchlist mini charts; charts up to 20 years and the whole history; market watch in the practice world; the Linux window remembers its size.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "0aadd280139f486c9488319298bee74df5e621d8af06cb4b0540adb8f7df5837"
+   "sha256": "6c6087ca29ddbd5e051dc6fcd4f87a61e38ee5d9c7284f58ba60b1dd2a39975a"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "0be1df0160756702ae3fb49ceacf6c282bf81ada6b3cc1ac24c0471f1f9ea0bc"
+   "sha256": "a4f7bf49728c7db7be4ea18dd0ad9a09d7a3f8b6ca6c0a466f481e1a83a34bab"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "bf8cfa9ad8434e59f37b8f9421f53a6b07109e38846d8fa3e8fcc64234c3d740"
+   "sha256": "fbd6bec1d3c86d29e069a1fe5dfdaf3d5db7daab1a1b4d0eeaa02b1d4b2b4f4b"
   }
  }
 }
