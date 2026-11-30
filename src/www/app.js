@@ -411,7 +411,7 @@ function holdingStats(h) {
   const cost = h.cost == null && !fees ? null : (h.cost || 0) + fees;   // what it really cost, fees included
   const gain = value == null || cost == null ? null : value - cost;
   const k = shareOf(h), sk = v => v == null ? null : v * k;   /* 1.51: your share, in every total */
-  return { oz, value, fees, cost, gain, gainPct: gain == null || !cost ? null : gain / cost, share: k,
+  return { oz, ozMine: oz * k, value, fees, cost, gain, gainPct: gain == null || !cost ? null : gain / cost, share: k,
     valueHome: conv(sk(value), h.currency, home()), costHome: conv(sk(cost), h.currency, home()),
     valueM: conv(sk(value), h.currency, mcur()), costM: conv(sk(cost), h.currency, mcur()) };
 }
@@ -1154,7 +1154,7 @@ function renderAssets() {
     const ch = val != null && cost ? val / cost - 1 : null;
     body += `<div class="txn${a.color ? ' icol' : ''}" data-asset="${a.id}"${a.color ? ` style="--ic:${a.color}"` : ''}><div class="txn-top"><span class="ticon">${assetIcon(a.type, 22)}</span><span class="txn-date">${a.purchase_date ? 'bought ' + fmtDate(a.purchase_date, true) : (ASSET_TYPES[a.type] || ASSET_TYPES.other)[0]}</span><span class="txn-desc">${esc(a.name)}</span></div>
       <div class="txn-body"><div class="sub">${(ASSET_TYPES[a.type] || ASSET_TYPES.other)[0]}${cost != null ? ' · paid ' + money(cost, c, { dec: 0 }) : ''}${shareOf(a) < 1 ? ' · your share ' + shareLbl(a) : ''}</div>
-      <div class="r"><div class="strongv">${val == null ? '—' : money(val, c, { dec: 0 })}</div><div class="sub ${signCls(ch)}">${pct(ch)}</div></div></div></div>`;
+      <div class="r"><div class="strongv">${val == null ? '—' : homeVal(val, c)}</div><div class="sub ${signCls(ch)}">${pct(ch)}</div></div></div></div>`;
   }
   /* 1.30: summary, by kind */
   const byT = {}; for (const a of as) { const v = assetValue(a.id), c = a.currency || H, k = shareOf(a), hv = conv(v ? v.value * k : null, c, H); if (hv == null) continue; const t = byT[a.type || 'other'] = byT[a.type || 'other'] || { v: 0, c: 0, n: 0 }; t.v += hv; t.c += conv(a.purchase_price != null ? a.purchase_price * k : null, c, H) || 0; t.n++; }
@@ -1253,8 +1253,8 @@ function worthModel() { return BALC.__wm || (BALC.__wm = worthModel0()); }   /* 
 function worthModel0() {
   const H = home(), now = today(), items = [];
   for (const h of q('SELECT * FROM metal_holdings')) { const s = holdingStats(h);
-    items.push({ kind: 'm', from: h.purchase_date || '0000', at: d => { const p = d >= now ? spotIn(h.metal, H) : priceOn(h.metal, d, H); return p == null ? null : s.oz * p; },
-      fallback: () => { const p = spotIn(h.metal, H); return p == null ? null : s.oz * p; },
+    items.push({ kind: 'm', from: h.purchase_date || '0000', at: d => { const p = d >= now ? spotIn(h.metal, H) : priceOn(h.metal, d, H); return p == null ? null : s.ozMine * p; },
+      fallback: () => { const p = spotIn(h.metal, H); return p == null ? null : s.ozMine * p; },
       paid: d => convOn(s.cost || 0, h.currency || H, H, h.purchase_date || d) }); }
   for (const p of q('SELECT * FROM properties')) { const st = propertyStats(p), k = st.share, c = p.currency || H;
     const an = st.anchors;
@@ -1444,7 +1444,7 @@ function summaryHtml(t) {
   if (props.length > 1) for (const p of props) { const st = propertyStats(p), v = conv(st.value * st.share, p.currency || H, H); if (v == null) continue;
     const inv = conv(st.invested * st.share, p.currency || H, H), ch = inv ? v / inv - 1 : null;
     subRows.property.push({ name: p.name, v, attr: `data-prop="${p.id}"`, note: ch != null ? `<span class="${signCls(ch)}">${pct(ch)}</span>` : '' }); }
-  const byMetal = {}; for (const h of q('SELECT * FROM metal_holdings')) { const st = holdingStats(h); if (st.valueHome == null) continue; const m = byMetal[h.metal] = byMetal[h.metal] || { v: 0, cost: 0, oz: 0 }; m.v += st.valueHome; m.cost += st.costHome || 0; m.oz += st.oz; }
+  const byMetal = {}; for (const h of q('SELECT * FROM metal_holdings')) { const st = holdingStats(h); if (st.valueHome == null) continue; const m = byMetal[h.metal] = byMetal[h.metal] || { v: 0, cost: 0, oz: 0 }; m.v += st.valueHome; m.cost += st.costHome || 0; m.oz += st.ozMine; }
   const mk = Object.keys(byMetal); if (mk.length > 1 || (mk.length === 1 && props.length)) for (const k of mk.sort((x, y) => byMetal[y].v - byMetal[x].v)) { const m = byMetal[k], ch = m.cost ? m.v / m.cost - 1 : null;
     subRows.metals.push({ name: (METAL[k] || { name: k }).name, v: m.v, attr: 'data-go="metals"', note: `${m.oz.toFixed(m.oz < 10 ? 3 : 1)} oz${ch != null ? ` · <span class="${signCls(ch)}">${pct(ch)}</span>` : ''}` }); }
   const n = state.cfN || 1, [a, b] = cfPeriod(n), S = spendBy(a, b);
@@ -1563,7 +1563,7 @@ function renderMetals() {
   let tv = 0, tc = 0, tvp = 0; for (const x of hs) { const st = holdingStats(x); if (st.valueM != null) { tv += st.valueM; if (st.costM != null) { tc += st.costM; tvp += st.valueM; } } }
   /* 1.30: summary: per metal, ounces, value, what you paid, the price per ounce against your average cost, and today's move */
   const per = {}, yd = dstr(dnum(today()) - 1);
-  for (const x of hs) { const st = holdingStats(x), m = per[x.metal] = per[x.metal] || { oz: 0, v: 0, c: 0, n: 0 }; m.oz += st.oz; m.n++; if (st.valueM != null) { m.v += st.valueM; m.c += st.costM || 0; } }
+  for (const x of hs) { const st = holdingStats(x), m = per[x.metal] = per[x.metal] || { oz: 0, v: 0, c: 0, n: 0 }; m.oz += st.ozMine; m.n++; if (st.valueM != null) { m.v += st.valueM; m.c += st.costM || 0; } }
   let day = 0; const mrows = METALS.filter(m => per[m.sym]).map(m => { const x = per[m.sym], spot = spotIn(m.sym, H), p0 = priceOn(m.sym, yd, H); if (spot != null && p0) day += (spot - p0) * x.oz;
     return [`${m.name} <small class="sub">${x.n} holding${x.n > 1 ? 's' : ''}</small>`, whole(x.v, H), '', `${x.oz.toFixed(x.oz < 10 ? 3 : 1)} oz · paid ${whole(x.c, H)}${x.c ? ` · <span class="${signCls(x.v - x.c)}">${pct(x.v / x.c - 1)}</span>` : ''}${x.oz && spot != null ? ` · your average ${money(x.c / x.oz, H, { dec: 0 })}/oz, now ${money(spot, H, { dec: 0 })}` : ''}`]; });
   let h = missingWarn() + (hs.length ? secSummary({ label: `Precious metals (${H})`, big: whole(tv, H), sub: [`${hs.length} holding${hs.length === 1 ? '' : 's'}`, day ? `<span class="${signCls(day)}">${sgnW(day, H)}</span> since yesterday's prices` : ''],
@@ -1574,12 +1574,12 @@ function renderMetals() {
   for (const m of METALS) {
     const mine = hs.filter(x => x.metal === m.sym); if (!mine.length) continue;
     let oz = 0, val = 0, cost = 0;
-    const items = mine.map(x => { const s = holdingStats(x); oz += s.oz; if (s.valueM != null) { val += s.valueM; cost += s.costM || 0; }
+    const items = mine.map(x => { const s = holdingStats(x); oz += s.ozMine; if (s.valueM != null) { val += s.valueM; cost += s.costM || 0; }
       return `<div class="txn" data-metal="${x.id}">
         <div class="txn-top"><span class="ticon">${metalIcon(x.metal, x.form, 24)}</span><span class="txn-date">${x.purchase_date ? fmtDate(x.purchase_date) : 'No date'}</span><span class="txn-desc">${esc(x.description || m.name)}</span></div>
         <div class="txn-body"><div class="sub">${FORMS[x.form] || 'Coin'} · ${fmtNum(x.quantity)} × ${fmtNum(x.weight)} ${x.unit === 'ozt' ? 'oz' : x.unit} · ${s.oz.toFixed(3)} oz pure<br>
-          paid ${money(s.cost, x.currency)}${s.fees ? ' (fees ' + money(s.fees, x.currency) + ')' : ''}</div>
-        <div class="r"><div class="strongv">${money(s.value, x.currency)}</div><div class="sub ${signCls(s.gain)}">${pct(s.gainPct)}</div></div></div></div>`; }).join('');
+          paid ${(x.currency || H) !== H && s.costM != null ? money(s.costM / (s.share || 1), H) + ' (' + money(s.cost, x.currency) + ')' : money(s.cost, x.currency)}${s.fees ? ' · fees ' + money(s.fees, x.currency) : ''}${s.share < 0.9999 ? ` · your share ${+(s.share * 100).toFixed(2)}%` : ''}</div>
+        <div class="r"><div class="strongv">${s.valueM != null ? money(s.valueM, H) : money(s.value, x.currency)}</div>${(x.currency || H) !== H || s.share < 0.9999 ? `<div class="sub">${money(s.value, x.currency)}${s.share < 0.9999 ? ' whole' : ''}</div>` : ''}<div class="sub ${signCls(s.gain)}">${pct(s.gainPct)}</div></div></div></div>`; }).join('');   /* 1.56: in the same currency (and share) as the totals above it, so the rows add up */
     h += `<div class="card"><div class="phead"><span class="pbadge">${metalIcon(m.sym, 'coin', 30)}</span><div style="flex:1"><div class="row strong" style="padding:0"><span class="k">${m.name}</span><span class="v">${whole(val, H)}</span></div>
       <div class="sub">${oz.toFixed(3)} troy oz pure · paid ${whole(cost, H)} · <span class="${signCls(val - cost)}">${pct(cost ? (val - cost) / cost : null)}</span></div></div></div>
       <div class="txns">${items}</div></div>`;
@@ -3781,7 +3781,8 @@ function loanStats(l, onDate) {
   let repaid = 0, interest = 0;
   for (const p of pays) if (p.date <= d) { repaid += p.principal || 0; interest += p.interest || 0; }
   const off = l.written_off && l.written_off <= d, left = Math.max(0, l.amount - repaid);
-  const owed = l.date > d || off ? 0 : left, lost = l.written_off ? Math.max(0, l.amount - pays.reduce((s, p) => s + (p.principal || 0), 0)) : 0;
+  if (l.closed && !l.written_off && repaid < l.amount) repaid = l.amount;   /* 1.56: a loan marked repaid in full is repaid, even without each repayment entered */
+  const owed = l.date > d || off || (l.closed && !l.written_off) ? 0 : left, lost = l.written_off ? Math.max(0, l.amount - pays.reduce((s, p) => s + (p.principal || 0), 0)) : 0;
   const overdue = !l.closed && owed > 0.005 && l.due_date && l.due_date < today();
   const profit = l.profit || 0, profitLeft = profit && !off ? Math.max(0, profit - interest) : 0;   /* 1.51: interest and profit both come in as "interest or profit" on repayments */
   return { pays, repaid, interest, owed, overdue, lost, off: !!l.written_off, paidPct: l.amount ? Math.min(1, repaid / l.amount) : 0, profit, profitLeft };
@@ -3799,7 +3800,7 @@ function renderLoans() {
   const rows = ls.map(l => { const s = loanStats(l), c = l.currency || H; if (!l.closed) { open += conv(s.owed, c, H) || 0; n++; }
     return `<div class="txn${l.closed ? ' off' : s.overdue ? ' cost od' : ' inc'}${l.color ? ' icol' : ''}" data-loan="${l.id}"${l.color ? ` style="--ic:${l.color}"` : ''}><div class="txn-top"><span class="txn-date${s.overdue ? ' warn-t' : ''}">${l.written_off ? 'written off ' + fmtDate(l.written_off) : l.closed ? 'repaid' : l.due_date ? (s.overdue ? 'overdue since ' : 'due ') + fmtDate(l.due_date) : 'lent ' + fmtDate(l.date)}</span><span class="txn-desc">${esc(l.person)}</span></div>
       <div class="txn-body"><div class="sub">lent ${money(l.amount, c, { dec: 0 })}${l.rate ? ' · ' + l.rate + '% a year' : ''}${l.profit ? ' · profit ' + money(l.profit, c) : ''}${s.repaid ? ' · repaid ' + money(s.repaid, c, { dec: 0 }) : ''}</div>
-      <div class="r">${s.off ? `<div class="strongv down">−${money(s.lost, c)}</div><div class="sub">written off</div>` : `<div class="strongv">${money(s.owed, c)}</div><div class="sub">still owed</div>`}</div></div>${limitBar(s.paidPct).replace('limitbar', 'limitbar paid')}</div>`; });
+      <div class="r">${s.off ? `<div class="strongv down">−${money(s.lost, c)}</div><div class="sub">written off</div>` : `<div class="strongv">${homeVal(s.owed * shareOf(l), c)}</div><div class="sub">still owed${shareOf(l) < 0.9999 ? ' (your share)' : ''}</div>`}</div></div>${limitBar(s.paidPct).replace('limitbar', 'limitbar paid')}</div>`; });
   { /* 1.30: summary */
     let lent = 0, repaid = 0, interest = 0, lost = 0, over = 0, overN = 0, soon = 0, soonN = 0; const in30 = dstr(dnum(today()) + 30);
     for (const l of ls) { const s2 = loanStats(l), c = l.currency || H, cv = v => conv(v, c, H) || 0;
@@ -6248,12 +6249,14 @@ function renderInvestments() {
   if (past.length) h += `<h2 class="sect" data-fdef="1">Sold or cashed <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
   view().innerHTML = h;
 }
+/* 1.56: a row in the same currency as the total above it (the home currency), with its own currency under it, so the rows add up */
+function homeVal(v, c) { const H = home(); if (!c || c === H) return money(v, H); const hv = conv(v, c, H); return hv == null ? money(v, c) : `${money(hv, H)}</div><div class="sub">${money(v, c)}`; }
 function invRow(i, s2) {
   if (s2.fixed) return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top">${invBadge(i)}<span class="txn-date">${i.kind === 'gic' ? 'GIC' : 'Bond'} · ${+(i.rate || 0)}%${i.maturity ? ' · matures ' + fmtDate(i.maturity) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
-    <div class="txn-body"><div class="sub">${i.closed ? 'cashed' : i.broker ? esc(i.broker) : ''}</div><div class="r">${s2.qty ? `<div class="strongv">${money(s2.value, s2.c, { dec: 0 })}</div><div class="sub ${signCls(s2.gain)}">${s2.gain ? (s2.gain >= 0 ? '+' : '−') + money(Math.abs(s2.gain), s2.c, { dec: 0 }) : ''}</div>` : ''}</div></div></div>`;
+    <div class="txn-body"><div class="sub">${i.closed ? 'cashed' : i.broker ? esc(i.broker) : ''}</div><div class="r">${s2.qty ? `<div class="strongv">${s2.c !== home() && conv(s2.value, s2.c, home()) != null ? money(conv(s2.value, s2.c, home()), home()) : money(s2.value, s2.c)}</div>${s2.c !== home() ? `<div class="sub">${money(s2.value, s2.c)}</div>` : ''}<div class="sub ${signCls(s2.gain)}">${s2.gain ? (s2.gain >= 0 ? '+' : '−') + money(Math.abs(s2.gain), s2.c, { dec: 0 }) : ''}</div>` : ''}</div></div></div>`;
   return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top">${invBadge(i)}<span class="txn-date">${esc(i.symbol || '')}${i.exchange ? ' · ' + esc(i.exchange) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
     <div class="txn-body"><div class="sub">${s2.qty > 0 ? `${fmtNum(s2.qty)} × ${s2.pr ? money(s2.pr.price, s2.c) : '—'}${s2.stale ? ' <span class="warn-t">(' + fmtDate(s2.pr.date) + ')</span>' : ''}` : 'sold' + (s2.realized ? ` · ${s2.realized >= 0 ? 'gain' : 'loss'} ${money(Math.abs(s2.realized), s2.c, { dec: 0 })}` : '')}</div>
-      <div class="r">${s2.qty > 0 ? `<div class="strongv">${s2.value != null ? money(s2.value, s2.c, { dec: 0 }) : '—'}</div><div class="sub ${signCls(s2.gainPct)}">${s2.gainPct != null ? pct(s2.gainPct) : ''}</div>` : ''}</div></div></div>`;
+      <div class="r">${s2.qty > 0 ? `<div class="strongv">${s2.value == null ? '—' : s2.c !== home() && conv(s2.value, s2.c, home()) != null ? money(conv(s2.value, s2.c, home()), home()) : money(s2.value, s2.c)}</div>${s2.value != null && s2.c !== home() ? `<div class="sub">${money(s2.value, s2.c)}</div>` : ''}<div class="sub ${signCls(s2.gainPct)}">${s2.gainPct != null ? pct(s2.gainPct) : ''}</div>` : ''}</div></div></div>`;
 }
 function renderInvestment(id) {
   const i = q('SELECT * FROM investments WHERE id=?', [id])[0]; if (!i) { state.invId = null; return renderInvestments(); }
