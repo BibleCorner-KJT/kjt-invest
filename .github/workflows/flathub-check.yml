@@ -2,6 +2,9 @@
 # and runs Flathub's own checker (flatpak-builder-lint) on the recipe, the listing and the result.
 name: Flathub check
 on:
+  push:
+    branches: [main]
+    paths: ['flathub/**', '.github/workflows/flathub-check.yml']
   workflow_dispatch:
 jobs:
   check:
