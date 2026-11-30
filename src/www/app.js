@@ -1,9 +1,9 @@
-/* KJT Finance 1.58 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.59 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.58';
+const APP_VERSION = '1.59';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2212,7 +2212,7 @@ function renderMore() {
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
     <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
-  h += `<h2 class="sect">About</h2><div class="card"><p class="sub">KJT Finance ${APP_VERSION}, by Knowing Jesus Today (knowingjesus.today). Open source (GPL-2.0-or-later), no accounts, no analytics, no tracking.
+  h += `<h2 class="sect">About</h2><div class="card"><p style="margin-top:0">A finance app designed to encourage good money management, stewardship and a clear understanding of your material position in this life. The verses placed around the app are there to encourage a life better lived, in a more humane and human way.</p><p class="sub">KJT Finance ${APP_VERSION}, by Knowing Jesus Today (knowingjesus.today). Open source (GPL-2.0-or-later), no accounts, no analytics, no tracking.
     The app only goes online to update prices and to look for app updates. Metals: gold-api.com, Yahoo Finance, Currency API. Exchange rates: European Central Bank, Bank of Canada, ExchangeRate-API (exchangerate-api.com), Currency API. Past prices: DataHub, Yahoo Finance, Frankfurter. Nothing about you or your holdings is sent.</p></div>`;
   view().innerHTML = h;
   const on = (id, f) => { const el = document.getElementById(id); if (el) el.onchange = f; };
@@ -3530,7 +3530,7 @@ function categoriesHtml() {
     <label class="f" style="margin:0"><span>Sort</span><select id="c-sort">${[['own', 'Your order'], ['name', 'Name A–Z'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="btns" style="margin-top:8px"><button class="btn light small" data-act="cat-openall">Open all</button><button class="btn light small" data-act="cat-closeall">Close all</button>${nSl ? `<button class="btn small" data-act="cat-slash">Fix ${nSl} name${nSl > 1 ? 's' : ''} with “/”</button>` : ''}${nDup ? `<button class="btn small" data-act="cat-dups">Join ${nDup} doubled name${nDup > 1 ? 's' : ''}</button>` : ''}</div></div>` +
 block('out', 'Expenses') + block('in', 'Income') + block('save', 'Savings & investments') +
-    `<div class="btns" style="padding:0 2px"><button class="btn" data-go="tidy">🧹 Tidy up</button><button class="btn light" data-act="cat-merge-many">Merge several categories…</button><button class="btn light" data-act="cat-clean">Remove categories nothing uses</button></div>` + rulesHtml() +
+    `<div class="btns" style="padding:0 2px"><button class="btn" data-go="tidy">🧹 Tidy up</button><button class="btn light" data-act="cat-merge-many">Merge several categories…</button><button class="btn light" data-act="cat-clean">Remove what nothing uses</button></div>` + rulesHtml() +
     `<p class="sub" style="padding:0 6px">Tap a main category to see its subcategories; ⋯ to rename it, move it up or down, make it a subcategory (or a main one again), or merge it. Nothing is lost: every transaction follows. Savings & investments (like buying metals) are not counted as spending.</p>`;
 }
 function rulesHtml() {
@@ -5703,7 +5703,7 @@ function payeesHtml() {
     <div class="btns" style="margin-top:0"><button class="btn" data-go="tidy">🧹 Tidy up categories and payees</button></div>
     <div class="f2"><label class="f"><span>Sort</span><select id="p-sort">${[['name', 'Name A–Z'], ['cat', 'By category (groups)'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Search</span><input id="p-search" value="${esc(state.psearch || '')}" autocomplete="off" placeholder="name…"></label></div>
-    <div class="btns"><button class="btn light" data-act="p-similar">Find similar payees</button>${rows.length && rows.length <= 300 && srch ? `<button class="btn light" data-act="p-tickall">Tick all ${rows.length} shown</button>` : ''}</div>
+    <div class="btns"><button class="btn light" data-act="p-similar">Find similar payees</button><button class="btn light" data-act="cat-clean">Remove what nothing uses</button>${rows.length && rows.length <= 300 && srch ? `<button class="btn light" data-act="p-tickall">Tick all ${rows.length} shown</button>` : ''}</div>
     ${sel.size ? `<div class="btns"><button class="btn" data-act="p-merge">Merge ${sel.size} into one…</button><button class="btn light" data-act="p-cat">Category for ${sel.size}…</button></div><div class="btns"><button class="btn light" data-act="p-clear">Untick all</button></div>`
       : '<p class="sub" style="margin:6px 0 0">Tick payees to merge them (e.g. "METRO #123" and "Metro") or give them a category together. Tap a name to rename it.</p>'}</div>`;
   if (!rows.length) return h + `<div class="card empty">No payees${srch ? ' match' : ' yet'}.</div>`;
@@ -5917,14 +5917,42 @@ function catManage(id) {
     };
   });
 }
-async function removeUnusedCats() {
+/* 1.58: remove what nothing uses: categories (and subcategories) with no transaction, repeat, remembered payee or giving setting,
+   and remembered payees that match no transaction or repeat. You tick what goes; nothing else is touched, and Undo brings it back. */
+function unusedThings() {
   const used = new Set(q('SELECT DISTINCT category_id c FROM transactions WHERE category_id IS NOT NULL UNION SELECT DISTINCT category_id FROM recurring WHERE category_id IS NOT NULL UNION SELECT DISTINCT category_id FROM payee_rules WHERE category_id IS NOT NULL').map(r => r.c));
-  const C = cats(), keep = new Set(['Transfers & card payments', 'Loans', 'Lent', 'Repaid', 'Interest', 'Cash spending']);
-  const gone = C.rows.filter(c => !used.has(c.id) && !keep.has(c.name) && !C.rows.some(s => s.parent_id === c.id && (used.has(s.id) || keep.has(s.name))));
-  if (!gone.length) return toast('Every category is in use');
-  if (!await ask(`Remove ${gone.length} categories that nothing uses? (${gone.slice(0, 8).map(c => c.name).join(', ')}${gone.length > 8 ? '…' : ''})`, 'Remove them')) return;
-  db.exec('BEGIN'); for (const c of gone.filter(c => c.parent_id)) run('DELETE FROM categories WHERE id=?', [c.id]); for (const c of gone.filter(c => !c.parent_id)) run('DELETE FROM categories WHERE id=?', [c.id]); db.exec('COMMIT');
-  clearCats(); save(); toast(gone.length + ' removed'); render();
+  for (const g of givingCats()) used.add(g);
+  const C = cats(), keep = new Set(['Transfers & card payments', 'Loans', 'Lent', 'Repaid', 'Interest', 'Cash spending', 'Balance corrections', 'Giving']);
+  const catGone = C.rows.filter(c => !used.has(c.id) && !keep.has(c.name) && !C.rows.some(x => x.parent_id === c.id && (used.has(x.id) || keep.has(x.name))));
+  const names = q("SELECT DISTINCT payee p FROM transactions WHERE payee<>'' UNION SELECT DISTINCT payee FROM recurring WHERE payee<>''").map(r => r.p);
+  const nk = new Set(names.map(normPayee)), ek = new Set(names.map(exactKey)), nl = names.map(normPayee);
+  const ruleGone = payeeRules().filter(r => { const pt = r.pattern.split('#')[0]; if (pt[0] === '=') return !ek.has(pt.slice(1)); return !nk.has(pt) && !(pt.length >= 4 && nl.some(n => n.includes(pt))); });
+  return { catGone, ruleGone };
+}
+async function removeUnusedCats() {
+  const { catGone, ruleGone } = unusedThings(), C = cats();
+  if (!catGone.length && !ruleGone.length) return toast('Everything is in use ✓');
+  const tops = catGone.filter(c => !c.parent_id || !catGone.some(x => x.id === c.parent_id));
+  const crow = c => `<label class="unrow${c.parent_id ? ' unsub' : ''}"><input type="checkbox" data-uc="${c.id}" checked><span>${c.parent_id && !catGone.some(x => x.id === c.parent_id) ? `<span class="sub">${esc((C.byId[c.parent_id] || {}).name || '')} ›</span> ` : ''}${esc(c.name)}</span></label>`;
+  openSheet(`<h2>Remove what nothing uses</h2><p class="sub" style="margin-top:0">Nothing below is used by a transaction, a repeating transaction or your giving. Untick anything you want to keep. Undo (↶) brings it all back.</p>
+    ${catGone.length ? `<h3 class="ieh">Categories and subcategories <span class="sub">${catGone.length}</span></h3><div class="unlist">${tops.map(t => crow(t) + catGone.filter(x => x.parent_id === t.id).map(crow).join('')).join('')}</div>` : ''}
+    ${ruleGone.length ? `<h3 class="ieh">Remembered payees <span class="sub">${ruleGone.length}</span></h3><p class="sub" style="margin-top:0">Names the app remembers for a category or a link, that no transaction has.</p><div class="unlist">${ruleGone.map(r => `<label class="unrow"><input type="checkbox" data-ur="${r.id}" checked><span>${esc(r.pattern.replace(/^=/, '').split('#')[0].toUpperCase())}${r.category_id ? ` <span class="sub">→ ${esc(C.label(r.category_id))}</span>` : ''}</span></label>`).join('')}</div>` : ''}
+    <div class="btns"><button class="btn light small" data-f="all">Tick all</button><button class="btn light small" data-f="none">Untick all</button></div>
+    <div class="btns"><button class="btn danger" data-f="go">Remove the ticked ones</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.addEventListener('change', e => { const id = e.target.dataset.uc; if (!id) return; /* a main category stays when one of its subcategories stays */
+      const c = C.byId[+id]; if (c && c.parent_id && !e.target.checked) { const pb = box.querySelector(`[data-uc="${c.parent_id}"]`); if (pb) pb.checked = false; }
+      if (c && !c.parent_id && e.target.checked) { /* nothing */ } });
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'all' || f === 'none') { box.querySelectorAll('input[type=checkbox]').forEach(x => x.checked = f === 'all'); return; }
+      const cs = [...box.querySelectorAll('[data-uc]:checked')].map(x => +x.dataset.uc), rs = [...box.querySelectorAll('[data-ur]:checked')].map(x => +x.dataset.ur);
+      /* a main category is removed only if every one of its subcategories goes too */
+      const ok = cs.filter(id => { const c = C.byId[id]; return c && (c.parent_id || !C.rows.some(x => x.parent_id === id && !cs.includes(x.id))); });
+      if (!ok.length && !rs.length) return bad('Nothing ticked.');
+      db.exec('BEGIN');
+      try { for (const id of ok.filter(id => C.byId[id].parent_id)) run('DELETE FROM categories WHERE id=?', [id]); for (const id of ok.filter(id => !C.byId[id].parent_id)) run('DELETE FROM categories WHERE id=?', [id]);
+        for (const id of rs) run('DELETE FROM payee_rules WHERE id=?', [id]); db.exec('COMMIT'); } catch (err) { db.exec('ROLLBACK'); return bad('Could not remove: ' + err.message); }
+      clearCats(); save(); closeSheet(); toast(`${ok.length} categor${ok.length === 1 ? 'y' : 'ies'} and ${rs.length} remembered payee${rs.length === 1 ? '' : 's'} removed`); render(); };
+  });
 }
 
 /* 1.57: a money report for each property and asset: what went in, what came out (taxes and every other cost, by kind),

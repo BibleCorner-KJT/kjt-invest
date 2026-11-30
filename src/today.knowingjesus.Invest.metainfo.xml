@@ -4,18 +4,30 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-2.0-or-later</project_license>
   <name>KJT Finance</name>
-  <summary>Private tracker for metals, property, cash and other assets</summary>
+  <summary>Money management and stewardship, privately on your device</summary>
   <description>
-    <p>KJT Finance (Knowing Jesus Today) keeps track of what you own, privately, on your own device: no accounts, no analytics, no tracking.</p>
+    <p>A finance app designed to encourage good money management, stewardship and a clear understanding of your material position in this life. The verses placed around the app are there to encourage a life better lived, in a more humane and human way.</p>
+    <p>Everything stays on your own device: no accounts, no analytics, no tracking.</p>
     <ul>
-      <li>Precious metals: gold, silver, platinum and palladium coins, bars and rounds, with live prices, fees, and the price history back to the 1960s</li>
-      <li>Real estate: rent periods and empty months, condo fees, insurance and taxes, co-owners, and the real yearly return</li>
-      <li>Cash and bank accounts, and other assets such as cars and boats</li>
-      <li>An overview you can swipe: the total, what you own, the performance over the years and the gains</li>
-      <li>Optional passcode that encrypts your data, with fingerprint unlock</li>
-      <li>Everything in one database file you can export and import</li>
+      <li>Bank accounts, credit cards and cash: transactions, categories, payees, repeating payments, bank imports (OFX, QFX, QIF, CSV) and MMEX import</li>
+      <li>Real estate: rent, condo fees, insurance and taxes, co-owners, and a money report with the capital gain and the real yearly return</li>
+      <li>Precious metals, investments and other assets, with live prices and long price history</li>
+      <li>A clear overview of your net worth and cash flow, and reports</li>
+      <li>Stewards: Scripture (King James Version) and the Church Fathers on work, money and giving, and a record of your giving</li>
+      <li>A practice world with play money and a time machine, to learn without risk</li>
+      <li>Optional passcode that encrypts your data; private sync between your devices through a folder</li>
     </ul>
   </description>
+  <screenshots>
+    <screenshot type="default"><caption>Overview: what you own and your net worth, with the verse of the day</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/desktop-1-overview.png</image></screenshot>
+    <screenshot><caption>Stewards: Scripture and the Church Fathers on work and money</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/phone-2-stewards.png</image></screenshot>
+    <screenshot><caption>Cash flow: transactions with balances</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/phone-4-transactions.png</image></screenshot>
+    <screenshot><caption>Categories as a tree</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/phone-5-categories.png</image></screenshot>
+    <screenshot><caption>Real estate: rent, costs and the real return</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/desktop-6-property.png</image></screenshot>
+    <screenshot><caption>Money report for a property: rent, taxes, costs and capital gain</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/phone-8-property-report.png</image></screenshot>
+    <screenshot><caption>Precious metals with live prices</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/phone-7-metals.png</image></screenshot>
+    <screenshot><caption>Practice with play money, and the time machine</caption><image>https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/main/screenshots/phone-9-game.png</image></screenshot>
+  </screenshots>
   <launchable type="desktop-id">today.knowingjesus.Invest.desktop</launchable>
   <url type="homepage">https://knowingjesus.today/</url>
   <url type="vcs-browser">https://github.com/BibleCorner-KJT/kjt-invest</url>
@@ -25,6 +37,7 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.59" date="2026-11-30"><description><p>Remove what nothing uses: categories, subcategories and remembered payees, ticked one by one before anything goes. A description of the app in Settings › About, and screenshots.</p></description></release>
     <release version="1.58" date="2026-11-30"><description><p>One payment can be split between several properties (or their costs): each part counts for its own property in the reports, while the amount and the balance stay as they are.</p></description></release>
     <release version="1.57" date="2026-11-30"><description><p>A "To check" page with a notice on Overview: balances that do not match, possible duplicates, missing categories and property payments to sort, each with a way to fix it or record it as an error without changing current balances. Categories as a clear tree: tap to open subcategories, move up or down, make a subcategory a main one or move it under another, join doubled names, shorten names with "/". Payees grouped by category. One payee for several properties: choose the property for each payment, remembered by amount. A money report for each property and asset: rent, taxes and costs, capital gain. An older transaction asks whether it changes today's balance. Notes box in transactions. Investment game full screen with an Exit button, a game button at the top, a time machine and 10,000 to start. Metals currency switch on Prices. Negative amounts in red (setting). Alphabetical order ignores emojis. The database file name is shown. Close database tabs. The verse of the day changes with the day.</p></description></release>
     <release version="1.56" date="2026-11-30"><description><p>Tidy up: same categories, payees written differently, payees in several categories, unused categories, and money for a property to link. Rent received through your accounts replaces planned rent. Nothing dated before a purchase links to it. Overdue in soft amber. Centred bottom menu on wide screens. The passcode opens without OK on every device. Rows now add up to their totals: metals, investments, assets and loans in other currencies show in your totals currency (their own under it); shares of metals count in ounces too; a loan marked repaid counts as repaid.</p></description></release>

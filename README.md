@@ -1,13 +1,24 @@
 # KJT Finance (Knowing Jesus Today)
 
-A private tracker for what you own, for Android and Linux (PCs and Linux phones):
-precious metals (coins, bars, rounds; live prices and price history), real estate (rent periods, costs,
-co-owners and the real yearly return), cash and bank accounts, and other assets such as cars and boats.
+A finance app designed to encourage good money management, stewardship and a clear understanding
+of your material position in this life. The verses placed around the app are there to encourage a life
+better lived, in a more humane and human way. For Android and Linux (PCs and Linux phones).
+
+Bank accounts, cards and cash with categories and imports; real estate with rent, costs and a money report;
+precious metals, investments and other assets with live prices; an overview of your net worth and cash flow;
+the Stewards page with Scripture and the Church Fathers; and a practice world with play money.
 
 No accounts, no analytics, no tracking. All data stays in one SQLite database file on the device,
 which can be exported and imported. An optional passcode encrypts it (AES-256-GCM), with fingerprint unlock.
-The only network use is the price update: metal prices from gold-api.com, exchange rates from the
-European Central Bank, past prices from DataHub and Frankfurter.
+The app only goes online for prices, exchange rates and its own updates.
+
+## Screenshots
+(Made with invented figures.)
+
+<img src="screenshots/phone-1-overview.png" width="240"> <img src="screenshots/phone-2-stewards.png" width="240"> <img src="screenshots/phone-4-transactions.png" width="240">
+<img src="screenshots/phone-5-categories.png" width="240"> <img src="screenshots/phone-8-property-report.png" width="240"> <img src="screenshots/phone-9-game.png" width="240">
+
+<img src="screenshots/desktop-1-overview.png" width="720">
 
 ## Layout
 - `src/www/` the app screens, shared by both apps (SQLite runs inside: sql.js, MIT licence).

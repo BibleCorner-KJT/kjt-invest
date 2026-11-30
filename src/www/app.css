@@ -1084,3 +1084,8 @@ body.selecting main#view { padding-bottom: 90px; }
 .splrow select, .splrow input { width: 100%; padding: 9px; border: 1.5px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); font: inherit; min-width: 0; }
 .splleft { margin: 4px 0 0; }
 .splrow { grid-template-columns: 1fr 110px auto; } .splrow .selsearch { grid-column: 1 / -1; }
+/* 1.58: remove what nothing uses */
+.unlist { max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; margin: 4px 0 10px; }
+.unrow { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--soft); cursor: pointer; }
+.unrow.unsub { padding-left: 34px; }
+.unrow input { width: 20px; height: 20px; -webkit-appearance: checkbox; appearance: auto; flex: none; }
