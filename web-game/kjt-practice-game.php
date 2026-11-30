@@ -15,7 +15,7 @@
  */
 if (!defined('ABSPATH')) exit;
 
-define('KJT_GAME_VERSION', '1.48');
+define('KJT_GAME_VERSION', '1.50');
 
 add_shortcode('kjt_practice_game', function () {
 	$base = plugin_dir_url(__FILE__);
@@ -42,10 +42,10 @@ function kjt_game_price(WP_REST_Request $r) {
 	} elseif ($type === 'chart') {
 		$sym = strtoupper(preg_replace('/[^A-Za-z0-9.=\-^]/', '', (string) $r->get_param('symbol')));
 		if ($sym === '' || strlen($sym) > 20) return new WP_Error('kjt_game', 'bad symbol', ['status' => 400]);
-		$range = in_array($r->get_param('range'), ['1mo', '1y', '5y'], true) ? $r->get_param('range') : '1y';
-		$int = in_array($r->get_param('interval'), ['1d', '1wk'], true) ? $r->get_param('interval') : '1d';
+		$range = in_array($r->get_param('range'), ['1mo', '1y', '5y', 'max'], true) ? $r->get_param('range') : '1y';
+		$int = in_array($r->get_param('interval'), ['1d', '1wk', '1mo'], true) ? $r->get_param('interval') : '1d';
 		$url = 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($sym) . '?range=' . $range . '&interval=' . $int;
-		$keep = $int === '1d' ? 15 * MINUTE_IN_SECONDS : 6 * HOUR_IN_SECONDS;
+		$keep = $int === '1d' ? 15 * MINUTE_IN_SECONDS : ($int === '1wk' ? 6 * HOUR_IN_SECONDS : DAY_IN_SECONDS);
 	} else {
 		return new WP_Error('kjt_game', 'unknown request', ['status' => 400]);
 	}

@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '1.49'
+VERSION = '1.50'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -54,7 +54,21 @@ class Tracker:
                 pass
         os.makedirs(DATA_DIR, exist_ok=True)
         self.win = Gtk.ApplicationWindow(application=app, title='KJT Finance')
-        self.win.set_default_size(440, 820)
+        # 1.50: the window opens at the size (and maximised or not) it had when last closed
+        self.winfile = os.path.join(DATA_DIR, 'window.json'); ws = {}
+        try:
+            with open(self.winfile) as f:
+                ws = json.load(f)
+        except Exception:
+            ws = {}
+        w, h = int(ws.get('w') or 440), int(ws.get('h') or 820)
+        self.win.set_default_size(max(320, min(w, 7680)), max(400, min(h, 4320)))
+        if ws.get('max'):
+            self.win.maximize()
+        if GTK4:
+            self.win.connect('close-request', lambda *a: self.keep_size() or False)
+        else:
+            self.win.connect('delete-event', lambda *a: self.keep_size() or False)
         self.view = self.make_view()
         s = self.view.get_settings()
         for name, val in (('set_allow_file_access_from_file_urls', True), ('set_enable_developer_extras', False),
@@ -244,6 +258,25 @@ class Tracker:
             self.reply(msg_id, {'status': e.code, 'body': ''})
         except Exception as e:
             self.reply(msg_id, {'status': 0, 'body': '', 'error': str(e)})
+
+    def keep_size(self):
+        try:
+            if GTK4:
+                mx = self.win.is_maximized(); w, h = self.win.get_default_size()
+            else:
+                mx = self.win.is_maximized(); w, h = self.win.get_size()
+            old = {}
+            try:
+                with open(self.winfile) as f:
+                    old = json.load(f)
+            except Exception:
+                pass
+            d = {'w': old.get('w', w), 'h': old.get('h', h), 'max': bool(mx)} if mx else {'w': w, 'h': h, 'max': False}   # keep the normal size while maximised
+            with open(self.winfile, 'w') as f:
+                json.dump(d, f)
+        except Exception:
+            pass
+        return None
 
     # ---------- fingerprint unlock: the fingerprint reader (fprintd) + the desktop keyring (secret-tool) ----------
     @staticmethod

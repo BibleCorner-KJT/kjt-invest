@@ -1,9 +1,9 @@
-/* KJT Finance 1.49 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.50 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.49';
+const APP_VERSION = '1.50';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1937,15 +1937,23 @@ function renderCurrency(prefix) {
 function watchList() { try { return JSON.parse(getSetting('watchlist', '[]')) || []; } catch (e) { return []; } }
 function setWatch(l) { setSetting('watchlist', JSON.stringify(l)); save(); }
 const WATCH_QUICK = [['^GSPC', 'S&P 500 (US)'], ['^GSPTSE', 'Toronto (TSX)'], ['^IXIC', 'Nasdaq'], ['^DJI', 'Dow Jones']];
-function watchHtml() {
+function sparkSvg(sym) {   /* 1.50: a small one-year line, green if up over the year, red if down */
+  const h = q('SELECT price FROM price_history WHERE symbol=? AND date>=? ORDER BY date', ['S:' + sym, dstr(dnum(today()) - 366)]).map(r => r.price);
+  const live = (q('SELECT price FROM prices WHERE symbol=?', ['S:' + sym])[0] || {}).price; if (live) h.push(live);
+  if (h.length < 5) return '<span class="wspark"></span>';
+  const step = Math.max(1, Math.floor(h.length / 80)), v = h.filter((x, i) => i % step === 0 || i === h.length - 1), lo = Math.min(...v), hi = Math.max(...v), W = 100, H = 30;
+  const pts = v.map((x, i) => `${(i * W / (v.length - 1)).toFixed(1)},${(H - 2 - (hi > lo ? (x - lo) / (hi - lo) : .5) * (H - 4)).toFixed(1)}`).join(' ');
+  return `<span class="wspark ${v[v.length - 1] >= v[0] ? 'up' : 'down'}" title="The last year"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline points="${pts}"/></svg></span>`;
+}
+function watchHtml(inGame) {
   const W = watchList(), H = home();
   const rows = W.map(w => { const p = q('SELECT price, currency, prev, updated FROM prices WHERE symbol=?', ['S:' + w.s])[0], ch = p && p.prev ? p.price / p.prev - 1 : null, idx = w.s.startsWith('^');
     const own = q('SELECT 1 FROM investments WHERE symbol=? AND closed IS NOT 1 LIMIT 1', [w.s]).length, play = playOn() && q('SELECT 1 FROM play_trades WHERE symbol=? LIMIT 1', [w.s]).length;
-    return `<div class="item wrow" data-watch="${esc(w.s)}"><span class="wsym">${esc(w.s.replace(/^\^/, ''))}</span><span class="fn"><b>${esc(w.n || w.s)}</b> <span class="sub">${idx ? 'index' : esc(w.t || '')}${own ? ' · you own it' : ''}${play ? ' · in your practice game' : ''}</span></span>
-      <span class="r">${p ? (idx ? fmtNum(p.price, 2) : money(p.price, p.currency || H)) : '<span class="sub">press ↻</span>'}${ch != null ? ` <small class="pc ${signCls(ch)}">${ch > 0 ? '▲' : ch < 0 ? '▼' : ''}${Math.abs(ch * 100).toFixed(2)}%</small>` : ''}</span></div>`; }).join('');
+    return `<div class="item wrow" data-watch="${esc(w.s)}"><span class="wsym">${esc(w.s.replace(/^\^/, ''))}</span><span class="fn"><b>${esc(w.n || w.s)}</b> <span class="sub">${idx ? 'index' : esc(w.t || '')}${own ? ' · you own it' : ''}${play ? ' · in your practice game' : ''}</span></span>${sparkSvg(w.s)}
+      <span class="r">${p ? (idx ? fmtNum(p.price, 2) : money(p.price, p.currency || H)) : '<span class="sub">press ↻</span>'}${ch != null ? ` <small class="pc ${signCls(ch)}">${ch > 0 ? '▲' : ch < 0 ? '▼' : ''}${Math.abs(ch * 100).toFixed(2)}%</small>` : ''}</span><span class="wgo" aria-hidden="true">›</span></div>`; }).join('');
   const quick = WATCH_QUICK.filter(x => !W.some(w => w.s === x[0]));
-  return `<h2 class="sect">${secIcon('chart')}Stocks & funds to watch</h2><div class="card">
-    ${W.length ? `<div class="list">${rows}</div>` : '<p class="sub" style="margin-top:0">Follow any stock, ETF, fund or market here, to see how it does before you buy it. Tap one for its chart.</p>'}
+  return `<h2 class="sect">${inGame ? '📈 Market watch <span class="sub">real prices</span>' : secIcon('chart') + 'Stocks & funds'}</h2><div class="card">
+    ${W.length ? `<p class="sub" style="margin:0 0 4px">Small line: the last year. <b>Tap one</b> for its full chart (1 month to its whole history)${inGame ? ' and to buy it with play money' : ''}.</p><div class="list">${rows}</div>` : `<p class="sub" style="margin-top:0">Follow any stock, ETF, fund or market here, to see how it does before you buy it${inGame ? ' with play money' : ''}. Tap one for its chart.</p>`}
     <div class="btns"><button class="btn light" data-act="watch-add">+ Add a stock, ETF or fund</button></div>
     ${quick.length ? `<p class="sub" style="margin:10px 0 4px">Markets:</p><div class="segs fcsegs small">${quick.map(x => `<button class="seg" data-watchq="${esc(x[0])}|${esc(x[1])}">+ ${esc(x[1])}</button>`).join('')}</div>` : ''}</div>`;
 }
@@ -1967,20 +1975,24 @@ async function watchPut(sym, name, type) {
 function watchSheet(sym) {
   const w = watchList().find(x => x.s === sym); if (!w) return; const p = q('SELECT price, currency, prev, updated FROM prices WHERE symbol=?', ['S:' + sym])[0];
   openSheet(`<h2>${esc(w.n || sym)}</h2><p class="sub" style="margin-top:-6px">${esc(sym)}${w.t ? ' · ' + esc(w.t) : ''}${p && p.updated ? ' · price of ' + fmtDate(p.updated.slice(0, 10)) : ''}</p><div class="plook"></div>
-    <div class="btns">${playOn() && !sym.startsWith('^') ? '<button class="btn" data-f="play">🎮 Buy with play money</button>' : ''}<button class="btn light" data-f="del">Stop watching</button></div>
+    <div class="btns">${!sym.startsWith('^') ? `<button class="btn" data-f="play">🎮 ${playOn() ? 'Buy with play money' : 'Try it with play money'}</button>` : ''}<button class="btn light" data-f="del">Stop watching</button></div>
     <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
     playLook(box, sym);
     box.onclick = e => { if (e.target.dataset.plook) return playLook(box, sym, e.target.dataset.plook); const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'del') { setWatch(watchList().filter(x => x.s !== sym)); closeSheet(); render(); return; }
-      if (f === 'play') { closeSheet(); state.tab = 'play'; render(); playBuy(sym); } };
+      if (f === 'play') { closeSheet(); state.tab = 'play'; render(); if (playOn()) playBuy(sym); } };
   });
 }
 function renderMore() {
   setTitle('Settings');
   const H = home(), fxRows = q('SELECT * FROM fx ORDER BY currency');
-  const PALS = [['purple', 'KJT Purple', '#3e093f', '#f3e2b8', '#f5f1ec'], ['navy', 'Navy & Gold', '#0f2a4a', '#f2d27a', '#f2f5f9'], ['ledger', 'Ledger', '#1b2321', '#0d7a5c', '#f3f5f4'], ['sepia', 'Sepia', '#6b4a2b', '#fbf1d8', '#f3ead5']];
-  let h = `<h2 class="sect">Look</h2><div class="card"><div class="pals">${PALS.map(([k, l, a, b, c]) => `<button class="pal${(PREFS.palette || 'purple') === k ? ' on' : ''}" data-pal="${k}"><span class="pv" style="background:${c}"><i style="background:${a}"></i><b style="background:${b}"></b></span>${l}</button>`).join('')}</div>
+  const PALS = [['Classic', [['purple', 'KJT Purple', '#3e093f', '#f3e2b8', '#f5f1ec'], ['navy', 'Navy & Gold', '#0f2a4a', '#f2d27a', '#f2f5f9'], ['ledger', 'Ledger', '#1b2321', '#0d7a5c', '#f3f5f4'], ['sepia', 'Sepia', '#6b4a2b', '#fbf1d8', '#f3ead5']]],
+    ['Easy on the eyes', [['sage', 'Eye comfort', '#3d5a47', '#9cc7a7', '#e9efe4'], ['dim', 'Dim (night)', '#4a3b2a', '#d9a75c', '#ece4d8'], ['contrast', 'High contrast', '#000000', '#ffe600', '#ffffff']]],
+    ['Modern', [['midnight', 'Midnight', '#1e293b', '#22d3ee', '#eef2f7'], ['graphite', 'Graphite', '#18181b', '#2563eb', '#f2f2f3'], ['arctic', 'Arctic', '#d4e6f3', '#1769aa', '#f4f8fb'], ['trader', 'Trader', '#0b0f0d', '#39ff9c', '#eef1ef']]],
+    ['Church colours', [['byzantine', 'Byzantine', '#13285a', '#f3d27c', '#f6f1e4'], ['burgundy', 'Burgundy', '#5a1220', '#f2d38a', '#f6efed']]]];
+  let h = `<h2 class="sect">Look</h2><div class="card">${PALS.map(([g, list]) => `<p class="palg">${g}</p><div class="pals">${list.map(([k, l, a, b, c]) => `<button class="pal${(PREFS.palette || 'purple') === k ? ' on' : ''}" data-pal="${k}"><span class="pv" style="background:${c}"><i style="background:${a}"></i><b style="background:${b}"></b></span>${l}</button>`).join('')}</div>`).join('')}
+    <p class="sub" style="margin:6px 0 10px">Every theme has a light and a dark side: choose below. For long evenings, Dim on its dark side is the gentlest on the eyes.</p>
     <div class="f2"><label class="f"><span>Light or dark</span><select id="set-theme">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}"${(PREFS.theme || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Text size</span><select id="set-size">${[['', 'Normal'], ['large', 'Large'], ['larger', 'Larger']].map(([v, l]) => `<option value="${v}"${(PREFS.size || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="switch"><span>Show the total of a folded section or card</span><input type="checkbox" id="set-ftot"${getSetting('fold_totals', '1') === '1' ? ' checked' : ''}></div>
@@ -2403,7 +2415,9 @@ view().addEventListener('click', e => {
   else if (d.remskip) { const r = q('SELECT * FROM recurring WHERE id=?', [+d.remskip])[0]; if (r) { advance(r); save(); toast('Skipped this time'); render(); } }
   else if (d.ie) { state.ieRange = d.ie; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.unfav) { setFavs(favs().filter(c => c !== d.unfav)); render(); }
-  else if (d.irange) { state.irange = d.irange; const st = view().scrollTop; render(); view().scrollTop = st; }
+  else if (d.irange) { state.irange = d.irange; const st = view().scrollTop; render(); view().scrollTop = st;
+    const iv = state.invId && q('SELECT symbol FROM investments WHERE id=?', [state.invId])[0];   /* 1.50: long ranges fetch the whole history once */
+    if (iv && iv.symbol && LONG_RANGES.includes(d.irange)) longHistory(iv.symbol).then(n => { if (n && state.invId) { const s2 = view().scrollTop; render(); view().scrollTop = s2; } }); }
   else if (d.fc) { setSetting('fcst', d.fc); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.favmv) { const [c, dir] = d.favmv.split('|'), f = favs(), i = f.indexOf(c), j = i + +dir; if (i >= 0 && j >= 0 && j < f.length) { [f[i], f[j]] = [f[j], f[i]]; setFavs(f); const st = view().scrollTop; render(); view().scrollTop = st; } }
   else if (d.hpage) { const sc = document.getElementById('heroS'); if (sc) sc.scrollTo({ left: +d.hpage * sc.clientWidth, behavior: 'smooth' }); }
@@ -2694,7 +2708,7 @@ async function securityCard() {
   return `<div class="card"><h2>Security</h2>
     ${on ? `<p class="sub">Passcode on: the data file on this device and your exports are encrypted.</p>
       ${bio ? `<div class="switch"><span>Unlock with ${bio}</span><input type="checkbox" id="set-bio"${PREFS.bio ? ' checked' : ''}></div>` : ''}
-      <label class="f"><span>Lock again after leaving the app</span><select id="set-lock">${[[0, 'Immediately'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes']].map(([v, l]) => `<option value="${v}"${v === la ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f"><span>Lock again after leaving the app</span><select id="set-lock">${[[0, 'Immediately'], [0.5, 'After 30 seconds'], [1, 'After 1 minute'], [2, 'After 2 minutes'], [5, 'After 5 minutes'], [15, 'After 15 minutes']].map(([v, l]) => `<option value="${v}"${v === la ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="btns"><button class="btn light" data-act="pin-change">Change passcode</button><button class="btn danger" data-act="pin-off">Turn off</button></div>`
     : `<p class="sub">Protect the app with a number passcode. Your data file is then encrypted, and so are your exports. If you forget the passcode, nobody can open the data, so keep an exported backup and remember the passcode.</p>
       <div class="btns"><button class="btn" data-act="pin-on">Turn on passcode</button></div>`}
@@ -5698,6 +5712,14 @@ async function stockHistory1(sym, rg, iv) {
     const rows = []; ts.forEach((t, i) => { if (cl[i] > 0) rows.push(['S:' + sym, new Date(t * 1000).toISOString().slice(0, 10), cl[i] * k, iv === '1d' ? 'Yahoo Finance (daily)' : 'Yahoo Finance (weekly)']); });
     if (rows.length) bulk('INSERT OR IGNORE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', rows); return rows.length; } catch (e) { return 0; }
 }
+/* 1.50: the whole history, monthly closes (for 10 years, 20 years and Max), fetched once when first asked for */
+const LONG_TRIED = new Set();
+async function longHistory(sym) {
+  if (LONG_TRIED.has(sym) || sym.startsWith('XA') && isMetal(sym)) return 0; LONG_TRIED.add(sym);
+  if (q('SELECT COUNT(*) n FROM price_history WHERE symbol=? AND date<?', ['S:' + sym, dstr(dnum(today()) - 2200)])[0].n >= 3) return 0;
+  const n = await stockHistory1(sym, 'max', '1mo'); if (n) save('auto'); return n;
+}
+const LONG_RANGES = ['10Y', '20Y', 'Max'];
 async function updateStocks(now) {
   const syms = q("SELECT DISTINCT symbol FROM investments WHERE symbol IS NOT NULL AND symbol<>''").map(r => r.symbol); let n = 0;
   for (const w of watchList()) if (!syms.includes(w.s)) syms.push(w.s);   /* 1.49: the watchlist on the Prices page */
@@ -6003,7 +6025,7 @@ async function fetchLogo(sym, force) {
 }
 
 /* ---- 1.44: price history of a stock, ETF or fund, with your average cost ---- */
-const IRANGES = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827], ['All', 0]];
+const IRANGES = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827], ['10Y', 3653], ['20Y', 7305], ['Max', 0]];
 function invChart(i, s2) {
   if (!i.symbol) return '';
   const rg = IRANGES.find(r => r[0] === state.irange) || IRANGES[2], from = rg[1] ? dstr(dnum(today()) - rg[1]) : '0000';
@@ -6020,9 +6042,9 @@ function invChart(i, s2) {
   const two = pts.some(p => p[2] != null);
   return `<h2 class="sect">Price history</h2><div class="card">${chips}
     ${lineChart('inv' + i.id, pts, two, s2.c, rg[1] && rg[1] <= 183, ['Price', 'Your average cost'], { dec: 2 })}
-    <div class="ie3" style="margin-top:6px"><div class="stat"><div class="k">${rg[0] === 'All' ? 'Since the first price' : 'Over ' + rg[0]}</div><div class="v ${signCls(ch)}">${pct(ch)}</div></div>
+    <div class="ie3" style="margin-top:6px"><div class="stat"><div class="k">${rg[0] === 'Max' ? 'Since the first price' : 'Over ' + rg[0]}</div><div class="v ${signCls(ch)}">${pct(ch)}</div></div>
       <div class="stat"><div class="k">High</div><div class="v">${money(hi, s2.c)}</div></div><div class="stat"><div class="k">Low</div><div class="v">${money(lo, s2.c)}</div></div></div>
-    <p class="sub" style="margin-bottom:0">Weekly closing prices, daily for the last year. ${two ? 'The second line is what you paid on average while you held it: above it you are up, below it down.' : ''}</p></div>`;
+    <p class="sub" style="margin-bottom:0">Daily closing prices for the last year, weekly for five years, monthly before that. ${two ? 'The second line is what you paid on average while you held it: above it you are up, below it down.' : ''}</p></div>`;
 }
 
 /* ---------------- 1.45: Practice with play money ----------------
@@ -6113,6 +6135,7 @@ function renderPlay() {
     if (all.length > 1) { const b0 = all[0], w0 = all[all.length - 1];
       h += `<div class="card"><div class="rows"><div class="row"><span class="k">Best choice</span><span class="v ${signCls(b0.g)}">${esc(isMetal(b0.p.sym) ? b0.p.name : b0.p.sym)} · ${pct(b0.r)} (${sgnW(b0.g, H)})</span></div>
         <div class="row"><span class="k">Weakest choice</span><span class="v ${signCls(w0.g)}">${esc(isMetal(w0.p.sym) ? w0.p.name : w0.p.sym)} · ${pct(w0.r)} (${sgnW(w0.g, H)})</span></div></div></div>`; } }
+  h += watchHtml(true);   /* 1.50: real prices to look at before buying */
   h += `<h2 class="sect" data-ftot="${esc(whole(now.v - s.cash, H))}">What you hold</h2><div class="card">${held.length ? `<div class="txns" style="margin-top:0">${held.map(p => { const g = p.value != null ? p.value - p.cost : null;
     return `<div class="txn" data-play="${esc(p.sym)}"><div class="txn-top"><span class="txn-date">${isMetal(p.sym) ? 'metal' : p.name && p.name !== p.sym ? esc(p.sym) : ''}</span><span class="txn-desc">${esc(p.name || p.sym)}</span></div>
       <div class="txn-body"><div class="sub">${fmtNum(p.qty)}${isMetal(p.sym) ? ' oz' : ''} × ${p.price != null ? money(p.price, p.cur || H) : '—'}</div><div class="r"><div class="strongv">${p.value != null ? money(p.value, H, { dec: 0 }) : '—'}</div><div class="sub ${signCls(g)}">${g != null && p.cost ? pct(g / p.cost) : ''}</div></div></div></div>`; }).join('')}</div>` : '<p class="sub">Nothing yet.</p>'}
@@ -6134,18 +6157,19 @@ function playChart(c, trs) {
   return lineChart('play', pts, pts.some(p => p[2] != null), home(), span <= 183, ['Your choices', 'All in ' + c.bench], { dec: 0 });
 }
 /* 1.48: a look at the price before you buy, and on each holding (only the one you look at is loaded) */
-const PLOOK = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827]];
+const PLOOK = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827], ['10Y', 3653], ['20Y', 7305], ['Max', 0]];
 async function playLook(box, sym, rg) {
   const w = box.querySelector('.plook'); if (!w) return; rg = rg || w.dataset.rg || '1Y'; w.dataset.rg = rg; w.dataset.sym = sym;
-  const key = pkey(sym), from = dstr(dnum(today()) - PLOOK.find(x => x[0] === rg)[1]);
+  const days = PLOOK.find(x => x[0] === rg)[1], key = pkey(sym), from = days ? dstr(dnum(today()) - days) : '0000';
   if (!isMetal(sym) && q('SELECT COUNT(*) n FROM price_history WHERE symbol=? AND date<?', [key, dstr(dnum(today()) - 300)])[0].n < 5) {
     w.innerHTML = '<p class="sub">Getting the price history…</p>'; await stockHistory(sym); if (w.dataset.sym !== sym) return; }
+  if (!isMetal(sym) && LONG_RANGES.includes(rg) && !LONG_TRIED.has(sym)) { w.innerHTML = '<p class="sub">Getting the long price history…</p>'; await longHistory(sym); if (w.dataset.sym !== sym || w.dataset.rg !== rg) return; }
   const h = q('SELECT date, price FROM price_history WHERE symbol=? AND date>=? AND date<? ORDER BY date', [key, from, today()]), live = playPx(sym); if (live) h.push({ date: today(), price: live.price });
   const chips = `<div class="segs fcsegs small">${PLOOK.map(x => `<button type="button" class="seg${x[0] === rg ? ' on' : ''}" data-plook="${x[0]}">${x[0]}</button>`).join('')}</div>`;
   if (h.length < 2) { w.innerHTML = chips + '<p class="sub">No price history to show yet (needs a connection).</p>'; return; }
   const cur = isMetal(sym) ? 'USD' : ((q('SELECT currency FROM prices WHERE symbol=?', [key])[0] || {}).currency || home()), v = h.map(r => r.price), ch = v[v.length - 1] / v[0] - 1;
-  w.innerHTML = `<div class="plookh"><b>Its price: ${money(v[v.length - 1], cur)}${isMetal(sym) ? ' /oz' : ''}</b><span class="${signCls(ch)}">${pct(ch)} over this time</span></div>${chips}
-    ${lineChart('plook', h.map(r => [r.date, r.price]), false, cur, rg !== '5Y', ['Price'])}<p class="sub" style="margin:2px 0 0">High ${money(Math.max(...v), cur)} · low ${money(Math.min(...v), cur)}</p>`;
+  w.innerHTML = `<div class="plookh"><b>Its price: ${money(v[v.length - 1], cur)}${isMetal(sym) ? ' /oz' : ''}</b><span class="${signCls(ch)}">${pct(ch)} ${rg === 'Max' ? 'since ' + fmtDate(h[0].date) : 'over ' + rg}</span></div>${chips}
+    ${lineChart('plook', h.map(r => [r.date, r.price]), false, cur, ['1M', '6M', '1Y'].includes(rg), ['Price'])}<p class="sub" style="margin:2px 0 0">High ${money(Math.max(...v), cur)} · low ${money(Math.min(...v), cur)}</p>`;
   bindChart(w);
 }
 function playSetup() {

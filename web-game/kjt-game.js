@@ -5,7 +5,7 @@
    All words shown to visitors are in KJTG_TEXT below, ready to translate. */
 (function () {
   'use strict';
-  const VERSION = '1.48';
+  const VERSION = '1.50';
   const T = window.KJTG_TEXT = Object.assign({
     title: 'Practice World', sub: 'Play money: nothing here is real money',
     introH: 'Try yourself with play money', intro: 'See how you would do as an investor, without risking a cent. Buy and sell real stocks, ETFs and funds, and gold and silver, at their real prices, pay realistic fees, and watch how your choices do over the weeks and months.',
@@ -36,7 +36,9 @@
     buyBtn: 'Buy', sellBtn: 'Sell', sellH: 'Sell {s} (play money)', howManySell: 'How many{u} (you hold {n})', gain: 'gain', loss: 'loss',
     noCash: 'Not enough play cash for that.', noHold: 'You did not hold that many on {d}.', takeBack: 'Take back this trade: {k} {n} {s} on {d}?', laterFirst: 'Take back the later sales of it first.',
     bought: 'Bought', sold: 'Sold', youHold: 'You hold', priceNow: 'Price now', value: 'Value', cost: 'What it cost (average, with fees)', fromSales: 'From sales',
-    buyMoreBtn: '+ Buy more', lookH: 'Its price', lookAll: 'All', lookChg: '{p} over this time', lookHi: 'high {h} · low {l}', lookNo: 'No price history to show.', yes: 'Yes', no: 'No', metals: { gold: 'Gold', silver: 'Silver', platinum: 'Platinum', palladium: 'Palladium' },
+    buyMoreBtn: '+ Buy more', watchH: '📈 Market watch', watchSub: 'real prices', watchHint: 'Small line: the last year. Tap one for its full chart, then buy it with play money if you like.',
+    watchEmpty: 'Follow any stock, ETF, fund or market here, to see how it does before you buy it.', watchAdd: '+ Add a stock, ETF or fund', markets: 'Markets:', watchStop: 'Stop watching',
+    buyPlay: '🎮 Buy with play money', addWatchH: 'Add to Market watch', index: 'index', lookH: 'Its price', lookAll: 'All', lookChg: '{p} over this time', lookHi: 'high {h} · low {l}', lookNo: 'No price history to show.', yes: 'Yes', no: 'No', metals: { gold: 'Gold', silver: 'Silver', platinum: 'Platinum', palladium: 'Palladium' },
     verse: '“He that is faithful in that which is least is faithful also in much.” Luke 16:10', checkCheck: 'Check the amount and the day.', badCash: 'How much play money to start with?', badFees: 'Check the fees.', badBench: 'Which index fund to compare with?'
   }, window.KJTG_TEXT || {});
   const fill = (s, o) => s.replace(/\{(\w+)\}/g, (m, k) => o[k] != null ? o[k] : m);
@@ -57,7 +59,7 @@
   const dnum = s => Math.round(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5), dstr = n => new Date(n * 864e5).toISOString().slice(0, 10);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const lang = document.documentElement.lang || 'en';
-  const money = (v, c) => { c = c || G.home; try { return new Intl.NumberFormat(lang, { style: 'currency', currency: c, currencyDisplay: c === G.home ? 'narrowSymbol' : 'code', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v); } catch (e) { return (c || '') + ' ' + (+v).toFixed(2); } };
+  const money = (v, c) => { const hm = G ? G.home : 'USD'; c = c || hm; try { return new Intl.NumberFormat(lang, { style: 'currency', currency: c, currencyDisplay: c === hm ? 'narrowSymbol' : 'code', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v); } catch (e) { return (c || '') + ' ' + (+v).toFixed(2); } };
   const sgn = (v, c) => (v >= 0 ? '+' : '−') + money(Math.abs(v), c);
   const pct = v => v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(1) + '%';
   const cls = v => v == null ? '' : v > 0.00001 ? 'up' : v < -0.00001 ? 'down' : '';
@@ -70,12 +72,12 @@
     const u = API + (API.includes('?') ? '&' : '?') + new URLSearchParams(params);
     const r = await fetch(u, { credentials: 'omit' }); if (!r.ok) throw new Error('http ' + r.status); return r.json();
   }
-  async function history(sym, long) {   /* daily for a year, weekly for five years */
-    const t = Date.now(); if (P.t[sym + (long ? 'L' : '')] && t - P.t[sym + (long ? 'L' : '')] < (long ? 6 : 0.25) * 3600e3) return true;
-    try { const j = await api({ type: 'chart', symbol: sym, range: long ? '5y' : '1y', interval: long ? '1wk' : '1d' }), r = j.chart.result[0], q = r.indicators.quote[0];
+  async function history(sym, long) {   /* daily for a year, weekly for five years ('max': monthly, the whole history) */
+    const tk = sym + (long === 'max' ? 'M' : long ? 'L' : ''), t = Date.now(); if (P.t[tk] && t - P.t[tk] < (long === 'max' ? 72 : long ? 6 : 0.25) * 3600e3) return true;
+    try { const j = await api({ type: 'chart', symbol: sym, range: long === 'max' ? 'max' : long ? '5y' : '1y', interval: long === 'max' ? '1mo' : long ? '1wk' : '1d' }), r = j.chart.result[0], q = r.indicators.quote[0];
       const m = new Map(P.h[sym] || []); r.timestamp.forEach((ts, i) => { const v = q.close[i]; if (v != null) m.set(new Date((ts + (r.meta.gmtoffset || 0)) * 1000).toISOString().slice(0, 10), v); });
       if (r.meta.regularMarketPrice) m.set(today(), r.meta.regularMarketPrice);
-      P.h[sym] = [...m.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1); P.c[sym] = isMetal(sym) ? 'USD' : r.meta.currency; P.t[sym + (long ? 'L' : '')] = t; storeP(); return true;
+      P.h[sym] = [...m.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1); P.c[sym] = isMetal(sym) ? 'USD' : r.meta.currency; P.t[tk] = t; storeP(); return true;
     } catch (e) { return false; }
   }
   const fresh = async sym => { const a = await history(sym, false); if (!P.t[sym + 'L']) await history(sym, true); return a; };
@@ -111,18 +113,56 @@
   function bench(d) { const b = began(), p0 = px(G.bench, b), p1 = px(G.bench, d); if (!p0 || !p1) return null; const f0 = fx(p0.cur, b), f1 = fx(p1.cur || p0.cur, d); if (!f0 || !f1) return null;
     return (G.cash - G.fee) / (p0.price * f0) * p1.price * f1; }
 
+  /* ---------- Market watch: real prices to look at before buying (kept in this browser) ---------- */
+  const WKEY = 'kjtPracticeWatch', QUICK = [['^GSPC', 'S&P 500 (US)'], ['^GSPTSE', 'Toronto (TSX)'], ['^IXIC', 'Nasdaq'], ['^DJI', 'Dow Jones']];
+  let WL = load(WKEY) || []; const saveW = () => { try { localStorage.setItem(WKEY, JSON.stringify(WL)); } catch (e) {} };
+  function spark(sym) { const from = dstr(dnum(today()) - 366), v = (P.h[sym] || []).filter(x => x[0] >= from).map(x => x[1]); if (v.length < 5) return '<span class="kjtg-spark"></span>';
+    const st = Math.max(1, Math.floor(v.length / 80)), u = v.filter((x, i) => i % st === 0 || i === v.length - 1), lo = Math.min(...u), hi = Math.max(...u);
+    const pts = u.map((x, i) => (i * 100 / (u.length - 1)).toFixed(1) + ',' + (28 - (hi > lo ? (x - lo) / (hi - lo) : .5) * 26).toFixed(1)).join(' ');
+    return `<span class="kjtg-spark ${u[u.length - 1] >= u[0] ? 'up' : 'down'}"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><polyline points="${pts}"/></svg></span>`; }
+  function watchHtml() {
+    const rows = WL.map(w => { const h = P.h[w.s] || [], last = h[h.length - 1], prev = h[h.length - 2], ch = last && prev ? last[1] / prev[1] - 1 : null, idx = w.s.startsWith('^');
+      return `<button class="kjtg-row kjtg-wrow" data-watch="${esc(w.s)}"><span class="kjtg-wsym">${esc(w.s.replace(/^\^/, ''))}</span><span class="kjtg-l"><b>${esc(w.n || w.s)}</b><small>${idx ? esc(T.index) : esc(w.t || '')}</small></span>${spark(w.s)}
+        <span class="kjtg-r"><b>${last ? (idx ? fmtN(+last[1].toFixed(2)) : money(last[1], P.c[w.s])) : '—'}</b><small class="${cls(ch)}">${ch != null ? (ch > 0 ? '▲' : ch < 0 ? '▼' : '') + Math.abs(ch * 100).toFixed(2) + '%' : ''}</small></span><span class="kjtg-go">›</span></button>`; }).join('');
+    const quick = QUICK.filter(x => !WL.some(w => w.s === x[0]));
+    return `<h2 class="kjtg-h">${esc(T.watchH)} <small>${esc(T.watchSub)}</small></h2><div class="kjtg-card">${WL.length ? `<p class="kjtg-sub" style="margin-top:0">${esc(T.watchHint)}</p>${rows}` : `<p class="kjtg-sub" style="margin-top:0">${esc(T.watchEmpty)}</p>`}
+      <div class="kjtg-btns"><button class="kjtg-btn light" data-a="wadd">${esc(T.watchAdd)}</button></div>${quick.length ? `<p class="kjtg-sub">${esc(T.markets)}</p><div class="kjtg-segs">${quick.map(x => `<button data-wq="${esc(x[0])}|${esc(x[1])}">+ ${esc(x[1])}</button>`).join('')}</div>` : ''}</div>`;
+  }
+  async function watchPut(sym, name, type) { if (WL.some(w => w.s === sym)) return; WL.push({ s: sym, n: name, t: type }); saveW(); render(); if (await fresh(sym)) render(); }
+  function watchAdd() {
+    open(`<h2>${esc(T.addWatchH)}</h2><label class="kjtg-f"><span>${esc(T.find)}</span><div class="kjtg-srow"><input name="find" autocomplete="off" placeholder="${esc(T.findPh)}"><button class="kjtg-btn light" data-f="find" type="button">${esc(T.search)}</button></div></label><div class="kjtg-res"></div>
+      <div class="kjtg-btns"><button class="kjtg-btn light" data-f="cancel">${esc(T.close)}</button></div>`, box => {
+      const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const res = box.querySelector('.kjtg-res'); res.innerHTML = `<p>${esc(T.searching)}</p>`;
+        let r; try { const j = await api({ type: 'search', q: v }); r = (j.quotes || []).filter(x => x.symbol && ['EQUITY', 'ETF', 'MUTUALFUND', 'INDEX'].includes(x.quoteType)).slice(0, 8); } catch (e) { res.innerHTML = `<p class="kjtg-warn">${esc(T.noConn)}</p>`; return; }
+        res.innerHTML = r.length ? r.map((x, k) => `<button type="button" class="kjtg-row" data-k="${k}"><span class="kjtg-l"><b>${esc(x.symbol)}</b><small>${esc(x.longname || x.shortname || '')}</small></span><span class="kjtg-r"><small>${esc(x.typeDisp || x.quoteType)} · ${esc(x.exchDisp || x.exchange || '')}</small></span></button>`).join('') : `<p>${esc(T.notFound)}</p>`;
+        res.querySelectorAll('[data-k]').forEach(bn => bn.onclick = () => { const x = r[+bn.dataset.k]; closeSheet(); watchPut(x.symbol, x.longname || x.shortname || x.symbol, x.typeDisp || x.quoteType); }); };
+      box.querySelector('[name=find]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
+      box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') closeSheet(); else if (f === 'find') find(); };
+    });
+  }
+  function watchSheet(sym) {
+    const w = WL.find(x => x.s === sym); if (!w) return;
+    open(`<h2>${esc(w.n || sym)}</h2><p class="kjtg-sub">${esc(sym)}${w.t ? ' · ' + esc(w.t) : ''}</p><div class="kjtg-look"></div>
+      <div class="kjtg-btns">${sym.startsWith('^') ? '' : `<button class="kjtg-btn" data-f="buy">${esc(T.buyPlay)}</button>`}<button class="kjtg-btn light" data-f="del">${esc(T.watchStop)}</button></div>
+      <div class="kjtg-btns"><button class="kjtg-btn light" data-f="x">${esc(T.close)}</button></div>`, box => {
+      look(box, sym);
+      box.onclick = e => { if (e.target.dataset.rg) return look(box, sym, e.target.dataset.rg); const f = e.target.dataset.f; if (!f) return; closeSheet();
+        if (f === 'del') { WL = WL.filter(x => x.s !== sym); saveW(); render(); } else if (f === 'buy') { if (!G) setup(); else buy(sym, w.n); } };
+    });
+  }
+
   /* ---------- screens ---------- */
   const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
   const banner = big => `<div class="kjtg-banner${big ? ' big' : ''}"><div><span class="kjtg-bt">🎮 ${esc(T.title)}</span><small>${esc(T.sub)}</small></div><button class="kjtg-sound" data-a="sound">${snd() ? T.soundOn : T.soundOff}</button></div>`;
   function render() {
     if (!G) { root.innerHTML = `<div class="kjtg-page">${banner(true)}<div class="kjtg-card"><h3>🎯 ${esc(T.introH)}</h3><p>${esc(T.intro)}</p><ul>${T.pts.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-      <button class="kjtg-btn wide" data-a="setup">${T.tryLuck}</button><p class="kjtg-verse">${esc(T.verse)}</p></div></div>`; return; }
+      <button class="kjtg-btn wide" data-a="setup">${T.tryLuck}</button><p class="kjtg-verse">${esc(T.verse)}</p></div>${watchHtml()}</div>`; return; }
     const trs = trades(), now = valueOn(trs), s = now.s, gain = now.v - G.cash, bv = bench(), b = began();
     const held = Object.values(s.pos).filter(p => p.qty > 0).sort((x, y) => (y.value || 0) - (x.value || 0));
     let h = `<div class="kjtg-page">${banner(false)}<div class="kjtg-card kjtg-sum"><div class="kjtg-k">${esc(T.portfolio)}</div><div class="kjtg-big">${money(now.v)}</div>
       <div class="kjtg-sub">${fill(esc(T.started), { cash: money(G.cash), date: fmtD(b) })}</div>
       <div class="kjtg-stats"><div><span>${esc(T.cash)}</span><b>${money(s.cash)}</b></div><div><span>${esc(T.upDown)}</span><b class="${cls(gain)}">${sgn(gain)}</b></div><div><span>${esc(T.change)}</span><b class="${cls(gain)}">${pct(gain / G.cash)}</b></div></div>
-      <p>${trs.length ? fill(T.ifReal, { updown: gain >= 0 ? T.up : T.down, amt: money(Math.abs(gain)), fees: money(s.fees) }) : T.nothingYet}</p>${now.missing ? `<p class="kjtg-warn">${esc(T.missing)}</p>` : ''}</div>`;
+      <p>${trs.length ? fill(T.ifReal, { updown: gain >= 0 ? T.up : T.down, amt: money(Math.abs(gain)), fees: money(s.fees) }) : T.nothingYet}</p>${now.missing ? `<p class="kjtg-warn">${esc(T.missing)}</p>` : ''}</div>` + watchHtml();
     if (trs.length) { const bp = bv != null ? bv / G.cash - 1 : null, yp = gain / G.cash, d = bp != null ? yp - bp : null;
       h += `<h2 class="kjtg-h">${esc(T.compare)}</h2><div class="kjtg-card"><div class="kjtg-stats"><div><span>${esc(T.yours)}</span><b class="${cls(yp)}">${pct(yp)}</b><small>${money(now.v)}</small></div>
         <div><span>${esc(fill(T.allIn, { sym: G.bench }))}</span><b class="${cls(bp)}">${pct(bp)}</b><small>${bv != null ? money(bv) : '—'}</small></div>
@@ -167,11 +207,12 @@
   }
 
   /* ---------- a look at the price before you buy (only the one you are looking at is loaded) ---------- */
-  const LOOK = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827]];
+  const LOOK = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827], ['10Y', 3653], ['20Y', 7305], ['Max', 0]];
   async function look(box, sym, rg) {
     const w = box.querySelector('.kjtg-look'); if (!w) return; rg = rg || w.dataset.rg || '1Y'; w.dataset.rg = rg; w.dataset.sym = sym;
     if (!P.h[sym] || !P.t[sym + 'L']) { w.innerHTML = `<p class="kjtg-sub">${esc(T.getting)}</p>`; await fresh(sym); await history(sym, true); if (w.dataset.sym !== sym) return; }
-    const days = LOOK.find(x => x[0] === rg)[1], from = dstr(dnum(today()) - days), h = (P.h[sym] || []).filter(x => x[0] >= from);
+    if (['10Y', '20Y', 'Max'].includes(rg) && !P.t[sym + 'M']) { w.innerHTML = `<p class="kjtg-sub">${esc(T.getting)}</p>`; await history(sym, 'max'); if (w.dataset.sym !== sym || w.dataset.rg !== rg) return; }
+    const days = LOOK.find(x => x[0] === rg)[1], from = days ? dstr(dnum(today()) - days) : '0000', h = (P.h[sym] || []).filter(x => x[0] >= from);
     const chips = `<div class="kjtg-segs">${LOOK.map(x => `<button type="button" data-rg="${x[0]}"${x[0] === rg ? ' class="on"' : ''}>${x[0]}</button>`).join('')}</div>`;
     if (h.length < 2) { w.innerHTML = chips + `<p class="kjtg-sub">${esc(T.lookNo)}</p>`; return; }
     const cur = P.c[sym], v = h.map(x => x[1]), lo0 = Math.min(...v), hi0 = Math.max(...v), ch = v[v.length - 1] / v[0] - 1, pad = (hi0 - lo0) * 0.08 || 1, lo = lo0 - pad, hi = hi0 + pad;
@@ -218,8 +259,8 @@
         store(); closeSheet(); render(); musicStart(); refresh(); };
     });
   }
-  function buy(sym0) {
-    let pick = sym0 ? { symbol: sym0, name: (G.trades.find(t => t.symbol === sym0) || {}).name || sym0 } : null, plan = null, by = 'amt';
+  function buy(sym0, name0) {
+    let pick = sym0 ? { symbol: sym0, name: (G.trades.find(t => t.symbol === sym0) || {}).name || name0 || sym0 } : null, plan = null, by = 'amt';
     const cashNow = sim(trades()).cash, b = began(), unit = () => pick && isMetal(pick.symbol) ? T.ounces : T.shares;
     open(`<h2>${sym0 ? esc(fill(T.buyMore, { s: isMetal(sym0) ? metalName(sym0) : sym0 })) : esc(T.buyH)}</h2>
       ${sym0 ? '' : `<label class="kjtg-f"><span>${esc(T.find)}</span><div class="kjtg-srow"><input name="find" autocomplete="off" placeholder="${esc(T.findPh)}"><button class="kjtg-btn light" data-f="find" type="button">${esc(T.search)}</button></div></label><div class="kjtg-res"></div>
@@ -309,13 +350,15 @@
   }
   let refreshing = false;
   async function refresh() {   /* today's prices for everything held, the index and the exchange rates */
-    if (!G || refreshing) return; refreshing = true; const syms = [...new Set([G.bench, ...G.trades.map(t => t.symbol)])]; let ok = false;
+    if (refreshing) return; refreshing = true; const syms = [...new Set(G ? [G.bench, ...G.trades.map(t => t.symbol), ...WL.map(w => w.s)] : WL.map(w => w.s))]; let ok = false;
     for (const s of syms) ok = (await fresh(s)) || ok;
-    for (const c of new Set(syms.map(s => P.c[s]).filter(c => c && c !== G.home))) await fresh(fxSym(c));
-    if (began() < dstr(dnum(today()) - 360)) for (const s of syms) await history(s, true);
+    if (G) { for (const c of new Set(syms.map(s => P.c[s]).filter(c => c && c !== G.home))) await fresh(fxSym(c));
+      if (began() < dstr(dnum(today()) - 360)) for (const s of syms) await history(s, true); }
     refreshing = false; if (ok) render();
   }
   root.addEventListener('click', e => { const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.watch) return watchSheet(t.dataset.watch); if (t.dataset.a === 'wadd') return watchAdd();
+    if (t.dataset.wq) { const [sy, nm] = t.dataset.wq.split('|'); return watchPut(sy, nm, 'Index'); }
     if (t.dataset.a === 'setup') setup(); else if (t.dataset.a === 'buy') buy(); else if (t.dataset.hold) holding(t.dataset.hold); else if (t.dataset.tr) takeBack(+t.dataset.tr);
     else if (t.dataset.a === 'sound') { try { localStorage.setItem('kjtPracticeSound', snd() ? '0' : '1'); } catch (e) {} if (snd()) musicStart(); else musicStop(); t.textContent = snd() ? T.soundOn : T.soundOff; } });
 

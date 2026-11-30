@@ -1,4 +1,4 @@
-/* KJT Finance - themes: KJT purple (default), Navy & Gold, Ledger, Sepia; each light or dark (data-mode) */
+/* KJT Finance - themes: KJT purple (default), Navy & Gold, Ledger, Sepia, and (1.50) Eye comfort, Dim, High contrast, Byzantine, Burgundy, Midnight, Graphite, Arctic, Trader; each light or dark (data-mode) */
 :root {
   --bg: #f5f1ec; --card: #ffffff; --ink: #1c1420; --muted: #5a4f5c; --line: #e2d8de; --soft: #f1e8ef;
   --brand: #5b1f61; --brand-ink: #ffffff; --head: #3e093f; --head-ink: #f8ecd0; --cream: #f3e2b8;
@@ -31,6 +31,52 @@
   --brand: #7a5230; --brand-ink: #fffaf0; --head: #6b4a2b; --head-ink: #fbf1d8; --shadow: none; }
 :root[data-palette="sepia"][data-mode="dark"] { --bg: #1a1510; --card: #231c14; --ink: #ecdec2; --muted: #b9a98b; --line: #3d3223; --soft: #2d2419;
   --brand: #ddb57c; --brand-ink: #20180f; --head: #2a2016; --head-ink: #ecd8ac; }
+/* ---- 1.50: more themes ---- */
+/* Eye comfort: soft sage paper, dark green-grey ink, no pure white or black (less glare for long sessions) */
+:root[data-palette="sage"] { --bg: #e9efe4; --card: #f4f7f0; --ink: #26332b; --muted: #55635a; --line: #cfdac8; --soft: #e1e9da;
+  --brand: #3f6b4f; --brand-ink: #f4f7f0; --head: #3d5a47; --head-ink: #eef3e8; --shadow: none; --up: #2f6b3f; --down: #a2432f; }
+:root[data-palette="sage"][data-mode="dark"] { --bg: #18201b; --card: #1f2923; --ink: #d9e3d8; --muted: #a3b2a6; --line: #34433a; --soft: #26322b;
+  --brand: #9cc7a7; --brand-ink: #18201b; --head: #1c2620; --head-ink: #cfe2cf; --up: #8fd0a1; --down: #e39a86; }
+/* Dim: warm, low-contrast night reading; amber light instead of blue */
+:root[data-palette="dim"] { --bg: #ece4d8; --card: #f3ece1; --ink: #3b332a; --muted: #6e6253; --line: #dbcfbd; --soft: #e6dccd;
+  --brand: #8a5a1f; --brand-ink: #fbf4e8; --head: #4a3b2a; --head-ink: #f1dfbf; --shadow: none; }
+:root[data-palette="dim"][data-mode="dark"] { --bg: #1b1814; --card: #23201b; --ink: #d8ccb8; --muted: #a29680; --line: #38322a; --soft: #2b2720;
+  --brand: #d9a75c; --brand-ink: #1b1814; --head: #201c17; --head-ink: #e0bd84; --up: #b5c77d; --down: #e0957a; --c1: #c9a35a; --c2: #8fb0a0; }
+/* High contrast: the easiest to read in sunlight or with weak eyes */
+:root[data-palette="contrast"] { --bg: #ffffff; --card: #ffffff; --ink: #000000; --muted: #2b2b2b; --line: #000000; --soft: #f0f0f0;
+  --brand: #0038a8; --brand-ink: #ffffff; --head: #000000; --head-ink: #ffe600; --up: #006b1f; --down: #c00000; --shadow: none; }
+:root[data-palette="contrast"][data-mode="dark"] { --bg: #000000; --card: #000000; --ink: #ffffff; --muted: #e6e6e6; --line: #ffffff; --soft: #1c1c1c;
+  --brand: #ffe600; --brand-ink: #000000; --head: #000000; --head-ink: #ffe600; --up: #5dff8a; --down: #ff6b6b; }
+/* Byzantine: deep icon blue, gold leaf and ivory */
+:root[data-palette="byzantine"] { --bg: #f6f1e4; --card: #fffdf6; --ink: #14203a; --muted: #4d5770; --line: #e4dcc4; --soft: #efe8d3;
+  --brand: #1d3a78; --brand-ink: #fff8e6; --head: #13285a; --head-bg: linear-gradient(100deg, #0f2150, #1d3a78 60%, #8a6a1c); --head-ink: #f3d27c; --c2: #b8861b; }
+:root[data-palette="byzantine"][data-mode="dark"] { --bg: #0b1226; --card: #121b34; --ink: #f1ead6; --muted: #b6b3a4; --line: #27324f; --soft: #19233f;
+  --brand: #e7c15f; --brand-ink: #0b1226; --head: #0a1430; --head-bg: linear-gradient(100deg, #081029, #142a5c 65%, #5c4512); --head-ink: #f0cd6e; }
+/* Burgundy: deep church red and gold */
+:root[data-palette="burgundy"] { --bg: #f6efed; --card: #ffffff; --ink: #2a1316; --muted: #634a4d; --line: #e6d6d4; --soft: #f2e5e3;
+  --brand: #7d1d2c; --brand-ink: #fff6e8; --head: #5a1220; --head-bg: linear-gradient(100deg, #4a0d19, #7d1d2c); --head-ink: #f2d38a; }
+:root[data-palette="burgundy"][data-mode="dark"] { --bg: #150b0d; --card: #201215; --ink: #f4e9e7; --muted: #c3aeab; --line: #3d2529; --soft: #2a191c;
+  --brand: #eab866; --brand-ink: #1b0d10; --head: #1d0b10; --head-bg: linear-gradient(100deg, #1d0b10, #4a0d19); --head-ink: #eab866; }
+/* Midnight: modern and serious, deep slate with a cool cyan accent */
+:root[data-palette="midnight"] { --bg: #eef2f7; --card: #ffffff; --ink: #0f172a; --muted: #475569; --line: #dbe2ec; --soft: #e7edf5;
+  --brand: #0e7490; --brand-ink: #ffffff; --head: #0f172a; --head-bg: linear-gradient(100deg, #0b1222, #1e293b 70%, #0e4a5c); --head-ink: #a5f3fc; --c1: #0e7490; --c2: #7c3aed; }
+:root[data-palette="midnight"][data-mode="dark"] { --bg: #070b14; --card: #0f1626; --ink: #e2e8f0; --muted: #94a3b8; --line: #1f2a3d; --soft: #162035;
+  --brand: #22d3ee; --brand-ink: #04121a; --head: #070b14; --head-bg: linear-gradient(100deg, #070b14, #0f1d33 70%, #083344); --head-ink: #67e8f9; --c1: #22d3ee; --c2: #a78bfa; }
+/* Graphite: monochrome, like professional tools, with one electric-blue accent */
+:root[data-palette="graphite"] { --bg: #f2f2f3; --card: #ffffff; --ink: #18181b; --muted: #52525b; --line: #e0e0e3; --soft: #ebebed;
+  --brand: #2563eb; --brand-ink: #ffffff; --head: #18181b; --head-ink: #fafafa; --c1: #2563eb; --c2: #71717a; }
+:root[data-palette="graphite"][data-mode="dark"] { --bg: #0c0c0e; --card: #17171a; --ink: #f4f4f5; --muted: #a1a1aa; --line: #2a2a2f; --soft: #202024;
+  --brand: #60a5fa; --brand-ink: #0c0c0e; --head: #0c0c0e; --head-ink: #f4f4f5; --c1: #60a5fa; --c2: #a1a1aa; }
+/* Arctic: airy, clean white and ice blue */
+:root[data-palette="arctic"] { --bg: #f4f8fb; --card: #ffffff; --ink: #102030; --muted: #4f6273; --line: #dbe6ee; --soft: #e9f1f7;
+  --brand: #1769aa; --brand-ink: #ffffff; --head: #e3eef6; --head-bg: linear-gradient(100deg, #e9f3fa, #d4e6f3); --head-ink: #0f3557; --shadow: 0 2px 10px rgba(16, 60, 100, .07); }
+:root[data-palette="arctic"][data-mode="dark"] { --bg: #0b141c; --card: #111e29; --ink: #e6f0f7; --muted: #9db2c3; --line: #223443; --soft: #172735;
+  --brand: #6cc4ff; --brand-ink: #06121b; --head: #0d1923; --head-ink: #bfe5ff; }
+/* Trader: black terminal look, green and red like a market screen */
+:root[data-palette="trader"] { --bg: #eef1ef; --card: #ffffff; --ink: #0d1110; --muted: #4b5552; --line: #d9dfdc; --soft: #e6ebe8;
+  --brand: #0a8f4e; --brand-ink: #ffffff; --head: #0b0f0d; --head-ink: #39ff9c; --up: #087a40; --down: #c4202b; --c1: #0a8f4e; --c2: #e0a100; }
+:root[data-palette="trader"][data-mode="dark"] { --bg: #050706; --card: #0d1110; --ink: #e8f1ec; --muted: #8fa39a; --line: #1c2522; --soft: #131a17;
+  --brand: #39d98a; --brand-ink: #03110a; --head: #000000; --head-ink: #39ff9c; --up: #39d98a; --down: #ff5c66; --c1: #39d98a; --c2: #f5b700; }
 :root[data-size="large"] { font-size: 19px; }
 :root[data-size="larger"] { font-size: 21px; }
 
@@ -41,7 +87,7 @@ body { background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, -appl
 button, input, select, textarea { font: inherit; color: inherit; }
 
 /* top bar and tabs */
-header#top { display: flex; align-items: center; gap: 8px; padding: calc(10px + var(--safe-top)) 12px 10px; background: var(--head); color: var(--head-ink); }
+header#top { display: flex; align-items: center; gap: 8px; padding: calc(10px + var(--safe-top)) 12px 10px; background: var(--head-bg, var(--head)); color: var(--head-ink); }
 header#top h1 { flex: 1; margin: 0 4px; font-size: 1.15rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .iconbtn { background: none; border: 0; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: inherit; }
 .iconbtn[hidden] { display: none; }
@@ -169,7 +215,7 @@ svg.chart .dot2 { fill: var(--c2); stroke: var(--card); stroke-width: 2; }
 .tip { position: absolute; top: -4px; background: var(--ink); color: var(--bg); font-size: .8rem; padding: 5px 8px; border-radius: 8px; pointer-events: none; white-space: nowrap; transform: translateY(-100%); }
 
 /* lock screen */
-#lock { position: fixed; inset: 0; z-index: 50; background: var(--head); color: var(--head-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: calc(20px + var(--safe-top)) 20px calc(20px + var(--safe-bottom)); }
+#lock { position: fixed; inset: 0; z-index: 50; background: var(--head-bg, var(--head)); color: var(--head-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: calc(20px + var(--safe-top)) 20px calc(20px + var(--safe-bottom)); }
 #lock[hidden] { display: none; }
 #lock h2 { margin: 0; font-size: 1.2rem; font-weight: 650; text-align: center; }
 #lock .msg { min-height: 1.4em; font-size: .92rem; opacity: .9; text-align: center; }
@@ -889,3 +935,11 @@ body.playmode nav#tabs { background: #120f42; }
 .wrow { cursor: pointer; } .wsym { flex: none; min-width: 52px; padding: 4px 6px; border-radius: 8px; background: var(--soft); font-weight: 700; font-size: .78rem; text-align: center; margin-right: 10px; }
 .wrow .fn { flex: 1; min-width: 0; } .wrow .fn b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .convh { margin: 0 0 8px; font-size: 1rem; }
+.palg { margin: 10px 0 6px; font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.palg:first-child { margin-top: 0; }
+/* 1.50: watchlist lines and chevrons */
+.wspark { flex: 0 1 110px; width: 110px; height: 30px; margin: 0 10px; } .wspark svg { width: 100%; height: 100%; display: block; }
+.wspark polyline { fill: none; stroke: var(--up); stroke-width: 1.8; vector-effect: non-scaling-stroke; stroke-linejoin: round; } .wspark.down polyline { stroke: var(--down); }
+@media (max-width: 400px) { .wspark { width: 64px; flex-basis: 64px; margin: 0 6px; } }
+.wgo { flex: none; margin-left: 8px; font-size: 1.4rem; line-height: 1; color: var(--muted); }
+.wrow:hover { background: var(--soft); }
