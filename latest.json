@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.60",
+  "version": "1.61",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "09e87c76427c16c8aafe0623aca15022475f23dcd4b64546927f90b6dd5f52d7",
-  "notes": "Import from GnuCash, KMyMoney, HomeBank and YNAB; bank files in CAMT.053 and MT940; Excel and LibreOffice spreadsheets."
+  "sha256": "a3c1827daebec462cbde3716b8f898f570182d2d5608fec44657d408c859bfc8",
+  "notes": "Ready for Flathub. Nothing changes for this copy: it keeps updating itself."
  },
  "linux": {
-  "version": "1.60",
+  "version": "1.61",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Import from GnuCash, KMyMoney, HomeBank and YNAB; bank files in CAMT.053 and MT940; Excel and LibreOffice spreadsheets.",
+  "notes": "Ready for Flathub. Nothing changes for this copy: it keeps updating itself.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "1f54f1dc27175d218b9e65b2e36f3d7fdbff6f8a7b88f536cfc98626bf752d08"
+   "sha256": "3cb5259a776cd57aa903de892b439cd6a5e08416ab165c55385f7ef8cbae9b8e"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "d874702aafe4844a100b0d8b62acb5e28e5dc3a1e0bb0ae4194dbd165950d521"
+   "sha256": "370634bebb96d338740c592deb83a5d72af28f85618bba3dca059c32287399c4"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "eda203ed64adcd70cd666b529851f5cc8895251f91eb2d850324c7cc78410233"
+   "sha256": "7b70357f903602eb68d4b26aaca5a6fdbdb1d4c849473b1f1e80ec631ae2e6cb"
   }
  }
 }
