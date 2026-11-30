@@ -1,9 +1,9 @@
-/* KJT Finance 1.51 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.52 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.51';
+const APP_VERSION = '1.52';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -3135,7 +3135,7 @@ function renderMoney() {
   else if (state.msec === 'payees') h += payeesHtml();
   else if (state.msec === 'giving') h += givingPageHtml();
   else h += balBar(q('SELECT * FROM accounts ORDER BY name')) + remindersCard() + txListHtml();
-  view().innerHTML = h;
+  view().innerHTML = h; stickBalBar();
   const s = document.getElementById('tx-search'); if (s) { s.oninput = () => { state.txSearch = s.value; clearTimeout(s._t); s._t = setTimeout(() => { const pos = s.selectionStart; render(); const n = document.getElementById('tx-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 350); }; }
   const fa = document.getElementById('tx-acct'); if (fa) fa.onchange = () => { state.txAcct = fa.value; render(); };
   const fc = document.getElementById('tx-cat'); if (fc) fc.onchange = () => { state.txCat = fc.value; render(); };
@@ -3172,6 +3172,7 @@ function txListHtml() {
   const unsorted = q(`SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND date>=? AND date<=?${state.txAcct ? ' AND account_id=' + (+state.txAcct) : ''}`, [from, to])[0].n;
   const tops = C.rows.filter(c => !c.parent_id);
   const lookAt = [state.txCat ? (state.txCat === 'none' ? 'No category' : cats().label(+state.txCat)) : '', state.txAcct ? (q('SELECT name FROM accounts WHERE id=?', [+state.txAcct])[0] || {}).name : '', state.txSearch ? '“' + state.txSearch + '”' : ''].filter(Boolean).join(' · ');
+  TXSHOWN = { n: txs.length, inn, out, H };
   let h = `<h2 class="sect" data-ftot="${esc(sgnW(inn - out, home()))}">Transactions${lookAt ? ` <span class="sub">${state.txCat && state.txCat !== 'none' ? catIco(+state.txCat) : ''}${esc(lookAt)}</span>` : ''}</h2><div class="card">
     <div class="segs">${[['m', 'Month'], ['y', 'Year'], ['all', 'All']].map(([k, l]) => `<button class="seg${per === k ? ' on' : ''}" data-txper="${k}">${l}</button>`).join('')}</div>
     <div class="ysel">${prev ? `<button data-txm="${prev}" aria-label="Before">‹</button>` : '<span></span>'}<b>${label}</b>${next ? `<button data-txm="${next}" aria-label="After">›</button>` : '<span></span>'}</div>
@@ -3195,11 +3196,20 @@ function txListHtml() {
   }
   /* 1.51: the total of what is shown (after filters and search), at the foot of the list */
   const nT = txs.filter(t => t.kind === 'transfer').length;
+  TXSHOWN = { n: txs.length, inn, out, H };
   h += `</div><div class="txfoot"><div><b>${txs.length} transaction${txs.length === 1 ? '' : 's'}</b>${lookAt ? ` <span class="sub">· ${esc(lookAt)}</span>` : ''}${nT ? ` <span class="sub">· ${nT} transfer${nT > 1 ? 's' : ''} not counted</span>` : ''}</div>
     <div class="txfootn"><span>In <b class="up">${money(inn, H)}</b></span><span>Out <b class="down">${money(out, H)}</b></span><span>Total <b class="${signCls(inn - out)}">${inn - out >= 0 ? '+' : '−'}${money(Math.abs(inn - out), H)}</b></span></div></div>`;
   return h + `</div>`;
 }
 /* 1.51: balances at the top of Transactions: bank accounts and cash, and what is left on each card */
+let TXSHOWN = null;
+/* 1.52: the bar stays at the top while you scroll, with the total of the transactions shown first */
+function stickBalBar() {
+  const v = view(), bb = v.querySelector(':scope > .balbar'); if (!bb) { v.style.removeProperty('--stk'); return; }
+  if (TXSHOWN && state.msec === 'tx') { const T = TXSHOWN, net = T.inn - T.out;
+    bb.insertAdjacentHTML('afterbegin', `<div class="balchip shown" title="The transactions shown below (filters and search)"><span class="bn">${T.n} shown</span><b class="${signCls(net)}">${net >= 0 ? '+' : '−'}${money(Math.abs(net), T.H)}</b><span class="bl">in ${money(T.inn, T.H)} · out ${money(T.out, T.H)}</span></div>`); }
+  v.style.setProperty('--stk', bb.offsetHeight + 'px');
+}
 function balBar(accAll) {
   const H = home(), open = accAll.filter(acctOpen); if (!open.length) return '';
   const order = { chequing: 0, savings: 1, cash: 2, credit: 3 }, chips = open.slice().sort((a, b) => (order[a.type] ?? 4) - (order[b.type] ?? 4) || a.name.localeCompare(b.name)).map(a => {

@@ -25,6 +25,7 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.52" date="2026-11-30"><description><p>Transactions: the balances bar stays at the top while you scroll, and starts with the total of the transactions shown.</p></description></release>
     <release version="1.51" date="2026-11-30"><description><p>Several databases with tabs. Giving in Cash flow (Give button, types of giving). What you owe on Overview. Overdrafts and lines of credit. Transactions: balances bar, total of what is shown, duplicate finder, right-click menu, bank mark. Loans with a fixed profit. Totals in headings, brighter headings, no rounding. Price sources page. Seven calculation differences fixed.</p></description></release>
     <release version="1.50" date="2026-11-30"><description><p>Thirteen themes (eye comfort, dim, high contrast, modern and church colours). Watchlist with one-year mini charts; charts up to 10 years, 20 years and the whole history. Market watch in the practice world. The Linux window remembers its size. Lock after 30 seconds or 2 minutes.</p></description></release>
     <release version="1.49" date="2026-11-30"><description><p>Prices: stocks, ETFs, funds and markets to watch, with charts; favourite currencies inside the currency box. Accounts: each kind of account folds on its own.</p></description></release>
