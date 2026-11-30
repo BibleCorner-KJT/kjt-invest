@@ -58,3 +58,9 @@
 .kjtg-spark polyline { fill: none; stroke: var(--up); stroke-width: 1.8; vector-effect: non-scaling-stroke; } .kjtg-spark.down polyline { stroke: var(--down); }
 @media (max-width: 420px) { .kjtg-spark { width: 60px; flex-basis: 60px; } }
 .kjtg-go { flex: none; font-size: 1.4rem; color: var(--muted); }
+/* time machine */
+.kjtg .kjtg-tm { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 12px; padding: 12px 16px; border: 2px solid #7cc7ff; border-radius: 14px; background: linear-gradient(100deg, #123a6b, #2a2380); color: #fff; font: inherit; text-align: left; cursor: pointer; }
+.kjtg .kjtg-tm1 { font-size: 1.8rem; }
+.kjtg .kjtg-tm span:nth-child(2) { flex: 1; }
+.kjtg .kjtg-tm small { display: block; opacity: .9; font-size: .85rem; }
+.kjtg-tmres { margin-top: 10px; }

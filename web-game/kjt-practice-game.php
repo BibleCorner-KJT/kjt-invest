@@ -15,7 +15,7 @@
  */
 if (!defined('ABSPATH')) exit;
 
-define('KJT_GAME_VERSION', '1.50');
+define('KJT_GAME_VERSION', '1.57');
 
 add_shortcode('kjt_practice_game', function () {
 	$base = plugin_dir_url(__FILE__);

@@ -1,9 +1,9 @@
-/* KJT Finance 1.56 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.57 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.56';
+const APP_VERSION = '1.57';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -149,7 +149,12 @@ CREATE TABLE IF NOT EXISTS loans (id INTEGER PRIMARY KEY, person TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS loan_payments (id INTEGER PRIMARY KEY, loan_id INTEGER NOT NULL, date TEXT NOT NULL, principal REAL DEFAULT 0, interest REAL DEFAULT 0,
   account_id INTEGER, note TEXT);
 `;
+/* 1.57: alphabetical order that ignores emojis, symbols and accents at the start ("🏠 Rent" sorts under R) */
+const skey = v => String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^[^\p{L}\p{N}]+/u, '').toLowerCase();
+const abc = (a, b) => skey(a).localeCompare(skey(b), 'en', { sensitivity: 'base', numeric: true }) || String(a || '').localeCompare(String(b || ''));
+const ABC_DBS = new WeakSet();
 function q(sql, params) {
+  if (sql.includes('abc(') && !ABC_DBS.has(db)) { db.create_function('abc', v => skey(v)); ABC_DBS.add(db); }
   const st = db.prepare(sql); const out = [];
   try { if (params) st.bind(params); let cols = null;   /* 1.20: column names once, not once per row */
     while (st.step()) { if (!cols) cols = st.getColumnNames(); const v = st.get(), o = {}; for (let i = 0; i < cols.length; i++) o[cols[i]] = v[i]; out.push(o); } } finally { st.free(); }
@@ -228,6 +233,8 @@ function prepareDb() { BALC = {};
   run('CREATE INDEX IF NOT EXISTS tx_cat ON transactions(category_id)');
   /* 1.27: a transfer between two currencies keeps what actually arrived (e.g. 10,000 CAD -> 7,220 USD) */
   if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'to_amount')) run('ALTER TABLE transactions ADD COLUMN to_amount REAL');
+  /* 1.57: an old transaction added only for the detail (spending, categories): it does not change the account's balance */
+  if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'nobal')) run('ALTER TABLE transactions ADD COLUMN nobal INTEGER');
   /* 1.19: a credit card's expiry month (YYYY-MM) */
   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'expires')) run('ALTER TABLE accounts ADD COLUMN expires TEXT');
   /* 1.19: an account can be hidden (still counted) or closed */
@@ -760,14 +767,21 @@ let DBCUR = null;
 const dbList = () => Array.isArray(PREFS.dbs) ? PREFS.dbs : [];
 const dbFile = id => 'db-' + id + '.kjtdb';
 const dbName = id => id ? ((dbList().find(d => d.id === id) || {}).name || 'Database') : (PREFS.mainName || 'My finances');
+/* 1.57: tabs are the databases you have open; ✕ closes a tab (the database stays, open it again from Settings › Databases) */
+const dbOpenIds = () => { const ids = dbList().map(d => d.id); if (!Array.isArray(PREFS.dbOpen)) return ids; return PREFS.dbOpen.filter(x => ids.includes(x)); };
+async function dbTabClose(id) {
+  PREFS.dbOpen = dbOpenIds().filter(x => x !== id); await savePrefs();
+  if (DBCUR === id) await switchDb(null); else dbTabsRender(); toast(`Closed “${dbName(id)}”. It is kept: open it again from Settings › Databases.`);
+}
 function dbTabsRender() {
-  const n = document.getElementById('dbtabs'); if (!n) return; const L = dbList();
+  const n = document.getElementById('dbtabs'); if (!n) return; const O = dbOpenIds(), L = dbList().filter(d => O.includes(d.id));
   n.hidden = !L.length; document.body.classList.toggle('hasdbtabs', !!L.length); if (!L.length) { n.innerHTML = ''; return; }
-  n.innerHTML = [{ id: null }].concat(L).map(d => `<button class="dbt${(d.id || null) === DBCUR ? ' on' : ''}" data-db="${d.id || ''}" title="${esc(dbName(d.id))}">${d.id ? '' : '<span class="dbm">★</span>'}${esc(dbName(d.id))}</button>`).join('')
+  n.innerHTML = [{ id: null }].concat(L).map(d => `<span class="dbtw${(d.id || null) === DBCUR ? ' on' : ''}"><button class="dbt${(d.id || null) === DBCUR ? ' on' : ''}" data-db="${d.id || ''}" title="${esc(dbName(d.id) + ' · ' + (d.id ? dbFile(d.id) : 'portfolio.sqlite'))}">${d.id ? '' : '<span class="dbm">★</span>'}${esc(dbName(d.id))}</button>${d.id ? `<button class="dbx" data-dbclose="${d.id}" aria-label="Close ${esc(dbName(d.id))}" title="Close this tab (the database is kept)">✕</button>` : ''}</span>`).join('')
     + `<button class="dbt add" data-dbnew="1" title="New database" aria-label="New database">+</button>`;
 }
 async function switchDb(id) {
   id = id || null; if (id === DBCUR) return;
+  if (id && !dbOpenIds().includes(id)) { PREFS.dbOpen = dbOpenIds().concat([id]); await savePrefs(); }
   if (saveTimer) await saveNow(); 
   let bytes = null;
   try { const r = id ? await native('fileRead', { name: dbFile(id) }) : await native('loadDb', {}); if (r && r.b64) bytes = b64ToBytes(r.b64); } catch (e) { bytes = null; }
@@ -804,17 +818,22 @@ function dbForm(id) {
       PREFS.dbs = dbList().concat([{ id: nid, name: nm }]); await savePrefs(); closeSheet(); await switchDb(nid); };
   });
 }
+/* 1.57: the real file each database lives in, so you always know what you are working with */
+const dbPath = id => { const dir = (appInfo && appInfo.dataDir) || ''; const f = id ? 'kept/' + dbFile(id) : 'portfolio.sqlite'; return dir ? dir.replace(/\/$/, '') + '/' + f : f; };
 function dbCardHtml() {
   const L = dbList();
-  return `<h2 class="sect">Databases</h2><div class="card"><p class="sub" style="margin-top:0">Keep separate records, each with its own accounts and settings: for a business, a parent's affairs, a church, or a “what if” copy. With more than one, tabs at the top switch between them.</p>
-    <div class="list">${[{ id: null }].concat(L).map(d => `<div class="item"><span class="fn"><b>${d.id ? '' : '★ '}${esc(dbName(d.id))}</b> <span class="sub">${d.id ? '' : 'main · syncs between devices'}${(d.id || null) === DBCUR ? ' · open now' : ''}</span></span>
+  if (!appInfo) native('appInfo', {}).then(x => { if (x && x.dataDir) { appInfo = x; if (state.tab === 'more') render(); } }).catch(() => {});
+  return `<h2 class="sect">Databases</h2><div class="card"><p style="margin-top:0">You are working in <b>${esc(dbName(DBCUR))}</b><br><span class="sub">File: <code class="fpath">${esc(dbPath(DBCUR))}</code>${CRYPT ? ' · locked with your passcode' : ''}</span></p>
+    ${SYNC.on && !DBCUR ? `<p class="sub">Synced as <code class="fpath">${esc(SYNC_FILE)}</code> in the folder <b>${esc(SYNC.label || 'chosen')}</b> (an encrypted copy; your devices combine it with this file).</p>` : ''}
+    <p class="sub">Keep separate records, each with its own accounts and settings: for a business, a parent's affairs, a church, or a “what if” copy. With more than one, tabs at the top switch between them.</p>
+    <div class="list">${[{ id: null }].concat(L).map(d => `<div class="item"><span class="fn"><b>${d.id ? '' : '★ '}${esc(dbName(d.id))}</b> <span class="sub">${d.id ? '' : 'main · syncs between devices'}${(d.id || null) === DBCUR ? ' · open now' : ''}<br>${esc(d.id ? dbFile(d.id) : 'portfolio.sqlite')}</span></span>
       <span class="r">${(d.id || null) === DBCUR ? '' : `<button class="btn light small" data-db="${d.id || ''}">Open</button> `}<button class="btn light small" data-dbedit="${d.id || ''}">Rename${d.id ? ' / delete' : ''}</button></span></div>`).join('')}</div>
     <div class="btns"><button class="btn" data-dbnew="1">+ New database</button></div></div>`;
 }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-db],[data-dbnew],[data-dbedit]'); if (!t || !APP_READY) return;
+  const t = e.target.closest('[data-db],[data-dbnew],[data-dbedit],[data-dbclose]'); if (!t || !APP_READY) return;
   e.preventDefault(); e.stopPropagation();
-  if (t.dataset.dbnew) dbForm(); else if (t.dataset.dbedit != null) dbForm(t.dataset.dbedit || null); else switchDb(t.dataset.db || null);
+  if (t.dataset.dbclose) dbTabClose(t.dataset.dbclose); else if (t.dataset.dbnew) dbForm(); else if (t.dataset.dbedit != null) dbForm(t.dataset.dbedit || null); else switchDb(t.dataset.db || null);
 }, true);
 let updating = false;
 async function updatePrices(quiet) {
@@ -1004,6 +1023,7 @@ function render() {
   view().dataset.page = state.tab; searchSelects(view());   /* 1.22: each section of Assets has its own colour */
   enhanceView();
   settingsNav();
+  document.body.classList.toggle('negred', getSetting('neg_red', '1') === '1');
   markAmounts();
   navAfter();
 }
@@ -1022,7 +1042,7 @@ function markAmounts(root) {
     if (el.closest('svg')) { el.classList.add('amt'); continue; }
     const t = n.textContent, f = document.createDocumentFragment(); let i = 0; AMT_RE.lastIndex = 0; let m;
     while ((m = AMT_RE.exec(t))) { if (m.index > i) f.append(t.slice(i, m.index));
-      const sp = document.createElement('span'); sp.className = 'amt'; sp.textContent = m[0]; f.append(sp); i = m.index + m[0].length; }
+      const sp = document.createElement('span'); sp.className = /^\s*[-\u2212]/.test(m[0]) ? 'amt neg' : 'amt'; sp.textContent = m[0]; f.append(sp); i = m.index + m[0].length; }
     if (i < t.length) f.append(t.slice(i));
     n.replaceWith(f);
   }
@@ -1032,6 +1052,9 @@ const PUNITS = { ozt: ['troy ounce', 'oz t', 31.1034768], g: ['gram', 'g', 1], k
 const punit = () => PUNITS[getSetting('price_unit', 'ozt')] ? getSetting('price_unit', 'ozt') : 'ozt';
 const pfactor = () => PUNITS[punit()][2] / 31.1034768;   /* troy-ounce price x this = price per unit */
 const pname = () => PUNITS[punit()][0];
+/* 1.57: flip the currency metals are shown in, right on the Prices page (USD, CAD, your home currency, your favourites) */
+function mcurSegs() { const M = mcur(), list = [...new Set(['USD', 'CAD', home(), M].concat(favs()))].slice(0, 6);
+  return `<div class="segs units mcurs" aria-label="Currency for metals">${list.map(c => `<button class="seg${M === c ? ' on' : ''}" data-mcur="${c}">${c}</button>`).join('')}</div>`; }
 function unitSegs() { return `<div class="segs units">${Object.entries(PUNITS).map(([k, [, s]]) => `<button class="seg${punit() === k ? ' on' : ''}" data-punit="${k}">${s}</button>`).join('')}</div>`; }
 function priceStrip() {
   const H = mcur();
@@ -1091,7 +1114,7 @@ function renderOverview() {
 /* 1.51: what you owe, next to what you own: every account below zero (cards, overdrafts, lines of credit) */
 function oweHtml(t) {
   const H = home(), rows = [];
-  for (const a of q('SELECT * FROM accounts ORDER BY name')) { const b = acctBalance(a.id); if (!b) continue; const mine = b.balance * shareOf(a); if (mine > -0.005) continue;
+  for (const a of q('SELECT * FROM accounts ORDER BY abc(name)')) { const b = acctBalance(a.id); if (!b) continue; const mine = b.balance * shareOf(a); if (mine > -0.005) continue;
     const c = a.currency || H, hv = conv(-mine, c, H), bi = borrowInfo(a, b), lim = a.type === 'credit' ? a.credit_limit : bi && bi.lim;
     const mo = a.interest_rate ? -mine * a.interest_rate / 100 / 12 : null;
     rows.push({ a, c, owed: -mine, hv, lim, mo }); }
@@ -1145,7 +1168,7 @@ function assetValue(id) {   /* its latest value; 1.22: with none entered yet, wh
 
 function renderAssets() {
   setTitle('Other assets');
-  const H = home(), as = q('SELECT * FROM other_assets ORDER BY type, name');
+  const H = home(), as = q('SELECT * FROM other_assets ORDER BY type, abc(name)');
   let total = 0, paid = 0, body = '';
   for (const a of as) {
     const v = assetValue(a.id), c = a.currency || H, k = shareOf(a);
@@ -1440,7 +1463,7 @@ function summaryHtml(t) {
   const own = parts.reduce((a, x) => a + Math.max(0, x[2]), 0) || 1;
   /* 1.26: each property, and each metal, under its line */
   const subRows = { property: [], metals: [] };
-  const props = q('SELECT * FROM properties ORDER BY name');
+  const props = q('SELECT * FROM properties ORDER BY abc(name)');
   if (props.length > 1) for (const p of props) { const st = propertyStats(p), v = conv(st.value * st.share, p.currency || H, H); if (v == null) continue;
     const inv = conv(st.invested * st.share, p.currency || H, H), ch = inv ? v / inv - 1 : null;
     subRows.property.push({ name: p.name, v, attr: `data-prop="${p.id}"`, note: ch != null ? `<span class="${signCls(ch)}">${pct(ch)}</span>` : '' }); }
@@ -1559,7 +1582,7 @@ function chartCard() {
 }
 function renderMetals() {
   setTitle('Precious metals');
-  const H = mcur(), hs = q("SELECT * FROM metal_holdings ORDER BY metal, COALESCE(purchase_date,'') DESC, description");
+  const H = mcur(), hs = q("SELECT * FROM metal_holdings ORDER BY metal, COALESCE(purchase_date,'') DESC, abc(description)");
   let tv = 0, tc = 0, tvp = 0; for (const x of hs) { const st = holdingStats(x); if (st.valueM != null) { tv += st.valueM; if (st.costM != null) { tc += st.costM; tvp += st.valueM; } } }
   /* 1.30: summary: per metal, ounces, value, what you paid, the price per ounce against your average cost, and today's move */
   const per = {}, yd = dstr(dnum(today()) - 1);
@@ -1590,7 +1613,7 @@ function renderMetals() {
 }
 function renderProperties() {
   setTitle('Real estate');
-  const ps = q('SELECT * FROM properties ORDER BY name');
+  const ps = q('SELECT * FROM properties ORDER BY abc(name)');
   let h = missingWarn(), propTot = '';
   if (ps.length) {   /* 1.25: totals, in your home currency, your share */
     const H = home(); let val = 0, inv = 0, perM = 0, inc = 0, miss = false;
@@ -1651,6 +1674,7 @@ function renderProperty(id) {
     <div class="row"><span class="k">Net cashflow, all time</span><span class="v ${signCls(s.sumNet)}">${sh(s.sumNet)}</span></div>
     ${s.perMonth != null ? `<div class="row"><span class="k">Net cashflow per month (last 12)</span><span class="v ${signCls(s.perMonth)}">${sh(s.perMonth)}</span></div>` : ''}
     <div class="row strong"><span class="k">Total return</span><span class="v ${signCls(s.gain)}">${sh(s.gain)} (${pct(s.overall)})</span></div>
+    <div class="btns" style="margin:6px 0 2px"><button class="btn light small" data-act="asset-report" data-which="property:${p.id}">📊 Money report: in, out, taxes, capital gain</button></div>
     ${gr.g != null ? `<div class="row"><span class="k">Value growth ${gr.how === 'set' ? '(the % you set)' : `(from ${fmtDate(gr.from)} to your latest value)`}</span><span class="v ${signCls(gr.g)}">${gr.g >= 0 ? '+' : ''}${(gr.g * 100).toFixed(1)}% a year</span></div>` : ''}
     <div class="row"><span class="k">Next ${fcLabel(n12.months)}, estimate (${ymLabel(n12.from)} – ${ymLabel(n12.to)})</span><span class="v">rent ${sh(n12.rent + n12.income)} · costs ${sh(n12.costs)} · <b class="${signCls(n12.net)}">${n12.net >= 0 ? '+' : '−'}${sh(Math.abs(n12.net))}</b>${gr.g != null ? ` · value then ${sh(n12.value)}` : ''}</span></div>
     <div class="row">${fcChips('small')}</div>
@@ -1781,7 +1805,7 @@ function propertyValueForm(propertyId, valId) {
 function renderAccounts() {
   setTitle('Bank accounts & cash');
   state.txAcct = '';
-  const H = home(), as = q('SELECT * FROM accounts ORDER BY type, name');
+  const H = home(), as = q('SELECT * FROM accounts ORDER BY type, abc(name)');
   let h = missingWarn() + simCard(), total = 0, yearly = 0;
   const groups = {};
   for (const a of as) { const g = acctOpen(a) ? a.type : '_off'; (groups[g] = groups[g] || []).push(a); }
@@ -2022,7 +2046,7 @@ function curBadge(c) {
 }
 function renderMarkets() {
   const M = mcur();
-  const pre = `<h2 class="sect">${secIcon('metals')}Precious metals <span class="sub">${M} per ${pname()}</span></h2><div class="card">${unitSegs()}${priceStrip()}
+  const pre = `<h2 class="sect">${secIcon('metals')}Precious metals <span class="sub">${M} per ${pname()}</span></h2><div class="card">${mcurSegs()}${unitSegs()}${priceStrip()}
     <details class="fold"><summary><h2>Compare the sources</h2></summary>${metalSourcesHtml()}</details></div>
     <h2 class="sect">${secIcon('chart')}Price over time</h2>` + chartCard();
   renderCurrency(pre); bindChart();
@@ -2113,13 +2137,14 @@ async function watchPut(sym, name, type) {
 function watchSheet(sym) {
   const w = watchList().find(x => x.s === sym); if (!w) return; const p = q('SELECT price, currency, prev, updated FROM prices WHERE symbol=?', ['S:' + sym])[0];
   openSheet(`<h2>${esc(w.n || sym)}</h2><p class="sub" style="margin-top:-6px">${esc(sym)}${w.t ? ' · ' + esc(w.t) : ''}${p && p.updated ? ' · price of ' + fmtDate(p.updated.slice(0, 10)) : ''}</p><div class="plook"></div>
-    <div class="btns">${!sym.startsWith('^') ? `<button class="btn" data-f="play">🎮 ${playOn() ? 'Buy with play money' : 'Try it with play money'}</button>` : ''}<button class="btn light" data-f="del">Stop watching</button></div>
+    <div class="btns">${!sym.startsWith('^') ? `<button class="btn" data-f="play">🎮 ${playOn() ? 'Buy with play money' : 'Try it with play money'}</button>` : ''}<button class="btn light" data-f="tm">⏳ What if I had bought it?</button><button class="btn light" data-f="del">Stop watching</button></div>
     <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
     playLook(box, sym);
     box.onclick = e => { if (e.target.dataset.plook) return playLook(box, sym, e.target.dataset.plook); const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'del') { setWatch(watchList().filter(x => x.s !== sym)); closeSheet(); render(); return; }
-      if (f === 'play') { closeSheet(); state.tab = 'play'; render(); if (playOn()) playBuy(sym); } };
+      if (f === 'tm') { closeSheet(); return timeMachine(sym); }
+      if (f === 'play') { closeSheet(); state.playFrom = state.tab; state.tab = 'play'; render(); if (playOn()) playBuy(sym); } };
   });
 }
 function renderMore() {
@@ -2134,7 +2159,8 @@ function renderMore() {
     <div class="f2"><label class="f"><span>Light or dark</span><select id="set-theme">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}"${(PREFS.theme || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Text size</span><select id="set-size">${[['', 'Normal'], ['large', 'Large'], ['larger', 'Larger']].map(([v, l]) => `<option value="${v}"${(PREFS.size || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="switch"><span>Show totals in section headings and folded cards</span><input type="checkbox" id="set-ftot"${getSetting('fold_totals', '1') === '1' ? ' checked' : ''}></div>
-    <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide those totals, for privacy.</p></div>`;
+    <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide those totals, for privacy.</p>
+    <div class="switch"><span>Negative amounts in red, everywhere</span><input type="checkbox" id="set-negred"${getSetting('neg_red', '1') === '1' ? ' checked' : ''}></div></div>`;
   h += `<h2 class="sect">Transactions</h2><div class="card"><label class="f"><span>Colour coding in transaction lists</span><select id="set-txcolor">${[['cat', 'By category'], ['acct', 'By account'], ['off', 'No colours']].map(([k, l]) => `<option value="${k}"${txColorBy() === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="sub" style="margin:4px 0 0">Icons and colours of categories: Cash flow › Categories, tap a category.</p></div>`;
   h += `<h2 class="sect">Stewards</h2><div class="card"><p class="sub" style="margin-top:0">Also on the bottom bar (the cross). Bible verses on work, honesty and the right use of money (King James Version).</p>
@@ -2161,10 +2187,6 @@ function renderMore() {
   const nh = q('SELECT COUNT(*) n, MIN(date) d FROM price_history')[0];
   h += `<h2 class="sect">Price history</h2><div class="card"><p class="sub">${nh.n ? nh.n.toLocaleString('en-CA') + ' prices kept, from ' + esc(nh.d.slice(0, 4)) + '. Daily for the last years (Yahoo Finance), monthly before that (DataHub), and each day the app updates.' : 'No price history yet.'}${getSetting('daily_loaded') ? ' Daily prices updated ' + when(getSetting('daily_loaded')) + '.' : ''}</p>
     <div class="btns"><button class="btn light" data-act="history">${getSetting('history_loaded') ? 'Refresh past prices' : 'Load past prices'}</button></div></div>`;
-  h += `<h2 class="sect">Updates</h2><div class="card">
-    <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
-    <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
-    <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
   h += `<h2 class="sect">Security</h2><div id="sec"></div>`;
   h += dbCardHtml();
   h += syncCard();
@@ -2183,12 +2205,17 @@ function renderMore() {
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
   h += `<div class="card"><h3 class="ieh" style="margin-top:0">Start fresh</h3><p class="sub">Erases everything on this device (accounts, transactions, assets, loans…) so you can import again cleanly. Your settings stay. Export a backup first.</p>
     <div class="btns"><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
+  h += `<h2 class="sect">Updates</h2><div class="card">
+    <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
+    <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
+    <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
   h += `<h2 class="sect">About</h2><div class="card"><p class="sub">KJT Finance ${APP_VERSION}, by Knowing Jesus Today (knowingjesus.today). Open source (GPL-2.0-or-later), no accounts, no analytics, no tracking.
     The app only goes online to update prices and to look for app updates. Metals: gold-api.com, Yahoo Finance, Currency API. Exchange rates: European Central Bank, Bank of Canada, ExchangeRate-API (exchangerate-api.com), Currency API. Past prices: DataHub, Yahoo Finance, Frankfurter. Nothing about you or your holdings is sent.</p></div>`;
   view().innerHTML = h;
   const on = (id, f) => { const el = document.getElementById(id); if (el) el.onchange = f; };
   on('set-home', e => { setSetting('home_currency', e.target.value); save(); render(); });
   on('set-mcur', e => { setSetting('metal_currency', e.target.value); save(); render(); });
+  on('set-negred', e => { setSetting('neg_red', e.target.checked ? '1' : '0'); save('auto'); render(); });
   on('set-upd', e => { setSetting('auto_update', e.target.checked ? '1' : '0'); save(); });
   on('set-auto', e => { setSetting('auto_prices', e.target.checked ? '1' : '0'); save(); });
   on('set-theme', e => { PREFS.theme = e.target.value; applyLook(); savePrefs(); });
@@ -2499,6 +2526,7 @@ document.getElementById('eye').onclick = () => { PREFS.hideAmt = !PREFS.hideAmt;
 document.getElementById('search').onclick = () => { navRoot(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txCat: '', propertyId: null, accountId: null, assetId: null, loanId: null, invId: null }); render();
   const s = document.getElementById('tx-search'); if (s) { s.focus(); s.scrollIntoView({ block: 'center' }); } };
 document.getElementById('fab').onclick = () => txForm(null, null, state.txAcct ? { account_id: +state.txAcct } : null);
+document.getElementById('game').onclick = () => { if (state.tab !== 'play') { state.playFrom = state.tab; state.tab = 'play'; render(); view().scrollTop = 0; } };
 document.getElementById('settings').onclick = () => { navRoot(); state.tab = 'more'; render(); view().scrollTop = 0; };
 document.getElementById('back').onclick = () => goBack();
 function goBack() {
@@ -2529,7 +2557,7 @@ view().addEventListener('click', e => {
   { const gh = e.target.closest('h2.gh[data-agrp]'); if (gh) {   /* 1.49: each kind of account folds on its own (Chequing, Savings, Cards…) */
     const F = folded(), key = 'accounts:grp:' + gh.dataset.agrp; if (F.has(key)) F.delete(key); else F.add(key);
     setSetting('folded', JSON.stringify(Array.from(F))); save('auto'); gh.closest('.acard').classList.toggle('folded', F.has(key)); return; } }
-  const el = e.target.closest('[data-act],[data-go],[data-fc],[data-irange],[data-inv],[data-itr],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
+  const el = e.target.closest('[data-act],[data-go],[data-fc],[data-irange],[data-inv],[data-itr],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit],[data-mcur]'); if (!el) return;
   const d = el.dataset;
   if (d.chart) { state.chart = d.chart; const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.range) { state.range = d.range; const st = view().scrollTop; render(); view().scrollTop = st; }
@@ -2543,6 +2571,7 @@ view().addEventListener('click', e => {
   else if (d.rent) rentForm(state.propertyId, +d.rent);
   else if (d.asec) { state.tab = d.asec; state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; state.invId = null; render(); view().scrollTop = 0; }
   else if (d.msec) { state.msec = d.msec; render(); view().scrollTop = 0; }
+  else if (d.mcur) { setSetting('metal_currency', d.mcur); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.punit) { setSetting('price_unit', d.punit); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.ptick != null) { state.psel = state.psel || new Set(); if (state.psel.has(d.ptick)) state.psel.delete(d.ptick); else state.psel.add(d.ptick); const st = view().scrollTop; render(); view().scrollTop = st; }
   else if (d.payee != null) payeeForm(d.payee);
@@ -2586,7 +2615,7 @@ view().addEventListener('click', e => {
     case 'add-rent': rentForm(+d.id); break;
     case 'add-account': accountForm(); break;
     case 'add-tx': txForm(null, null, Object.assign(d.acctId ? { account_id: +d.acctId } : {}, d.link ? { link: d.link } : {})); break;
-    case 'pay-card': { const bank = q("SELECT id FROM accounts WHERE type<>'credit' ORDER BY type='chequing' DESC, name LIMIT 1")[0];
+    case 'pay-card': { const bank = q("SELECT id FROM accounts WHERE type<>'credit' ORDER BY type='chequing' DESC, abc(name) LIMIT 1")[0];
       if (!bank) { toast('First add the bank account you pay the card from.'); break; }
       const ow = acctBalance(+d.id); txForm(null, null, { kind: 'transfer', account_id: bank.id, to_account_id: +d.id, amount: ow && ow.balance < 0 ? +(-ow.balance).toFixed(2) : null, note: 'Card payment' }); break; }
     case 'stewardship': state.tab = 'stewardship'; render(); view().scrollTop = 0; break;
@@ -2621,6 +2650,11 @@ view().addEventListener('click', e => {
     case 'p-cat': payeeCatForm(Array.from(state.psel || [])); break;
     case 'p-clear': state.psel = new Set(); render(); break;
     case 'cat-clean': removeUnusedCats(); break;
+    case 'cat-openall': state.copen = new Set(cats().rows.map(c => c.id)); render(); break;
+    case 'cat-closeall': state.copen = new Set(); render(); break;
+    case 'cat-slash': catSlashFix(); break;
+    case 'cat-dups': catDupFix(); break;
+    case 'asset-report': assetReport(el.dataset.which || null); break;
     case 'mmex-import': mmexImport(); break;
     case 'mmex-undo': mmexRestore(); break;
     case 'undo-import': undoImport(+d.id); break;
@@ -2641,11 +2675,12 @@ view().addEventListener('click', e => {
     case 'giving-page': state.tab = 'money'; state.msec = 'giving'; render(); break;
     case 'add-inv': invTypeSheet(); break;
     case 'find-dups': findDups(); break;
-    case 'play': state.tab = 'play'; render(); break;
+    case 'play': if (state.tab !== 'play') state.playFrom = state.tab; state.tab = 'play'; render(); view().scrollTop = 0; break;
+    case 'time-machine': timeMachine(); break;
     case 'play-setup': playSetup(); break;
     case 'play-buy': playBuy(); break;
     case 'watch-add': watchAdd(); break;
-    case 'play-exit': state.tab = 'invest'; render(); break;
+    case 'play-exit': state.tab = state.playFrom && state.playFrom !== 'play' ? state.playFrom : 'overview'; state.playFrom = null; render(); view().scrollTop = 0; break;
     case 'play-sound': setSetting('psound', soundOn() ? '0' : '1'); save('auto'); if (soundOn()) musicStart(); else musicStop(); render(); break;
     case 'inv-edit': { const k = (q('SELECT kind FROM investments WHERE id=?', [state.invId])[0] || {}).kind; k === 'gic' || k === 'bond' ? fixedForm(k, state.invId) : invForm(state.invId); break; }
     case 'inv-cash': invCash(state.invId); break;
@@ -2910,15 +2945,7 @@ function ieModel0() {
   /* interest from loans you made, received outside your accounts (in your accounts it is already a transaction) */
   for (const p of q('SELECT p.*, l.currency FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.interest>0 AND p.account_id IS NULL'))
     if (p.date <= now) slot(p.date.slice(0, 7)).hin += convOn(p.interest, p.currency || H, H, p.date) || 0;
-  for (const a of q("SELECT * FROM accounts WHERE interest_rate > 0 AND type<>'credit'")) {
-    const bs = q('SELECT date, balance FROM account_balances WHERE account_id=? ORDER BY date, id', [a.id]).map(r => [r.date, r.balance]);
-    if (!bs.length) continue;
-    const k = shareOf(a), c = a.currency || H;
-    let y = +bs[0][0].slice(0, 4), mo = +bs[0][0].slice(5, 7);
-    for (;;) { const key = `${y}-${String(mo).padStart(2, '0')}`; if (key > now.slice(0, 7)) break;
-      const bal = lastOnOrBefore(bs, key + '-28'); if (bal > 0) slot(key).interest += convOn(bal * a.interest_rate / 100 / 12 * k, c, H, key + '-15') || 0;
-      mo++; if (mo > 12) { mo = 1; y++; } }
-  }
+  /* 1.57: no more estimated interest from the rate on savings accounts: real interest arrives as transactions, so This month matches Cash flow */
   return m;
 }
 function ieRange(model, range) {
@@ -2957,7 +2984,7 @@ function ieCard() {
     ${bars}
     <h3 class="ieh">Income</h3><div class="alloc">${rows(inc, t.income)}</div>
     <h3 class="ieh">Expenses</h3><div class="alloc">${rows(exp, t.costs)}</div>
-    <p class="sub" style="margin:10px 0 0">From your transactions (savings and transfers left out), your properties (your share) and the interest your accounts earn, estimated from their rate and balance. Details under Cash flow › Reports.</p></div>`;
+    <p class="sub" style="margin:10px 0 0">From your transactions (savings and transfers left out), your properties (your share) and dividends you recorded. Details under Cash flow › Reports.</p></div>`;
 }
 
 /* ---------------- Money: transactions, recurring, reminders, categories, reports ----------------
@@ -2991,7 +3018,7 @@ function seedCategories() {
 let TXCATS = null;
 function cats() {
   if (TXCATS) return TXCATS;
-  const rows = q('SELECT * FROM categories ORDER BY sort, name'), byId = {};
+  const rows = q('SELECT * FROM categories ORDER BY sort, abc(name)'), byId = {};
   for (const r of rows) byId[r.id] = r;
   TXCATS = { rows, byId, label: id => { const c = byId[id]; if (!c) return 'No category'; const p = c.parent_id && byId[c.parent_id]; return p ? p.name + ' › ' + c.name : c.name; },
     top: id => { const c = byId[id]; return c && c.parent_id ? byId[c.parent_id] || c : c; } };
@@ -3033,6 +3060,7 @@ function catOptions(kind, sel) {
 }
 /* ---- balances ---- */
 function txEffect(t, accountId, cur) {   /* what one transaction does to one account's balance */
+  if (t.nobal) return 0;   /* 1.57: added for the detail only */
   if (t.kind === 'transfer') {
     if (t.account_id === accountId) return -t.amount;
     if (t.to_account_id === accountId) { if (t.to_amount != null && t.to_amount > 0) return t.to_amount; const AC = BALC.__acur || (BALC.__acur = Object.fromEntries(q('SELECT id, currency FROM accounts').map(r => [r.id, r.currency]))); const fc = AC[t.account_id] || home(); return fc === cur ? t.amount : conv(t.amount, fc, cur) || t.amount; }
@@ -3044,7 +3072,7 @@ function txEffect(t, accountId, cur) {   /* what one transaction does to one acc
 /* 1.20: an account's balance on any day, from one read of its transactions (for charts over many dates) */
 function balanceFn(a) {
   const cur = a.currency || home(), cr = a.type === 'credit', ck = t => t.date + '|' + String(Math.round(t.created || 0) + 1e15).padStart(18, '0');
-  const txs = q('SELECT date, created, kind, amount, to_amount, account_id, to_account_id FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id]).map(t => [ck(t), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0).map(x => x[1]);
+  const txs = q('SELECT date, created, kind, amount, to_amount, account_id, to_account_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id]).map(t => [ck(t), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0).map(x => x[1]);
   const P = [0]; for (const t of txs) P.push(P[P.length - 1] + txEffect(t, a.id, cur));
   const keys = txs.map(ck), dates = txs.map(t => t.date);
   const bs = q('SELECT date, balance, created FROM account_balances WHERE account_id=? ORDER BY date, id', [a.id]);
@@ -3143,13 +3171,14 @@ function renderMoney() {
   else if (state.msec === 'categories') h += categoriesHtml();
   else if (state.msec === 'payees') h += payeesHtml();
   else if (state.msec === 'giving') h += givingPageHtml();
-  else h += balBar(q('SELECT * FROM accounts ORDER BY name')) + remindersCard() + txListHtml();
+  else h += balBar(q('SELECT * FROM accounts ORDER BY abc(name)')) + remindersCard() + txListHtml();
   view().innerHTML = h; stickBalBar();
   const s = document.getElementById('tx-search'); if (s) { s.oninput = () => { state.txSearch = s.value; clearTimeout(s._t); s._t = setTimeout(() => { const pos = s.selectionStart; render(); const n = document.getElementById('tx-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 350); }; }
   const fa = document.getElementById('tx-acct'); if (fa) fa.onchange = () => { state.txAcct = fa.value; render(); };
   const fc = document.getElementById('tx-cat'); if (fc) fc.onchange = () => { state.txCat = fc.value; render(); };
   const ps = document.getElementById('p-sort'); if (ps) ps.onchange = () => { state.psort = ps.value; render(); };
   const csel = document.getElementById('c-sort'); if (csel) csel.onchange = () => { state.csort = csel.value; render(); };
+  const cf = document.getElementById('c-find'); if (cf) { cf.oninput = () => { state.cfind = cf.value; catFilter(); }; if (state.cfind) catFilter(); }
   const pq = document.getElementById('p-search'); if (pq) pq.oninput = () => { state.psearch = pq.value; clearTimeout(pq._t); pq._t = setTimeout(() => { const pos = pq.selectionStart; render(); const n = document.getElementById('p-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 350); };
   const fs = document.getElementById('tx-sort'); if (fs) fs.onchange = () => { state.txSort = fs.value; render(); };
 }
@@ -3162,7 +3191,7 @@ function txListHtml() {
   else if (per === 'all') { from = '0000-01-01'; to = '9999-12-31'; label = 'All time'; }
   else { from = ym + '-01'; to = ym + '-31'; prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
     label = new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { year: 'numeric', month: 'long' }); }
-  const accAll = q('SELECT * FROM accounts ORDER BY name'), A = Object.fromEntries(accAll.map(a => [a.id, a])), C = cats(), accts = accAll.filter(a => acctOpen(a) || String(a.id) === String(state.txAcct));
+  const accAll = q('SELECT * FROM accounts ORDER BY abc(name)'), A = Object.fromEntries(accAll.map(a => [a.id, a])), C = cats(), accts = accAll.filter(a => acctOpen(a) || String(a.id) === String(state.txAcct));
   let sql = 'SELECT * FROM transactions WHERE date>=? AND date<=?', p = [from, to];
   if (state.txAcct) { sql += ' AND (account_id=? OR to_account_id=?)'; p.push(+state.txAcct, +state.txAcct); }
   if (state.txCat === 'none') sql += " AND category_id IS NULL AND kind<>'transfer'";
@@ -3174,8 +3203,8 @@ function txListHtml() {
   if (sort === 'old') txs.reverse();
   else if (sort === 'big') txs.sort((a, b) => hv(b) - hv(a));
   else if (sort === 'small') txs.sort((a, b) => hv(a) - hv(b));
-  else if (sort === 'payee') txs.sort((a, b) => (a.payee || '~').localeCompare(b.payee || '~', 'en', { sensitivity: 'base' }) || (b.date < a.date ? -1 : 1));
-  else if (sort === 'cat') txs.sort((a, b) => C.label(a.category_id).localeCompare(C.label(b.category_id)) || (b.date < a.date ? -1 : 1));
+  else if (sort === 'payee') txs.sort((a, b) => (!a.payee - !b.payee) || abc(a.payee, b.payee) || (b.date < a.date ? -1 : 1));
+  else if (sort === 'cat') txs.sort((a, b) => abc(C.label(a.category_id), C.label(b.category_id)) || (b.date < a.date ? -1 : 1));
   let inn = 0, out = 0;
   for (const t of txs) { if (t.kind === 'transfer') continue; if (t.kind === 'in') inn += hv(t); else out += hv(t); }
   const unsorted = q(`SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND date>=? AND date<=?${state.txAcct ? ' AND account_id=' + (+state.txAcct) : ''}`, [from, to])[0].n;
@@ -3221,7 +3250,7 @@ function stickBalBar() {
 }
 function balBar(accAll) {
   const H = home(), open = accAll.filter(acctOpen); if (!open.length) return '';
-  const order = { chequing: 0, savings: 1, cash: 2, credit: 3 }, chips = open.slice().sort((a, b) => (order[a.type] ?? 4) - (order[b.type] ?? 4) || a.name.localeCompare(b.name)).map(a => {
+  const order = { chequing: 0, savings: 1, cash: 2, credit: 3 }, chips = open.slice().sort((a, b) => (order[a.type] ?? 4) - (order[b.type] ?? 4) || abc(a.name, b.name)).map(a => {
     const b = acctBalance(a.id), c = a.currency || H, cr = a.type === 'credit', share = shareOf(a);
     const v = b ? b.balance * share : null, left = cr && a.credit_limit > 0 && b ? a.credit_limit + b.balance : null;
     return `<button class="balchip${String(a.id) === String(state.txAcct || '') ? ' on' : ''}${a.color ? ' icol' : ''}" data-balacct="${a.id}"${a.color ? ` style="--ic:${a.color}"` : ''} title="Show only this account">
@@ -3271,7 +3300,7 @@ function txRow(t, A, withDate) {
   A = A || Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
   const a = A[t.account_id] || {}, c = a.currency || home(), to = t.to_account_id ? A[t.to_account_id] : null;
   const title = t.kind === 'transfer' ? `Transfer to ${esc(to ? to.name : '?')}` : esc(t.payee || cats().label(t.category_id));
-  const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`);
+  const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`) + (t.nobal ? ' <span class="nbtag" title="Added for the detail: does not change the balance">detail only</span>' : '');
   const sign = t.kind === 'in' ? '+' : t.kind === 'out' ? '−' : '';
   const pk = state.sel ? `<span class="tick${state.sel.has(t.id) ? ' on' : ''}" aria-hidden="true"></span>` : '';
   const wait = isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Entered by you, not in a bank file yet">not in bank yet</span>' : (t.import_id || t.bank_ok) ? ' <span class="bankok" title="Confirmed by the bank file">✓ bank</span>' : '';
@@ -3282,7 +3311,7 @@ function txRow(t, A, withDate) {
 }
 function linkOptions(sel) {
   const o = [`<option value="">Not linked</option>`];
-  const ps = q('SELECT id, name FROM properties ORDER BY name'), ms = q('SELECT id, description, metal FROM metal_holdings ORDER BY description'), os = q('SELECT id, name FROM other_assets ORDER BY name');
+  const ps = q('SELECT id, name FROM properties ORDER BY abc(name)'), ms = q('SELECT id, description, metal FROM metal_holdings ORDER BY abc(description)'), os = q('SELECT id, name FROM other_assets ORDER BY abc(name)');
   for (const p of ps) o.push(`<optgroup label="${esc(p.name)}"><option value="property:${p.id}"${sel === 'property:' + p.id ? ' selected' : ''}>${esc(p.name)}: general</option><option value="property:${p.id}:rent"${sel === 'property:' + p.id + ':rent' ? ' selected' : ''}>${esc(p.name)}: rent received</option>${Object.entries(PITEMS).map(([k, [l]]) => `<option value="property:${p.id}:${k}"${sel === `property:${p.id}:${k}` ? ' selected' : ''}>${esc(p.name)} › ${esc(l)}</option>`).join('')}</optgroup>`);   /* 1.39: and what it is for */
   if (ms.length) o.push(`<optgroup label="Precious metals">${ms.map(m => `<option value="metal:${m.id}"${sel === 'metal:' + m.id ? ' selected' : ''}>${esc(m.description || METAL[m.metal].name)}</option>`).join('')}</optgroup>`);
   if (os.length) o.push(`<optgroup label="Other assets">${os.map(x => `<option value="asset:${x.id}"${sel === 'asset:' + x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`);
@@ -3303,21 +3332,24 @@ function linkedTxHtml(link, title) {
   return `<h2 class="sect">${title || 'Transactions linked to this'}</h2><div class="card"><div class="txlist">${txs.map(t => `<div class="txday small">${fmtDate(t.date)}</div>` + txRow(t, A)).join('')}</div></div>`;
 }
 function txForm(id, copyOf, preset) {
-  const all = q('SELECT * FROM accounts ORDER BY name'); if (!all.length) return toast('First add an account under Assets › Accounts.');
+  const all = q('SELECT * FROM accounts ORDER BY abc(name)'); if (!all.length) return toast('First add an account under Assets › Accounts.');
   const t0 = id ? q('SELECT * FROM transactions WHERE id=?', [id])[0] : null, keep = t0 ? [t0.account_id, t0.to_account_id] : [];
   const accts = all.filter(a => acctOpen(a) || keep.includes(a.id) || (state.txAcct && a.id === +state.txAcct)); if (!accts.length) accts.push(...all);
   const t = t0 || Object.assign({ kind: 'out', date: today(), account_id: +(state.txAcct || accts[0].id) }, copyOf || {}, preset || {});
   if (copyOf) t.date = today();
-  const payees = q("SELECT DISTINCT payee FROM transactions WHERE payee IS NOT NULL AND payee<>'' ORDER BY payee LIMIT 300").map(r => r.payee);
+  const payees = q("SELECT DISTINCT payee FROM transactions WHERE payee IS NOT NULL AND payee<>'' ORDER BY abc(payee) LIMIT 300").map(r => r.payee);
   const rec = t.recurring_id ? q('SELECT * FROM recurring WHERE id=?', [t.recurring_id])[0] : null;
   openSheet(`<h2>${id ? 'Edit' : copyOf ? 'Copy of' : 'New'} transaction</h2>
     <div class="freqs">${Object.entries(KIND_NAME).map(([k, l]) => `<label class="freqo"><input type="radio" name="kind" value="${k}"${k === t.kind ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
     <div class="f2">${field('amount', 'Amount', t.amount)}${field('date', 'Date', t.date, 'type="date"')}</div>
+    <div id="nobal-wrap" class="nobalq" hidden><p class="nbq"></p>
+      <label class="freqo nbo"><input type="radio" name="nobal" value="1"${!id || t.nobal ? ' checked' : ''}><span><b>Only add the detail</b> · the balance stays as it is<small>It is already counted in the balance (you are filling in the history)</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="nobal" value="0"${id && !t.nobal ? ' checked' : ''}><span><b>Change the balance too</b><small>This money is not in the balance yet</small></span></label></div>
     <div class="f2"><label class="f"><span id="acct-l">Account</span><select name="account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
     <label class="f" id="to-wrap"><span>To account</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label><label class="f" id="toamt-wrap"><span>Received (in the other account's currency)</span><input name="to_amount" inputmode="decimal" autocomplete="off" value="${t.to_amount != null ? fmtNum(t.to_amount) : ''}" placeholder="worked out from today's rate"></label></div>
     <div id="cat-wrap"><label class="f"><span>Category</span><select name="category_id"></select></label>
     ${field('payee', 'Paid to / received from (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
-    ${field('note', 'Note (optional)', t.note, 'autocomplete="off"')}
+    <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
     <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link || '')}</select></label>
     ${id ? (rec ? `<p class="hint">Part of a repeating transaction (${esc(FREQS[rec.freq])}); change the repeat under Cash flow › Recurring.</p>` : '') : `<div class="f2"><label class="f"><span>Repeat</span><select name="freq"><option value="">Only once</option>${Object.entries(FREQS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
       <label class="f" id="auto-wrap"><span>Next times</span><select name="auto"><option value="0">Remind me</option><option value="1">Add by itself</option></select></label></div>`}
@@ -3331,7 +3363,15 @@ function txForm(id, copyOf, preset) {
       box.querySelector('#cat-wrap').style.display = k === 'transfer' ? 'none' : '';
       box.querySelector('#acct-l').textContent = k === 'transfer' ? 'From account' : 'Account';
       const cs = box.querySelector('[name=category_id]'), cur = +cs.value || t.category_id; cs.innerHTML = catOptions(k === 'in' ? 'in' : 'out', cur);
-      const fr = box.querySelector('[name=freq]'); if (fr) box.querySelector('#auto-wrap').style.display = fr.value ? '' : 'none'; };
+      const fr = box.querySelector('[name=freq]'); if (fr) box.querySelector('#auto-wrap').style.display = fr.value ? '' : 'none';
+      nobalAsk(); };
+    /* 1.57: an older transaction: ask whether it changes today's balance (usually not: the balance already has it) */
+    const nobalAsk = () => { const w = box.querySelector('#nobal-wrap'), d = formData(box), k = (box.querySelector('[name=kind]:checked') || {}).value || 'out';
+      const ids = [+d.account_id].concat(k === 'transfer' ? [+d.to_account_id] : []), old = d.date && dnum(today()) - dnum(d.date) > 3;
+      const after = ids.some(x => { const c = q('SELECT MAX(date) d FROM account_balances WHERE account_id=?', [x])[0].d; return !c || d.date > c; });
+      const show = id ? !!t.nobal || (old && after && d.date !== t.date) : old && after;
+      w.hidden = !show; if (show) { const n = dnum(today()) - dnum(d.date); w.querySelector('.nbq').innerHTML = `This is dated <b>${fmtDate(d.date)}</b>, ${n} days ago. Should it change today's balance?`; } };
+    box.querySelector('[name=date]').addEventListener('change', nobalAsk); box.querySelector('[name=date]').addEventListener('input', nobalAsk);
     box.querySelectorAll('[name=kind]').forEach(r => r.onchange = sync); ['account_id', 'to_account_id'].forEach(n => { const e2 = box.querySelector(`[name=${n}]`); if (e2) e2.addEventListener('change', sync); }); const fr = box.querySelector('[name=freq]'); if (fr) fr.onchange = sync; sync();
     if (!id && !copyOf) { const am = box.querySelector('[name=amount]'); if (am && !am.value) setTimeout(() => am.focus(), 250); }
     const pe = box.querySelector('[name=payee]');   /* a payee you used before brings back its category */
@@ -3342,6 +3382,8 @@ function txForm(id, copyOf, preset) {
         if (!last) return; const kr = box.querySelector(`[name=kind][value="${last.kind}"]`); if (kr && !kr.checked) { kr.checked = true; sync(); }
         cs.value = String(last.category_id); auto = cs.value; cs.dispatchEvent(new Event('change', { bubbles: true })); };
       pe.addEventListener('change', fill); pe.addEventListener('input', () => { const v = pe.value.trim(); if (v.length > 1 && q('SELECT 1 FROM transactions WHERE lower(trim(payee))=lower(?) LIMIT 1', [v]).length) fill(); }); }
+    if (pe && !id) { const lf = () => { const ls = box.querySelector('[name=link]'); if (!ls || (ls.value && ls.dataset.auto !== ls.value)) return; const r0 = linkRule(pe.value.trim(), num(box.querySelector('[name=amount]').value)); if (r0 && [...ls.options].some(o => o.value === r0.link)) { ls.value = r0.link; ls.dataset.auto = r0.link; } };   /* 1.57: a remembered property, by payee (and amount) */
+      pe.addEventListener('change', lf); box.querySelector('[name=amount]').addEventListener('change', lf); }
     if (pe) pe.addEventListener('change', () => {   /* 1.35: a name you taught it, or one that looks like a payee you already have */
       const v = pe.value.trim(), old = box.querySelector('.didmean'); if (old) old.remove(); if (!v) return;
       const nr = matchRule(v, null, 'name'); if (nr && nr.name && nr.name !== v) { pe.value = nr.name; return; }
@@ -3366,13 +3408,14 @@ function txForm(id, copyOf, preset) {
       /* 1.27: between two currencies, what arrived (when given) */
       const cuOf = x => ((accts.find(a => a.id === x) || {}).currency || home()), ta0 = num(d.to_amount);
       const toAmount = kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7]) && ta0 > 0 ? ta0 : null;
-      if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=? WHERE id=?', [toAmount, id]);
-        const bo = box.querySelector('[name=bank_ok]'); if (bo) run('UPDATE transactions SET bank_ok=? WHERE id=?', [bo.checked ? (t.bank_ok || 1) : null, id]); }
+      const nbw0 = box.querySelector('#nobal-wrap'), nb0 = nbw0 && !nbw0.hidden && d.nobal === '1' ? 1 : null;
+      if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, nobal=? WHERE id=?', [toAmount, nb0, id]);
+        const bo = box.querySelector('[name=bank_ok]'); if (bo) run('UPDATE transactions SET bank_ok=? WHERE id=?', [bo.checked ? (t.bank_ok || 1) : null, id]);  }
       else {
         let rid = null;
         if (d.freq) { run('INSERT INTO recurring(account_id,kind,amount,category_id,payee,note,to_account_id,link,freq,next_date,auto,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',
           [vals[0], kind, amt, vals[4], vals[5], vals[6], vals[7], vals[8], d.freq, nextDate(d.date, d.freq), +d.auto || 0]); rid = q('SELECT last_insert_rowid() id')[0].id; }
-        run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,to_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([rid, Date.now(), toAmount]));
+        run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,to_amount,nobal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([rid, Date.now(), toAmount, nb0]));
         state.txMonth = d.date.slice(0, 7);
       }
       save(); closeSheet(); render();
@@ -3429,29 +3472,36 @@ function categoriesHtml() {
   for (const r of q('SELECT t.category_id c, a.currency cur, COUNT(*) n, MAX(t.date) last, SUM(t.amount) amt FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.category_id IS NOT NULL GROUP BY t.category_id, a.currency')) {
     const o = st[r.c] || (st[r.c] = { n: 0, amt: 0, last: '' }); o.n += r.n; o.amt += conv(r.amt, r.cur || H, H) || 0; if (r.last > o.last) o.last = r.last; }
   const sum = id => { const o = { n: 0, amt: 0, last: '' }; for (const c of [C.byId[id], ...C.rows.filter(x => x.parent_id === id)]) { const z = c && st[c.id]; if (z) { o.n += z.n; o.amt += z.amt; if (z.last > o.last) o.last = z.last; } } return o; };
-  const order = (list, f) => srt === 'own' ? list : list.slice().sort(srt === 'name' ? (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })
+  const order = (list, f) => srt === 'own' ? list : list.slice().sort(srt === 'name' ? (a, b) => abc(a.name, b.name)
     : srt === 'n' ? (a, b) => f(b).n - f(a).n : srt === 'amt' ? (a, b) => f(b).amt - f(a).amt : (a, b) => (f(b).last || '') < (f(a).last || '') ? -1 : 1);
   const info = o => o.n ? `${o.n} · ${whole(o.amt, H)}${srt === 'last' && o.last ? ' · ' + fmtDate(o.last) : ''}` : '';
+  /* 1.57: a clear tree: tap a main category to open its subcategories under it; ⋯ to rename, move or merge */
+  const open = state.copen || (state.copen = new Set()), nSl = C.rows.filter(c => / \/ |\//.test(c.name)).length, nDup = catDups().length;
+  const row = (c, isSub) => { const subs = isSub ? [] : C.rows.filter(x => x.parent_id === c.id), o = isSub ? st[c.id] || { n: 0 } : sum(c.id), op = open.has(c.id);
+    return `<div class="ctr${isSub ? ' csub' : ''}" data-cname="${esc(skey(c.name))}">${isSub ? '<span class="cline"></span>' : `<button class="ctog${subs.length ? '' : ' none'}" data-ctog="${c.id}" aria-label="${op ? 'Close' : 'Open'}" ${subs.length ? '' : 'tabindex="-1"'}>${subs.length ? (op ? '▾' : '▸') : ''}</button>`}
+      <button class="cname" ${!isSub && subs.length ? `data-ctog="${c.id}"` : `data-cat="${c.id}"`}>${isSub ? '' : `<span class="cdot" style="background:${catColor(c.id)}"></span>`}${catIco(c.id)}<span class="cnm">${esc(c.name)}</span>${subs.length ? `<span class="ccount">${subs.length}</span>` : ''}<small class="sub">${info(o)}</small></button>
+      <button class="cmore" data-cat="${c.id}" aria-label="Rename, move or merge ${esc(c.name)}">⋯</button></div>` +
+      (!isSub && subs.length ? `<div class="csubs"${op ? '' : ' hidden'}>${order(subs, x => st[x.id] || { n: 0, amt: 0, last: '' }).map(x => row(x, true)).join('')}<button class="catadd" data-addsub="${c.id}">+ subcategory of ${esc(c.name)}</button></div>` : ''); };
   const block = (kind, title) => { const tops = order(C.rows.filter(c => !c.parent_id && c.kind === kind), c => sum(c.id));
-    return `<h2 class="sect">${title}</h2><div class="card"><div class="catlist">${tops.map(t => `<div class="cat"><button class="catn" data-cat="${t.id}"><span class="cdot" style="background:${catColor(t.id)}"></span>${catIco(t.id)}${esc(t.name)} <span class="sub">${info(sum(t.id))}</span></button>
-      ${order(C.rows.filter(c => c.parent_id === t.id), c => st[c.id] || { n: 0, amt: 0, last: '' }).map(c => `<button class="catn sub2" data-cat="${c.id}">› ${catIco(c.id)}${esc(c.name)} <span class="sub">${info(st[c.id] || { n: 0 })}</span></button>`).join('')}
-      <button class="catadd" data-addsub="${t.id}">+ subcategory</button></div>`).join('')}</div>
+    return `<h2 class="sect">${title} <span class="sub">${tops.length}</span></h2><div class="card"><div class="ctree">${tops.map(t => row(t)).join('')}</div>
       <div class="btns"><button class="btn light" data-addcat="${kind}">+ ${title.replace(/s$/, '')} category</button></div></div>`; };
-  return `<div class="card"><label class="f" style="margin:0"><span>Sort</span><select id="c-sort">${[['own', 'Your order'], ['name', 'Name A–Z'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>` +
+  return `<div class="card"><div class="f2"><label class="f" style="margin:0"><span>Find</span><input id="c-find" autocomplete="off" placeholder="Type part of a name" value="${esc(state.cfind || '')}"></label>
+    <label class="f" style="margin:0"><span>Sort</span><select id="c-sort">${[['own', 'Your order'], ['name', 'Name A–Z'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <div class="btns" style="margin-top:8px"><button class="btn light small" data-act="cat-openall">Open all</button><button class="btn light small" data-act="cat-closeall">Close all</button>${nSl ? `<button class="btn small" data-act="cat-slash">Fix ${nSl} name${nSl > 1 ? 's' : ''} with “/”</button>` : ''}${nDup ? `<button class="btn small" data-act="cat-dups">Join ${nDup} doubled name${nDup > 1 ? 's' : ''}</button>` : ''}</div></div>` +
 block('out', 'Expenses') + block('in', 'Income') + block('save', 'Savings & investments') +
     `<div class="btns" style="padding:0 2px"><button class="btn" data-go="tidy">🧹 Tidy up</button><button class="btn light" data-act="cat-merge-many">Merge several categories…</button><button class="btn light" data-act="cat-clean">Remove categories nothing uses</button></div>` + rulesHtml() +
-    `<p class="sub" style="padding:0 6px">Tap a name to rename, merge or move it. Subcategories go one level deep only, to keep things simple. Savings & investments (like buying metals) are not counted as spending.</p>`;
+    `<p class="sub" style="padding:0 6px">Tap a main category to see its subcategories; ⋯ to rename it, move it up or down, make it a subcategory (or a main one again), or merge it. Nothing is lost: every transaction follows. Savings & investments (like buying metals) are not counted as spending.</p>`;
 }
 function rulesHtml() {
   const rs = q('SELECT * FROM payee_rules ORDER BY pattern'), A = Object.fromEntries(q('SELECT id, name FROM accounts').map(a => [a.id, a.name]));
   return `<h2 class="sect">Remembered payees <span class="sub">used when you import and type</span></h2><div class="card">` +
-    (rs.length ? `<div class="txns" style="margin-top:0">${rs.map(r => `<div class="txn" data-rule="${r.id}"><div class="txn-top"><span class="txn-desc">${esc(r.pattern.toUpperCase())}</span></div>
+    (rs.length ? `<div class="txns" style="margin-top:0">${rs.map(r => `<div class="txn" data-rule="${r.id}"><div class="txn-top"><span class="txn-desc">${esc(r.pattern.split('#')[0].toUpperCase())}${r.pattern.includes('#') ? ` <span class="sub">amount ${esc(fmtNum(+r.pattern.split('#')[1]))}</span>` : ''}</span></div>
       <div class="txn-body"><div class="sub">${r.name ? 'shown as <b>' + esc(r.name) + '</b>' : ''}${r.name && (r.category_id || r.to_account_id) ? ' · ' : ''}${r.link ? ' · linked to ' + esc(linkLabel(r.link)) + ' ' : ''}${r.to_account_id ? '→ transfer to ' + esc(A[r.to_account_id] || '?') : r.category_id ? '→ ' + esc(cats().label(r.category_id)) : ''}</div></div></div>`).join('')}</div>`
       : `<p class="sub">None yet. When you give a payee a category, the app remembers it here, and imports use it next time.</p>`) +
     `<div class="btns"><button class="btn light" data-act="add-rule">+ Add one</button><button class="btn light" data-act="p-similar">Find payees that look alike</button></div></div>`;
 }
 function ruleForm(id) {
-  const r = id ? q('SELECT * FROM payee_rules WHERE id=?', [id])[0] : {}, accts = q('SELECT * FROM accounts ORDER BY name').filter(a => acctOpen(a) || a.id === r.to_account_id);
+  const r = id ? q('SELECT * FROM payee_rules WHERE id=?', [id])[0] : {}, accts = q('SELECT * FROM accounts ORDER BY abc(name)').filter(a => acctOpen(a) || a.id === r.to_account_id);
   openSheet(`<h2>${id ? 'Remembered payee' : 'New remembered payee'}</h2>
     ${field('pattern', 'Description contains', r.pattern ? r.pattern.toUpperCase() : '', 'autocomplete="off" placeholder="e.g. METRO or ATM"')}
     ${field('name', 'Show it as (optional)', r.name, 'autocomplete="off" placeholder="e.g. Metro"')}
@@ -3487,12 +3537,12 @@ function catForm(id, parentId, kind) {
       <input name="icon2" placeholder="or type or paste any emoji" maxlength="8" value="${esc(c.icon && !CAT_EMOJI.includes(c.icon) ? c.icon : '')}" autocomplete="off"></div>
     <div class="f"><span class="flabel">Colour${c.parent_id ? ' (empty: the main category\'s)' : ''}</span><div class="swatches">${['', ...CAT_COLORS].map(k => `<label class="swc"><input type="radio" name="color" value="${k}"${(c.color || '') === k ? ' checked' : ''}><span style="${k ? 'background:' + k : ''}">${k ? '' : 'auto'}</span></label>`).join('')}</div></div>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
-    ${id ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div><p class="hint">Deleting moves its transactions to ' + (c.parent_id ? 'the main category' : '"No category"') + '.</p>' : ''}`, box => {
+    ${id ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div><p class="hint">Deleting moves its transactions to ' + (c.parent_id ? 'the main category' : '"No category"; its subcategories become main categories and keep theirs') + '. To keep them sorted, merge it into another category instead.</p>' : ''}`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'delete') { ask('Delete this category?').then(y => { if (!y) return;
         for (const tb of ['transactions', 'recurring']) run(`UPDATE ${tb} SET category_id=? WHERE category_id=?`, [c.parent_id || null, id]);
-        for (const sub of q('SELECT id FROM categories WHERE parent_id=?', [id])) { for (const tb of ['transactions', 'recurring']) run(`UPDATE ${tb} SET category_id=NULL WHERE category_id=?`, [sub.id]); run('DELETE FROM categories WHERE id=?', [sub.id]); }
+        run('UPDATE categories SET parent_id=NULL WHERE parent_id=?', [id]);   /* 1.57: its subcategories stay, as main categories, with their transactions */
         run('DELETE FROM categories WHERE id=?', [id]); clearCats(); save(); closeSheet(); render(); }); return; }
       const fd = formData(box), name = (fd.name || '').trim(); if (!name) return bad('Enter a name.');
       const icon = (fd.icon2 || '').trim() || (box.querySelector('[name=icon]:checked') || {}).value || null, color = (box.querySelector('[name=color]:checked') || {}).value || null;
@@ -3567,7 +3617,7 @@ function reportsHtml() {
   for (const l of q('SELECT * FROM loans WHERE closed=0 AND due_date<?', [today()])) { const s = loanStats(l); if (s.owed > 0.005) notes.push(`<span class="down">${esc(l.person)} is late repaying ${money(s.owed, l.currency || H)} (due ${fmtDate(l.due_date)}).</span>`); }
   for (const c of q("SELECT * FROM accounts WHERE type='credit' AND credit_limit>0")) { const bl = acctBalance(c.id); if (bl && -bl.balance / c.credit_limit > 0.7) notes.push(`<span class="down">${esc(c.name)} is at ${Math.round(-bl.balance / c.credit_limit * 100)}% of its limit.</span>`); }
   const max = sorted.length ? sorted[0][1] : 1;
-  let h = `<h2 class="sect" data-ftot="${esc(sgnW(cur.totalIn - cur.total, H))} left">Reports</h2><div class="card"><div class="segs">${segs}</div>
+  let h = `<h2 class="sect" data-ftot="${esc(sgnW(cur.totalIn - cur.total, H))} left">Reports</h2><div class="btns" style="margin:0 0 8px"><button class="btn light" data-act="asset-report">📊 Properties and assets: money report</button></div><div class="card"><div class="segs">${segs}</div>
     <div class="ie3"><div class="stat"><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat"><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over <small class="sub">(property rent and costs included)</small></div><div class="v ${signCls(cur.totalIn - cur.total)}">${whole(cur.totalIn - cur.total, H)}</div></div></div>
     <div class="flowbox"><div class="flowh">Money in and out <small class="sub">every deposit and payment, except moves between your own accounts</small></div>
       <div class="ie3"><div class="stat"><div class="k">Money in</div><div class="v up">${whole(cur.moneyIn, H)}</div></div><div class="stat"><div class="k">Money out</div><div class="v down">${whole(cur.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(cur.moneyIn - cur.moneyOut)}">${whole(cur.moneyIn - cur.moneyOut, H)}</div></div></div>
@@ -3690,7 +3740,7 @@ function printReport() {
 
   if (t.missing) h += '<p class="pnote">Some items have no price or exchange rate yet and are left out.</p>';
   /* accounts */
-  const as = q('SELECT * FROM accounts ORDER BY type, name');
+  const as = q('SELECT * FROM accounts ORDER BY type, abc(name)');
   if (as.length) {
     h += `<h2>Bank accounts, cash & credit cards</h2><table><thead><tr><th>Account</th><th>As of</th><th class="n">Share</th><th class="n">Balance</th></tr></thead><tbody>` +
       as.map(a => { const b = acctBalance(a.id), v = b ? conv(b.balance * shareOf(a), a.currency || H, H) : null, cr = a.type === 'credit';
@@ -3698,7 +3748,7 @@ function printReport() {
           <td>${b ? fmtDate(b.date) : ''}</td>${td(shareLbl(a))}${td(m(v), v < 0 ? 'down' : '')}</tr>`; }).join('') + `</tbody></table>`;
   }
   /* property */
-  const ps = q('SELECT * FROM properties ORDER BY name');
+  const ps = q('SELECT * FROM properties ORDER BY abc(name)');
   if (ps.length) {
     h += `<h2>Real estate</h2><table><thead><tr><th>Property</th><th class="n">Share</th><th class="n">Invested</th><th class="n">Value</th><th class="n">Net cashflow, last 12 months</th><th class="n">Next 12 months, est.</th></tr></thead><tbody>` +
       ps.map(p => { const s = propertyStats(p), k = s.share, c = p.currency || H, cv = v => conv(v * k, c, H);
@@ -3726,7 +3776,7 @@ function printReport() {
         return `<tr><td>${esc(l.person)}${l.rate ? `<div class="psub">${l.rate}% a year</div>` : ''}</td><td>${fmtDate(l.date)}</td><td class="${s.overdue || s.off ? 'down' : ''}">${s.off ? 'written off' : l.closed ? 'repaid' : l.due_date ? fmtDate(l.due_date) : ''}</td>${td(money(l.amount, c, { dec: 0 }))}${td(money(s.repaid, c, { dec: 0 }))}${td(money(s.owed, c, { dec: 0 }))}</tr>`; }).join('') + `</tbody></table>`;
   }
   /* other assets */
-  const os = q('SELECT * FROM other_assets ORDER BY name');
+  const os = q('SELECT * FROM other_assets ORDER BY abc(name)');
   if (os.length) {
     h += `<h2>Other assets</h2><table><thead><tr><th>Asset</th><th class="n">Share</th><th class="n">Paid</th><th class="n">Value</th></tr></thead><tbody>` +
       os.map(o => { const v = assetValue(o.id), k = shareOf(o), c = o.currency || H;
@@ -3834,7 +3884,7 @@ function renderLoan(id) {
 }
 function loanForm(id) {
   const l = id ? q('SELECT * FROM loans WHERE id=?', [id])[0] : { date: today(), currency: home() };
-  const accts = q("SELECT * FROM accounts WHERE type<>'credit' ORDER BY name").filter(acctOpen);
+  const accts = q("SELECT * FROM accounts WHERE type<>'credit' ORDER BY abc(name)").filter(acctOpen);
   const people = q('SELECT DISTINCT person FROM loans ORDER BY person').map(r => r.person);
   openSheet(`<h2>${id ? 'Edit' : 'New'} loan</h2>
     ${field('person', 'Lent to', l.person, 'autocomplete="off" list="lpeople" placeholder="name"')}<datalist id="lpeople">${people.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
@@ -3881,7 +3931,7 @@ function loanForm(id) {
 function loanPayForm(loanId, payId) {
   const l = q('SELECT * FROM loans WHERE id=?', [loanId])[0]; if (!l) return;
   const p = payId ? q('SELECT * FROM loan_payments WHERE id=?', [payId])[0] : { date: today() };
-  const s = loanStats(l), c = l.currency || home(), accts = q("SELECT * FROM accounts WHERE type<>'credit' ORDER BY name").filter(acctOpen);
+  const s = loanStats(l), c = l.currency || home(), accts = q("SELECT * FROM accounts WHERE type<>'credit' ORDER BY abc(name)").filter(acctOpen);
   openSheet(`<h2>${esc(l.person)}: ${payId ? 'edit' : 'new'} repayment</h2>
     <p class="sub">Still owed: <b>${money(s.owed, c)}</b></p>
     <div class="f2">${field('principal', 'Repaid (' + c + ')', p.principal)}${field('interest', l.profit ? 'Interest or profit received (optional)' : 'Interest received (optional)', p.interest)}</div>
@@ -4029,6 +4079,12 @@ function csvToTxs(rows, map) {
 }
 /* ---- matching and guessing ---- */
 const normPayee = s => String(s || '').toLowerCase().replace(/[#*]\s*\d+|\d{3,}|\s+/g, ' ').replace(/[^a-z& ]/g, '').trim();
+/* 1.57: a remembered link, by name, and (when one payee serves several properties) by name and amount: "=name#1250.00" */
+function linkRule(raw, amount, rules) {
+  const n0 = normPayee(raw), ek = exactKey(raw), a = Math.abs(+amount || 0), hit = r0 => { const [pt, am] = r0.pattern.split('#');
+    if (am != null && Math.abs(a - +am) > 0.005) return false; return pt[0] === '=' ? ek === pt.slice(1) : (n0 === pt || (pt.length >= 4 && n0.includes(pt))); };
+  const L = (rules || payeeRules()).filter(r0 => r0.link); return L.find(r0 => r0.pattern.includes('#') && hit(r0)) || L.find(r0 => !r0.pattern.includes('#') && hit(r0)) || null;
+}
 const exactKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');   /* 1.56: the name with its numbers, without spaces or dashes: "Maple 1 - 112" = "Maple 1-112" ≠ "Maple 1-314" */
 const firstWord = s => (normPayee(s).split(' ').find(w => w.length >= 4) || '');
 function payeeMemory() {   /* the category you chose most recently for each payee (or, failing that, its first word: "METRO #456" like "METRO #123") */
@@ -4107,7 +4163,7 @@ function prepareImport(parsed, accountId, opts) {
       if (pair) pairUsed.add(pair.id);
     }
     const xc = transferCat(), likely = !!pair && (xlike(x) || xlike(pair) || (xc && (pair.category_id === xc || cat === xc)) || !pair.category_id);
-    const lr = transferTo ? null : [x.payee, nr ? x.memo : null].filter(Boolean).map(raw => { const n0 = normPayee(raw); return rules.find(r0 => r0.link && (r0.pattern[0] === '=' ? exactKey(raw) === r0.pattern.slice(1) : (n0 === r0.pattern || (r0.pattern.length >= 4 && n0.includes(r0.pattern))))); }).find(Boolean);   /* 1.56: "=" rules match the exact name, numbers included (unit 112 is not unit 314) */   /* 1.39: a remembered link (a property's condo fees, its taxes…) */
+    const lr = transferTo ? null : [x.payee, nr ? x.memo : null].filter(Boolean).map(raw => linkRule(raw, x.amount, rules)).find(Boolean);   /* 1.56: "=" rules match the exact name, numbers included (unit 112 is not unit 314) */   /* 1.39: a remembered link (a property's condo fees, its taxes…) */
     rows.push(Object.assign({}, x, { iid, dup, kind: transferTo ? 'transfer' : kind, cat: transferTo ? null : cat, transferTo, pair, linkPair: likely, xlike: !pair && !transferTo && xlike(x), link: lr ? lr.link : null }));
   }
   return { rows, account: a };
@@ -4165,7 +4221,7 @@ let toastLater = '';
 const tail4 = s => s ? '…' + String(s).replace(/\s/g, '').slice(-4) : '';
 function multiReview(parts) {
   let map = {}; try { map = JSON.parse(getSetting('import_map', '{}')) || {}; } catch (e) { map = {}; }
-  const accts = () => q('SELECT * FROM accounts ORDER BY name').filter(a => acctOpen(a) || Object.values(map).includes(a.id));
+  const accts = () => q('SELECT * FROM accounts ORDER BY abc(name)').filter(a => acctOpen(a) || Object.values(map).includes(a.id));
   const guess = p => { if (p.acctId && map[p.acctId] && accts().some(a => a.id === map[p.acctId])) return String(map[p.acctId]); return 'new'; };
   const label = p => (p.credit ? 'Credit card' : p.kindHint === 'SAVINGS' ? 'Savings' : p.kindHint === 'CREDITLINE' ? 'Line of credit' : 'Chequing') + ' ' + tail4(p.acctId);
   openSheet(`<h2>Import ${parts.length} accounts</h2><p class="sub">Your bank put several accounts in this file. Choose where each one goes; the app remembers it for next time.</p>
@@ -4268,7 +4324,7 @@ function csvMapForm(rows, accountId) {
 }
 function importReview(parsed, accountId) {
   let map0 = {}; try { map0 = JSON.parse(getSetting('import_map', '{}')) || {}; } catch (e) { map0 = {}; }
-  const accts = q('SELECT * FROM accounts ORDER BY name').filter(a => acctOpen(a) || a.id === +accountId || a.id === (parsed.acctId && map0[parsed.acctId]));
+  const accts = q('SELECT * FROM accounts ORDER BY abc(name)').filter(a => acctOpen(a) || a.id === +accountId || a.id === (parsed.acctId && map0[parsed.acctId]));
   let map = {}; try { map = JSON.parse(getSetting('import_map', '{}')) || {}; } catch (e) { map = {}; }
   let acc = accountId || (parsed.acctId && map[parsed.acctId]) || (accts.find(a => parsed.credit ? a.type === 'credit' : a.type !== 'credit') || accts[0]).id;
   if (!accts.some(a => a.id === +acc)) acc = accts[0].id;
@@ -4333,7 +4389,7 @@ function breakdownData(a, b) {
   const groups = new Map(), rows = []; let dep = 0, pay = 0;
   for (const t of txs) {
     let v;   /* + deposit, − payment */
-    if (one) v = txEffect(t, one, cur);
+    if (one) v = txEffect(Object.assign({}, t, { nobal: 0 }), one, cur);
     else { const c = (A[t.account_id] || {}).currency || H; v = (c === H ? t.amount : conv(t.amount, c, H) || 0) * (t.kind === 'in' ? 1 : -1); }
     if (!v) continue;
     const top = C.top(t.category_id);
@@ -4352,7 +4408,7 @@ function breakdownData(a, b) {
 }
 function breakdownHtml(a, b) {
   state.bdBy = state.bdBy || 'cat'; state.bdView = state.bdView || 'table'; state.bdMeasure = state.bdMeasure || 'pay';
-  const D = breakdownData(a, b), c = D.cur, accts = q('SELECT id, name FROM accounts ORDER BY name');
+  const D = breakdownData(a, b), c = D.cur, accts = q('SELECT id, name FROM accounts ORDER BY abc(name)');
   const sel = (key, opts, val) => `<select data-bd="${key}">${opts.map(([k, l]) => `<option value="${k}"${String(val) === String(k) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   let h = `<h2 class="sect" data-ftot="${esc((D.dep - D.pay >= 0 ? '+' : '−') + money(Math.abs(D.dep - D.pay), c))}">Breakdown <span class="sub">deposits and payments</span></h2><div class="card">
     <div class="f2"><label class="f"><span>Group by</span>${sel('bdBy', BD_BY, state.bdBy)}</label><label class="f"><span>Account</span>${sel('bdAcct', [['', 'All accounts']].concat(accts.map(x => [x.id, x.name])), state.bdAcct || '')}</label></div>
@@ -4482,7 +4538,7 @@ async function tidyDo(act, arg) {
         mergeCat(id, into); clearCats(); save(); closeSheet(); toast('Moved'); render(); }; }); }
 }
 function catMergeMany() {
-  const C = cats(), rows = C.rows.slice().sort((a, b) => C.label(a.id).localeCompare(C.label(b.id)));
+  const C = cats(), rows = C.rows.slice().sort((a, b) => abc(C.label(a.id), C.label(b.id)));
   openSheet(`<h2>Merge several categories</h2><p class="sub">Tick the categories to merge, then choose the one they all go into. Their transactions, repeats and remembered payees move with them.</p>
     <div class="maybes" style="max-height:44vh;overflow:auto">${rows.map(c => `<label class="maybe"><input type="checkbox" data-mc="${c.id}"><span>${esc(C.label(c.id))} <small class="sub">${catUse(c.id).n}</small></span></label>`).join('')}</div>
     <label class="f"><span>Into</span><select name="into"><option value="">Choose…</option>${rows.map(c => `<option value="${c.id}">${esc(C.label(c.id))}</option>`).join('')}</select></label>
@@ -4643,7 +4699,7 @@ function reconPeriods(a) { const k = '__rp' + a.id; return BALC[k] || (BALC[k] =
 function reconPeriods0(a) {
   const bs = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date, COALESCE(created,0), id', [a.id]), out = [], cur = a.currency || home();
   const ck = (d, c) => d + '|' + String(Math.round(c || 0) + 1e15).padStart(18, '0');
-  const all = q('SELECT id, date, created, kind, amount, to_amount, account_id, to_account_id, category_id FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id]).map(t => [ck(t.date, t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
+  const all = q('SELECT id, date, created, kind, amount, to_amount, account_id, to_account_id, category_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id]).map(t => [ck(t.date, t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
   let j = 0;
   const sg = b => a.type === 'credit' ? -Math.abs(b) : b, cc = (cats().rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id;
   for (let i = 1; i < bs.length; i++) {
@@ -4908,7 +4964,8 @@ function selBar() {
   document.body.classList.toggle('selecting', !!state.sel);
   if (!state.sel) { b.hidden = true; return; }
   const n = state.sel.size, all = Array.from(view().querySelectorAll('[data-tx]')).length;
-  b.innerHTML = `<span class="grip" title="Drag to move this bar" aria-label="Move the bar">⠿</span><span class="sn"><b>${n}</b> selected</span><button data-sel="all">${n && n === all ? 'None' : 'All'}</button><button data-sel="edit"${n ? '' : ' disabled'}>Edit</button><button data-sel="del" class="dz"${n ? '' : ' disabled'}>Delete</button><button data-sel="done" aria-label="Done">✕</button>`;
+  /* 1.57: a small box out of the way (bottom right), not a full-width bar; drag ⠿ to move it */
+  b.innerHTML = `<span class="grip" title="Drag to move" aria-label="Move">⠿</span><span class="sn" title="${n} selected"><b>${n}</b></span><button data-sel="all" title="${n && n === all ? 'Select none' : 'Select all shown'}">${n && n === all ? 'None' : 'All'}</button><button data-sel="edit" title="Edit the selected"${n ? '' : ' disabled'}>✎</button><button data-sel="del" class="dz" title="Delete the selected"${n ? '' : ' disabled'}>🗑</button><button data-sel="done" title="Done" aria-label="Done">✕</button>`;
   b.hidden = false; placeSelBar();
 }
 /* 1.28: the bar can be dragged anywhere (it remembers where), so it never hides what you want to see */
@@ -4918,11 +4975,11 @@ function placeSelBar() {
   if (!SELPOS) { b.style.top = b.style.left = b.style.width = ''; b.style.bottom = b.style.right = ''; return; }
   const w = Math.min(b.offsetWidth || 360, window.innerWidth - 8), h = b.offsetHeight || 52;
   const x = Math.max(4, Math.min(window.innerWidth - w - 4, SELPOS.x)), y = Math.max(4, Math.min(window.innerHeight - h - 4, SELPOS.y));
-  Object.assign(b.style, { top: y + 'px', left: x + 'px', bottom: 'auto', right: 'auto', width: w + 'px' });
+  Object.assign(b.style, { top: y + 'px', left: x + 'px', bottom: 'auto', right: 'auto', width: '' });
 }
 (() => { const b = document.getElementById('selbar'); if (!b) return; let drag = null;
   b.addEventListener('pointerdown', e => { if (!e.target.closest('.grip')) return; e.preventDefault(); const r = b.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width }; b.setPointerCapture(e.pointerId); b.classList.add('moving'); });
-  b.addEventListener('pointermove', e => { if (!drag) return; SELPOS = { x: e.clientX - drag.dx, y: e.clientY - drag.dy }; b.style.width = drag.w + 'px'; placeSelBar(); });
+  b.addEventListener('pointermove', e => { if (!drag) return; SELPOS = { x: e.clientX - drag.dx, y: e.clientY - drag.dy }; placeSelBar(); });
   const end = () => { if (!drag) return; drag = null; b.classList.remove('moving'); try { localStorage.setItem('kjt_selbar', JSON.stringify(SELPOS)); } catch (e) { /* fine */ } };
   b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end);
   b.addEventListener('dblclick', e => { if (!e.target.closest('.grip')) return; SELPOS = null; try { localStorage.removeItem('kjt_selbar'); } catch (er) { /* fine */ } placeSelBar(); });
@@ -4939,7 +4996,7 @@ document.getElementById('selbar').addEventListener('click', e => {
   if (k === 'edit') multiEditForm(ids);
 });
 function multiEditForm(ids) {
-  const accts = q('SELECT * FROM accounts ORDER BY name').filter(acctOpen);
+  const accts = q('SELECT * FROM accounts ORDER BY abc(name)').filter(acctOpen);
   openSheet(`<h2>Change ${ids.length} transaction${ids.length > 1 ? 's' : ''}</h2><p class="sub">Only what you change here is changed; the rest stays as it is.</p>
     <label class="f"><span>Category</span><select name="cat"><option value="keep">Keep as it is</option>${catOptions('any', null).replace('<option value="">No category</option>', '<option value="none">No category</option>')}</select></label>
     <label class="f"><span>Account</span><select name="acct"><option value="keep">Keep as it is</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
@@ -5074,7 +5131,7 @@ const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', '
   'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades'];
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
-const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
+const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
 function syncMeta() {
   run('CREATE TABLE IF NOT EXISTS sync_tomb (tbl TEXT NOT NULL, uid TEXT NOT NULL, mod INTEGER, PRIMARY KEY(tbl, uid))');
   run('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); run('DELETE FROM sync_busy');
@@ -5307,7 +5364,7 @@ async function mergeFile() {
 }
 function syncCard() {
   return `<h2 class="sect">Sync between your devices</h2><div class="card">` + (SYNC.on
-    ? `<p class="sub">Syncing through the folder <b>${esc(SYNC.label || 'chosen')}</b>${SYNC.last ? ' · last checked ' + new Date(SYNC.last).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }) : ''}.${SYNC.err ? ` <span class="down">Problem: ${esc(SYNC.err)}</span>` : ''}</p>
+    ? `<p class="sub">Syncing <b>${esc(dbName(null))}</b> (this device: <code class="fpath">${esc(dbPath(null))}</code>) through the file <code class="fpath">${esc(SYNC_FILE)}</code> in the folder <b>${esc(SYNC.label || 'chosen')}</b>${SYNC.last ? ' · last checked ' + new Date(SYNC.last).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }) : ''}.${SYNC.err ? ` <span class="down">Problem: ${esc(SYNC.err)}</span>` : ''}</p>
       <p class="sub">Changes from your other devices come in by themselves while the app is open; changes made at the same time on two devices are combined.</p>
       <div class="btns"><button class="btn" data-act="sync-now">Sync now</button><button class="btn light" data-act="sync-stop">Stop syncing</button></div>`
     : `<p class="sub">Keep the same data on your phone and computer, privately: no account and no cloud.</p>
@@ -5345,7 +5402,7 @@ async function mmexImport() {
   if (!r.b64) { if (r.error) toast('Could not open the file: ' + r.error); return; }
   let m; try { m = new SQL.Database(b64ToBytes(r.b64)); qd(m, 'SELECT 1 FROM ACCOUNTLIST_V1 LIMIT 1'); }
   catch (e) { return toast('This is not an MMEX database (.mmb). If it ends in .emb, save it as .mmb in MMEX first.'); }
-  const info = mmexRead(m), accts = q('SELECT * FROM accounts ORDER BY name');
+  const info = mmexRead(m), accts = q('SELECT * FROM accounts ORDER BY abc(name)');
   const nowBal = id => { const b = acctBalance(id); return b ? b.balance : 0; }, firstHere = id => (q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0] || {}).d;
   openSheet(`<h2>Import from MMEX</h2><p class="sub">${info.accts.length} accounts. Choose where each one goes; "New" makes the account here with its opening balance. <b>Nothing you have is deleted or replaced.</b></p>
     ${info.accts.map((a, i) => `<div class="mpart"><div class="mph"><b>${esc(a.name)}</b> <span class="sub">${esc(a.mtype)} · ${esc(a.cur)} · ${a.n} transaction${a.n === 1 ? '' : 's'}${a.from ? ' · ' + fmtDate(a.from) + ' – ' + fmtDate(a.to) : ''}${a.closed ? ' · closed' : ''}</span></div>
@@ -5490,12 +5547,12 @@ function mmexDo(m, info, map, opt) {
         else if (kind !== 'transfer' && already(acct, date, kind, amt, payee)) { st.matched++; continue; }
         else if (kind === 'transfer' && pre[acct] && q("SELECT 1 FROM transactions WHERE kind='transfer' AND account_id=? AND to_account_id IS ? AND abs(amount-?)<0.005 AND abs(julianday(date)-julianday(?))<=7 LIMIT 1", [acct, toA, amt, date]).length) { st.matched++; continue; }
       }
-      const note = [t.NOTES, t.TRANSACTIONNUMBER ? '#' + t.TRANSACTIONNUMBER : ''].filter(Boolean).join(' ').slice(0, 200);
+      const note = [t.NOTES, t.TRANSACTIONNUMBER ? '#' + t.TRANSACTIONNUMBER : ''].filter(Boolean).join(' ').slice(0, 4000);
       const parts = splits[t.TRANSID] && kind !== 'transfer' ? splits[t.TRANSID] : null;
       if (parts) {
         for (const s of parts) { const iid = `mmex:${t.TRANSID}:${s.SPLITTRANSID}`; if (have.has(iid)) { st.again++; continue; }
           const v = +s.SPLITTRANSAMOUNT || 0, k = v < 0 ? (kind === 'in' ? 'out' : 'in') : kind;
-          ins.run([acct, date, k, Math.abs(v), ensureCat(s.CATEGID, s.SUBCATEGID), payee, [note, s.NOTES, '(split)'].filter(Boolean).join(' ').slice(0, 200), null, null, null, B, iid, null]); st.tx++; }
+          ins.run([acct, date, k, Math.abs(v), ensureCat(s.CATEGID, s.SUBCATEGID), payee, [note, s.NOTES, '(split)'].filter(Boolean).join(' ').slice(0, 4000), null, null, null, B, iid, null]); st.tx++; }
       } else {
         const iid = 'mmex:' + t.TRANSID; if (have.has(iid)) { st.again++; continue; }
         ins.run([acct, date, kind, amt, kind === 'transfer' || assetName ? null : ensureCat(t.CATEGID, t.SUBCATEGID), assetName ? assetName : payee, note, toA, null, null, B, iid, toAmt]); st.tx++;
@@ -5599,24 +5656,64 @@ function payeeList() {
 function payeesHtml() {
   const srt = state.psort || 'name', srch = low(state.psearch);
   let rows = payeeList(); if (srch) rows = rows.filter(r => low(r.payee).includes(srch));
-  rows.sort(srt === 'n' ? (a, b) => b.n - a.n : srt === 'amt' ? (a, b) => (b.outv + b.inv) - (a.outv + a.inv) : srt === 'last' ? (a, b) => (b.last < a.last ? -1 : 1) : (a, b) => a.payee.localeCompare(b.payee, 'en', { sensitivity: 'base' }));
+  rows.sort(srt === 'n' ? (a, b) => b.n - a.n : srt === 'amt' ? (a, b) => (b.outv + b.inv) - (a.outv + a.inv) : srt === 'last' ? (a, b) => (b.last < a.last ? -1 : 1) : (a, b) => abc(a.payee, b.payee));
   const sel = state.psel || new Set();
   let h = `<h2 class="sect">Payees <span class="sub">who you pay and who pays you</span></h2><div class="card">
     <div class="btns" style="margin-top:0"><button class="btn" data-go="tidy">🧹 Tidy up categories and payees</button></div>
-    <div class="f2"><label class="f"><span>Sort</span><select id="p-sort">${[['name', 'Name A–Z'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <div class="f2"><label class="f"><span>Sort</span><select id="p-sort">${[['name', 'Name A–Z'], ['cat', 'By category (groups)'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Search</span><input id="p-search" value="${esc(state.psearch || '')}" autocomplete="off" placeholder="name…"></label></div>
     <div class="btns"><button class="btn light" data-act="p-similar">Find similar payees</button>${rows.length && rows.length <= 300 && srch ? `<button class="btn light" data-act="p-tickall">Tick all ${rows.length} shown</button>` : ''}</div>
     ${sel.size ? `<div class="btns"><button class="btn" data-act="p-merge">Merge ${sel.size} into one…</button><button class="btn light" data-act="p-cat">Category for ${sel.size}…</button></div><div class="btns"><button class="btn light" data-act="p-clear">Untick all</button></div>`
       : '<p class="sub" style="margin:6px 0 0">Tick payees to merge them (e.g. "METRO #123" and "Metro") or give them a category together. Tap a name to rename it.</p>'}</div>`;
   if (!rows.length) return h + `<div class="card empty">No payees${srch ? ' match' : ' yet'}.</div>`;
+  const prow = r => `<div class="txrow prow${sel.has(r.payee) ? ' picked' : ''}"><span class="tick${sel.has(r.payee) ? ' on' : ''}" data-ptick="${esc(r.payee)}"></span>
+    <div class="txl" data-payee="${esc(r.payee)}"><div class="txt">${esc(r.payee)}</div><div class="sub">${r.n} · ${r.cat ? '→ ' + esc(cats().label(r.cat)) : r.usual ? 'usually ' + esc(cats().label(r.usual)) : 'no category'}${r.rule && r.rule.link ? ' · 🔗 ' + esc(linkLabel(r.rule.link)) : ''}</div></div>
+    <div class="txa" data-payee="${esc(r.payee)}">${whole(r.outv + r.inv, home())}</div></div>`;
+  /* 1.57: grouped by category, like the category tree: tap a group to open it */
+  if (srt === 'cat') { const G = new Map(); for (const r of rows) { const k = r.cat || r.usual || 0; if (!G.has(k)) G.set(k, []); G.get(k).push(r); }
+    const keys = [...G.keys()].sort((a, b) => (!a) - (!b) || abc(cats().label(a), cats().label(b))), op = state.pgopen || (state.pgopen = new Set());
+    return h + `<div class="card"><div class="ctree">${keys.map(k => { const L = G.get(k).sort((a, b) => abc(a.payee, b.payee)), o = op.has(k) || !!srch, tot = L.reduce((x, r) => x + r.outv + r.inv, 0);
+      return `<div class="ctr"><button class="ctog" data-pgrp="${k}">${o ? '▾' : '▸'}</button><button class="cname" data-pgrp="${k}">${k ? catIco(k) : ''}<span class="cnm">${k ? esc(cats().label(k)) : 'No category'}</span><span class="ccount">${L.length}</span><small class="sub">${whole(tot, home())}</small></button></div>
+        <div class="csubs"${o ? '' : ' hidden'}><div class="txlist">${L.map(prow).join('')}</div></div>`; }).join('')}</div></div>`; }
   h += `<div class="card"><div class="txlist">${rows.map(r => `<div class="txrow prow${sel.has(r.payee) ? ' picked' : ''}"><span class="tick${sel.has(r.payee) ? ' on' : ''}" data-ptick="${esc(r.payee)}"></span>
     <div class="txl" data-payee="${esc(r.payee)}"><div class="txt">${esc(r.payee)}</div><div class="sub">${r.n} · ${r.cat ? '→ ' + esc(cats().label(r.cat)) : r.usual ? 'usually ' + esc(cats().label(r.usual)) : 'no category'}</div></div>
     <div class="txa" data-payee="${esc(r.payee)}">${whole(r.outv + r.inv, home())}</div></div>`).join('')}</div></div>`;
   return h;
 }
+/* 1.57: one payee (a management company, a city) for several properties: choose the property for each of its transactions.
+   Only the link changes (amounts, dates, categories and balances stay as they are). */
+function payeeProps(name) {
+  const txs = q("SELECT * FROM transactions WHERE payee=? ORDER BY date DESC, id DESC LIMIT 400", [name]); if (!txs.length) return toast('No transactions');
+  const A = Object.fromEntries(q('SELECT id, name, currency FROM accounts').map(a => [a.id, a])), H = home();
+  const pd = {}; for (const x of q('SELECT id, purchase_date d FROM properties')) pd['property:' + x.id] = x.d;
+  for (const x of q('SELECT id, purchase_date d FROM other_assets')) pd['asset:' + x.id] = x.d; for (const x of q('SELECT id, purchase_date d FROM metal_holdings')) pd['metal:' + x.id] = x.d;
+  const base = l => String(l || '').split(':').slice(0, 2).join(':');
+  openSheet(`<h2>🏠 ${esc(name)}: which property?</h2><p class="sub" style="margin-top:0">Choose what each payment is for. Only the link changes: amounts, dates and balances stay exactly as they are.</p>
+    <div class="f2"><label class="f"><span>Set all the ticked ones to</span><select name="all">${linkOptions('')}</select></label><div class="btns" style="align-self:end"><button class="btn light" data-f="setall">Apply to ticked</button></div></div>
+    <div class="ptxl">${txs.map(t => `<div class="ptx"><label class="ptk"><input type="checkbox" data-k="${t.id}"></label><div class="ptd"><b>${fmtDate(t.date)}</b> · ${t.kind === 'in' ? '+' : '−'}${money(t.amount, (A[t.account_id] || {}).currency || H)}<div class="sub">${esc((A[t.account_id] || {}).name || '')}${t.note ? ' · ' + esc(t.note) : ''}</div></div>
+      <select name="l${t.id}">${linkOptions(t.link || '')}</select></div>`).join('')}</div>
+    <label class="switch"><span>Remember by amount: next time ${esc(name)} with the same amount goes to the same property (imports)</span><input type="checkbox" name="learn" checked></label>
+    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'setall') { const v = box.querySelector('[name=all]').value; let n = 0; box.querySelectorAll('[data-k]:checked').forEach(c => { box.querySelector(`[name=l${c.dataset.k}]`).value = v; n++; }); return toast(n ? n + ' set: press Save' : 'Tick some first'); }
+      const d = formData(box); let n = 0, skipped = 0; const byAmt = {};
+      db.exec('BEGIN');
+      try { for (const t of txs) { const v = d['l' + t.id] || ''; const pdate = pd[base(v)];
+          if (v && pdate && t.date < pdate) { skipped++; continue; }
+          if ((t.link || '') !== v) { run('UPDATE transactions SET link=? WHERE id=?', [v || null, t.id]); n++; }
+          if (v) { const k = t.amount.toFixed(2); (byAmt[k] = byAmt[k] || new Set()).add(v); } }
+        if (d.learn !== undefined && box.querySelector('[name=learn]').checked) { const key = '=' + exactKey(name);
+          for (const [amt, set] of Object.entries(byAmt)) { if (set.size !== 1) continue; const lk = [...set][0], pat = key + '#' + amt, ex = q('SELECT id FROM payee_rules WHERE pattern=?', [pat])[0];
+            if (ex) run('UPDATE payee_rules SET link=? WHERE id=?', [lk, ex.id]); else run('INSERT INTO payee_rules(pattern,link,created) VALUES(?,?,?)', [pat, lk, Date.now()]); }
+          const all = new Set(Object.values(byAmt).flatMap(x => [...x])); if (all.size > 1) { run('UPDATE payee_rules SET link=NULL WHERE pattern=?', [key]); run('DELETE FROM payee_rules WHERE pattern=? AND category_id IS NULL AND to_account_id IS NULL AND name IS NULL', [key]); }   /* one link for every payment no longer fits */
+        }
+        db.exec('COMMIT'); } catch (err) { db.exec('ROLLBACK'); throw err; }
+      save(); closeSheet(); toast(`${n} updated${skipped ? `; ${skipped} left as they were (dated before the property was bought)` : ''}`); render(); };
+  });
+}
 function payeeForm(name) {
   const r = payeeList().find(x => x.payee === name); if (!r) return;
-  const others = q("SELECT DISTINCT payee FROM transactions WHERE payee IS NOT NULL AND payee<>'' AND payee<>? ORDER BY payee LIMIT 500", [name]).map(x => x.payee);
+  const others = q("SELECT DISTINCT payee FROM transactions WHERE payee IS NOT NULL AND payee<>'' AND payee<>? ORDER BY abc(payee) LIMIT 500", [name]).map(x => x.payee);
   openSheet(`<h2>${esc(name)}</h2><p class="sub">${r.n} transaction${r.n === 1 ? '' : 's'} · last ${fmtDate(r.last)}</p>
     ${field('name', 'Name', name, 'autocomplete="off" list="p-others"')}<datalist id="p-others">${others.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
     <p class="hint">Type the name of another payee to merge this one into it.</p>
@@ -5624,10 +5721,11 @@ function payeeForm(name) {
     <label class="switch"><span>Also put its transactions without a category in it</span><input type="checkbox" name="fill" checked></label>
     <label class="switch"><span>Put ALL its transactions in it</span><input type="checkbox" name="all"></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
-    <div class="btns"><button class="btn light" data-f="list">See its transactions</button>${r.rule ? '<button class="btn light" data-f="forget">Forget its category</button>' : ''}</div>`, box => {
+    <div class="btns"><button class="btn light" data-f="list">See its transactions</button><button class="btn light" data-f="props">🏠 Which property each one is for…</button>${r.rule ? '<button class="btn light" data-f="forget">Forget its category</button>' : ''}</div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'list') { closeSheet(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txSearch: name, txCat: '' }); render(); return; }
+      if (f === 'props') { closeSheet(); return payeeProps(name); }
       if (f === 'forget') { run('DELETE FROM payee_rules WHERE id=?', [r.rule.id]); save(); closeSheet(); render(); return; }
       const d = formData(box), nn = (d.name || '').trim(), cat = +d.cat || null; if (!nn) return bad('Enter a name.');
       db.exec('BEGIN');
@@ -5664,30 +5762,117 @@ function payeeCatForm(names) {
 
 /* ---- categories: merge, move, clean up ---- */
 function catUse(id) { return q('SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM transactions WHERE category_id=?', [id])[0]; }
+
+document.addEventListener('click', e => {   /* 1.57: payee groups open and close in place */
+  const t = e.target.closest('[data-pgrp]'); if (!t || !APP_READY) return; e.preventDefault(); e.stopPropagation();
+  const k = +t.dataset.pgrp, op = state.pgopen || (state.pgopen = new Set()), r = t.closest('.ctr'), box = r && r.nextElementSibling;
+  if (op.has(k)) op.delete(k); else op.add(k); if (box) box.hidden = !op.has(k); const tg = r.querySelector('.ctog'); if (tg) tg.textContent = op.has(k) ? '▾' : '▸';
+}, true);
+/* 1.57: the category tree: open and close a main category in place, and find by name */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-ctog]'); if (!t || !APP_READY) return; e.preventDefault(); e.stopPropagation();
+  const id = +t.dataset.ctog, open = state.copen || (state.copen = new Set()), r = t.closest('.ctr'), box = r && r.nextElementSibling;
+  if (open.has(id)) open.delete(id); else open.add(id);
+  if (box && box.classList.contains('csubs')) { box.hidden = !open.has(id); const tg = r.querySelector('.ctog'); if (tg) tg.textContent = open.has(id) ? '▾' : '▸'; }
+}, true);
+function catFilter() {
+  const v = skey(state.cfind || '').trim(), open = state.copen || new Set();
+  document.querySelectorAll('.ctree > .ctr').forEach(r => { const id = +r.querySelector('[data-cat]').dataset.cat, nx = r.nextElementSibling, box = nx && nx.classList.contains('csubs') ? nx : null;
+    const subs = box ? [...box.querySelectorAll('.ctr')] : [];
+    if (!v) { r.hidden = false; subs.forEach(x => x.hidden = false); if (box) box.hidden = !open.has(id); return; }
+    const hitTop = r.dataset.cname.includes(v), hits = subs.filter(x => x.dataset.cname.includes(v));
+    r.hidden = !hitTop && !hits.length;
+    if (hits.length) { if (box) box.hidden = false; subs.forEach(x => x.hidden = !hitTop && !hits.includes(x)); }
+    else { subs.forEach(x => x.hidden = false); if (box) box.hidden = r.hidden || !open.has(id); } });
+}
+/* move a category under another main one (its own subcategories come along; same names are joined), or make it a main one */
+function moveCatUnder(id, into) {
+  const C = cats(), c = C.byId[id], T = into ? C.byId[into] : null; if (!c || id === into) return;
+  db.exec('BEGIN');
+  try {
+    if (!T) { run('UPDATE categories SET parent_id=NULL WHERE id=?', [id]);
+      const twin = C.rows.find(x => !x.parent_id && x.id !== id && x.kind === c.kind && low(x.name) === low(c.name)); db.exec('COMMIT'); clearCats(); if (twin) mergeCat(id, twin.id); return; }
+    const moveOne = (x) => { const twin = cats().rows.find(y => y.parent_id === T.id && y.id !== x.id && low(y.name) === low(x.name));
+      if (twin) { for (const tb of ['transactions', 'recurring', 'payee_rules']) run(`UPDATE ${tb} SET category_id=? WHERE category_id=?`, [twin.id, x.id]); run('DELETE FROM categories WHERE id=?', [x.id]); }
+      else run('UPDATE categories SET parent_id=?, kind=? WHERE id=?', [T.id, T.kind, x.id]); clearCats(); };
+    for (const sb of C.rows.filter(x => x.parent_id === id)) moveOne(sb);
+    moveOne(c); db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  clearCats();
+}
+/* your own order: one place up or down among its neighbours */
+function moveCatOrder(id, dir) {
+  const C = cats(), c = C.byId[id]; if (!c) return;
+  const sib = C.rows.filter(x => (x.parent_id || null) === (c.parent_id || null) && (c.parent_id || x.kind === c.kind)), i = sib.findIndex(x => x.id === id), j = i + dir;
+  if (j < 0 || j >= sib.length) return;
+  [sib[i], sib[j]] = [sib[j], sib[i]]; sib.forEach((x, k) => run('UPDATE categories SET sort=? WHERE id=?', [(k + 1) * 10, x.id])); clearCats();
+}
+/* the same name twice in the same place (same level, same kind): join them, keeping the most used one */
+function catDups() { const g = {}; for (const c of cats().rows) { const k = [c.kind, c.parent_id || 0, skey(c.name)].join('|'); (g[k] = g[k] || []).push(c); } return Object.values(g).filter(x => x.length > 1); }
+async function catDupFix() {
+  const G = catDups(); if (!G.length) return toast('No doubled names');
+  if (!await ask(`Join ${G.length} doubled name${G.length > 1 ? 's' : ''}? (${G.slice(0, 6).map(x => cats().label(x[0].id)).join(', ')}${G.length > 6 ? '…' : ''}) Each pair becomes one; every transaction, repeat and remembered payee follows.`, 'Join them')) return;
+  for (const grp of G) { const keep = grp.slice().sort((a, b) => catUse(b.id).n - catUse(a.id).n || a.id - b.id)[0]; for (const c of grp) if (c.id !== keep.id && cats().byId[c.id]) mergeCat(c.id, keep.id); }
+  save(); toast('Joined'); render();
+}
+/* MMEX's deeper levels arrive as "Sub / Deeper": shorten them to the last part (joined with a same-named neighbour) */
+const slashParts = n => String(n).split('/').map(x => x.trim()).filter(Boolean);
+function catSlashFix() {
+  const C = cats(), list = C.rows.filter(c => /\//.test(c.name));
+  if (!list.length) return toast('No names with “/”');
+  openSheet(`<h2>Names with “/”</h2><p class="sub" style="margin-top:0">These came from deeper levels (for example from MMEX). Choose a shorter name for each; where the same name already exists next to it, the two are joined. Every transaction follows.</p>
+    <div class="slist">${list.map(c => { const p = slashParts(c.name), par = c.parent_id ? C.byId[c.parent_id] : null;
+      return `<div class="slrow"><div class="sub">${par ? esc(par.name) + ' › ' : ''}<b>${esc(c.name)}</b></div><div class="f2"><label class="f"><span>New name</span><input name="n${c.id}" value="${esc(p[p.length - 1] || c.name)}" autocomplete="off"></label>
+        <label class="f"><span>Keep it?</span><select name="k${c.id}"><option value="1">Change it</option><option value="0">Leave as it is</option></select></label></div></div>`; }).join('')}</div>
+    <div class="btns"><button class="btn" data-f="go">Apply</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      const d = formData(box); let n = 0, m = 0;
+      for (const c of list) { if (d['k' + c.id] !== '1') continue; const nn = (d['n' + c.id] || '').trim(); if (!nn || nn === c.name) continue;
+        const cur = cats().byId[c.id]; if (!cur) continue;
+        const twin = cats().rows.find(x => x.id !== c.id && (x.parent_id || null) === (cur.parent_id || null) && x.kind === cur.kind && low(x.name) === low(nn));
+        if (twin) { mergeCat(c.id, twin.id); m++; } else { run('UPDATE categories SET name=? WHERE id=?', [nn, c.id]); clearCats(); n++; } }
+      save(); closeSheet(); toast(`${n} renamed${m ? `, ${m} joined with the same name` : ''}`); render(); };
+  });
+}
 function catManage(id) {
   const C = cats(), c = C.byId[id]; if (!c) return;
-  const subs = C.rows.filter(x => x.parent_id === id), u = catUse(id), tops = C.rows.filter(x => !x.parent_id && x.id !== id && x.id !== c.parent_id);
-  openSheet(`<h2>${catIco(id)}${esc(C.label(id))}</h2><p class="sub">${u.n} transaction${u.n === 1 ? '' : 's'} · ${whole(u.s, home())}${subs.length ? ' · ' + subs.length + ' subcategories' : ''}</p>
+  const subs = C.rows.filter(x => x.parent_id === id), u = catUse(id), H = home(), par = c.parent_id ? C.byId[c.parent_id] : null;
+  const tops = C.rows.filter(x => !x.parent_id && x.id !== id && x.id !== c.parent_id).sort((x, y) => (x.kind === c.kind ? 0 : 1) - (y.kind === c.kind ? 0 : 1) || abc(x.name, y.name));
+  const sib = C.rows.filter(x => (x.parent_id || null) === (c.parent_id || null) && (c.parent_id || x.kind === c.kind)), pos = sib.findIndex(x => x.id === id);
+  const sp = slashParts(c.name), short = /\//.test(c.name) ? sp[sp.length - 1] : null;
+  openSheet(`<h2>${catIco(id)}${par ? `<span class="sub">${esc(par.name)} ›</span> ` : ''}${esc(c.name)}</h2><p class="sub" style="margin-top:-4px">${par ? 'Subcategory' : 'Main category'} · ${u.n} transaction${u.n === 1 ? '' : 's'} · ${whole(u.s, H)}</p>
     ${field('name', 'Name', c.name, 'autocomplete="off"')}
-    <div class="btns"><button class="btn" data-f="rename">Save the name</button><button class="btn light" data-f="look">${catIcon(id) || '🎨'} Icon and colour</button><button class="btn light" data-f="cancel">Close</button></div>
+    ${short ? `<p class="hint" style="margin-top:-4px">Came from a deeper level. <button class="linkbtn" data-f="short">Shorten it to “${esc(short)}”</button></p>` : ''}
+    <div class="btns"><button class="btn" data-f="rename">Save the name</button><button class="btn light" data-f="look">${catIcon(id) || '🎨'} Icon and colour</button></div>
+    <h3 class="ieh">${par ? 'Its place' : 'Subcategories and place'}</h3>
+    ${par ? '' : `<div class="cmsubs">${subs.map(x => `<button class="cmsub" data-open="${x.id}">${catIco(x.id)}${esc(x.name)} <small class="sub">${catUse(x.id).n}</small></button>`).join('') || '<span class="sub">None yet.</span>'}<button class="catadd" data-f="addsub">+ subcategory</button></div>`}
+    <div class="cmrow">
+      <button class="btn light small" data-f="up"${pos <= 0 ? ' disabled' : ''}>▲ Up</button><button class="btn light small" data-f="down"${pos < 0 || pos >= sib.length - 1 ? ' disabled' : ''}>▼ Down</button>
+      ${par ? `<button class="btn light small" data-f="totop">⬆ Make it a main category</button>` : ''}</div>
+    <label class="f"><span>${par ? 'Move it under another main category' : 'Make it a subcategory of'}${!par && subs.length ? ` (its ${subs.length} subcategories come along)` : ''}</span><select name="under"><option value="">Choose…</option>${tops.map(t => `<option value="${t.id}">${esc(t.name)}${t.kind !== c.kind ? ' (' + { out: 'expense', in: 'income', save: 'savings' }[t.kind] + ')' : ''}</option>`).join('')}</select></label>
+    <div class="btns"><button class="btn light" data-f="move">Move</button></div>
     <h3 class="ieh">Merge into another category</h3><label class="f"><span>Its transactions, repeats and remembered payees go to</span><select name="into"><option value="">Choose…</option>${catOptions('any', null).replace('<option value="">No category</option>', '')}</select></label>
     <div class="btns"><button class="btn light" data-f="merge">Merge</button></div>
-    ${subs.length ? '' : `<h3 class="ieh">Move</h3><label class="f"><span>${c.parent_id ? 'Move under' : 'Make it a subcategory of'}</span><select name="under">${c.parent_id ? '<option value="top">Make it a main category</option>' : '<option value="">Choose…</option>'}${tops.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>
-      <div class="btns"><button class="btn light" data-f="move">Move</button></div>`}
-    <div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>`, box => {
-    box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
+    <div class="btns"><button class="btn danger" data-f="delete">Delete</button><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    box.onclick = e => { const op = e.target.closest('[data-open]'); if (op) { closeSheet(); return catManage(+op.dataset.open); }
+      const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'delete' || f === 'look') { closeSheet(); return catForm(id); }
-      if (f === 'rename') { const n = (formData(box).name || '').trim(); if (!n) return bad('Enter a name.');
-        const same = C.rows.find(x => x.id !== id && (x.parent_id || null) === (c.parent_id || null) && low(x.name) === low(n));
+      if (f === 'addsub') { closeSheet(); return catForm(null, id); }
+      if (f === 'up' || f === 'down') { moveCatOrder(id, f === 'up' ? -1 : 1); if (state.csort && state.csort !== 'own') state.csort = 'own'; save(); render(); closeSheet(); return catManage(id); }
+      if (f === 'short') { box.querySelector('[name=name]').value = short; }
+      if (f === 'rename' || f === 'short') { const n = (formData(box).name || '').trim(); if (!n) return bad('Enter a name.');
+        const same = C.rows.find(x => x.id !== id && (x.parent_id || null) === (c.parent_id || null) && x.kind === c.kind && low(x.name) === low(n));
         if (same) { ask(`"${same.name}" already exists. Merge "${c.name}" into it? All its transactions, repeats and remembered payees move there.`, 'Merge').then(y => { if (!y) return; mergeCat(id, same.id); save(); closeSheet(); toast('Merged into ' + cats().label(same.id)); render(); }); return; }
         run('UPDATE categories SET name=? WHERE id=?', [n, id]); clearCats(); save(); closeSheet(); toast('Renamed: every transaction in it now shows "' + n + '"'); render(); return; }
       if (f === 'merge') { const into = +formData(box).into; if (!into || into === id) return bad('Choose the category to merge into.');
         mergeCat(id, into); save(); closeSheet(); toast('Merged into ' + cats().label(into)); render(); return; }
-      if (f === 'move') { const v = formData(box).under; if (!v) return bad('Choose where to move it.');
-        if (v === 'top') run('UPDATE categories SET parent_id=NULL WHERE id=?', [id]);
-        else { const p = C.byId[+v]; run('UPDATE categories SET parent_id=?, kind=? WHERE id=?', [p.id, p.kind, id]); }
-        clearCats(); save(); closeSheet(); render(); }
+      if (f === 'totop') { moveCatUnder(id, null); save(); closeSheet(); toast(`“${c.name}” is now a main category`); state.copen = state.copen || new Set(); render(); return; }
+      if (f === 'move') { const v = +formData(box).under; if (!v) return bad('Choose where to move it.'); const T = C.byId[v];
+        const go = () => { moveCatUnder(id, v); (state.copen || (state.copen = new Set())).add(v); save(); closeSheet(); toast(`Moved under ${T.name}`); render(); };
+        if (T.kind !== c.kind) return ask(`${T.name} is ${{ out: 'an expense', in: 'an income', save: 'a savings' }[T.kind]} category. Move “${c.name}” there anyway? Its transactions are not changed, only where they are counted.`, 'Move').then(y => y && go());
+        if (subs.length) return ask(`Move “${c.name}” and its ${subs.length} subcategories under ${T.name}? They all become subcategories of ${T.name} (only two levels are kept). Same names are joined.`, 'Move').then(y => y && go());
+        go(); }
     };
   });
 }
@@ -5701,6 +5886,49 @@ async function removeUnusedCats() {
   clearCats(); save(); toast(gone.length + ' removed'); render();
 }
 
+/* 1.57: a money report for each property and asset: what went in, what came out (taxes and every other cost, by kind),
+   the rent and other income, and the capital gain (today's value against what it cost). Your share. */
+function assetReportHtml(only) {
+  const H = home(), sum = o => Object.values(o).reduce((a, b) => a + b, 0), cv = (v, c) => conv(v, c, H) || 0;
+  const tbl = rows => `<table class="artab"><tbody>${rows.map(([l, v, c, cls, b]) => `<tr${b ? ' class="tot"' : ''}><td>${l}</td><td class="n ${cls || ''}">${v == null ? '—' : money(v, c, { dec: 0 })}</td></tr>`).join('')}</tbody></table>`;
+  let h = '', T = { inn: 0, out: 0, cap: 0 };
+  const ps = q('SELECT * FROM properties ORDER BY abc(name)').filter(p => !only || only === 'property:' + p.id);
+  for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, byK = {}; let rent = 0, inc = 0, costs = 0;
+    for (const yr of st.rows) { rent += yr.rent; inc += yr.income; costs += yr.costs; for (const [kk, v] of Object.entries(yr.byKind)) if (pmeta(kk)[1] === 'cost') byK[kk] = (byK[kk] || 0) + v; }
+    const linkedOther = costs - sum(byK); if (linkedOther > 0.5) byK.other_linked = linkedOther;
+    const taxes = (byK.municipal_tax || 0) + (byK.school_tax || 0), paid = (p.purchase_price || 0) + (p.purchase_costs || 0), cap = st.value - paid, net = rent + inc - costs;
+    const kinds = Object.entries(byK).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]);
+    const yrs = st.rows.map(yr => `<tr><td>${yr.year}${yr.current ? ' <small class="sub">so far</small>' : ''}</td><td class="n up">${money((yr.rent + yr.income) * k, c, { dec: 0 })}</td><td class="n down">${money(yr.costs * k, c, { dec: 0 })}</td><td class="n ${signCls(yr.net)}">${money(yr.net * k, c, { dec: 0 })}</td></tr>`).join('');
+    T.inn += cv((rent + inc) * k, c); T.out += cv(costs * k, c); T.cap += cv(cap * k, c);
+    h += `<h3 class="ieh">${propIcon(p.type)} ${esc(p.name)} ${k < 1 ? `<span class="sub">your share ${shareLbl(p)}</span>` : ''}</h3>
+      <p class="sub" style="margin:0 0 6px">${p.purchase_date ? 'Bought ' + fmtDate(p.purchase_date) : 'Purchase date not set'}${st.yearsHeld ? ` · ${st.yearsHeld.toFixed(1)} years` : ''}</p>
+      ${tbl([['Rent received', rent * k, c, 'up'], inc > 0.5 ? ['Other income', inc * k, c, 'up'] : null,
+        ...kinds.map(([kk, v]) => [kk === 'other_linked' ? 'Other payments linked to it' : esc(pmeta(kk)[0]), -v * k, c, 'down']),
+        taxes ? ['<i>of which taxes</i>', -taxes * k, c, 'sub'] : null,
+        ['<b>Net money in and out</b>', net * k, c, signCls(net), 1],
+        ['Paid for it' + (p.purchase_costs ? ' (with buying costs)' : ''), paid * k, c], ['Value today', st.value * k, c],
+        ['<b>Capital gain</b>', cap * k, c, signCls(cap), 1], ['<b>All together</b>', (net + cap) * k, c, signCls(net + cap), 1]].filter(Boolean))}
+      ${st.annual != null ? `<p class="sub" style="margin:4px 0 0">About <b class="${signCls(st.annual)}">${pct(st.annual)}</b> a year on what it cost, all included.</p>` : ''}
+      ${yrs ? `<details class="fold"><summary><h2>Year by year</h2></summary><table class="artab"><thead><tr><th></th><th class="n">In</th><th class="n">Out</th><th class="n">Net</th></tr></thead><tbody>${yrs}</tbody></table></details>` : ''}`; }
+  /* other assets and metals: what they cost, what they are worth, and payments linked to them */
+  const lk = link => { const r = q("SELECT t.kind, t.amount, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.link=? OR t.link LIKE ?", [link, link + ':%']); let i = 0, o = 0; for (const t of r) { const v = cv(t.amount, t.currency || H); if (t.kind === 'in') i += v; else if (t.kind === 'out') o += v; } return [i, o]; };
+  const os = q('SELECT * FROM other_assets ORDER BY abc(name)').filter(o => !only || only === 'asset:' + o.id);
+  const ms = q('SELECT * FROM metal_holdings ORDER BY metal, abc(description)').filter(m => !only || only === 'metal:' + m.id);
+  if (os.length || ms.length) { const rows = [];
+    for (const o of os) { const av = assetValue(o.id), k = shareOf(o), c = o.currency || H, cost = cv((o.purchase_price || 0) * k, c), val = av ? cv(av.value * k, c) : null, [i, x] = lk('asset:' + o.id); rows.push([esc(o.name), cost, val, i - x]); }
+    for (const m of ms) { const hs = holdingStats(m), [i, x] = lk('metal:' + m.id); rows.push([esc(m.description || METAL[m.metal].name), hs.costHome, hs.valueHome, i - x]); }
+    for (const r of rows) { if (r[2] != null && r[1] != null) T.cap += r[2] - r[1]; if (r[3] > 0) T.inn += r[3]; else T.out -= r[3]; }
+    h += `<h3 class="ieh">Other assets and precious metals <span class="sub">in ${H}, your share</span></h3><table class="artab"><thead><tr><th></th><th class="n">Cost</th><th class="n">Value</th><th class="n">Gain</th><th class="n">Linked in − out</th></tr></thead><tbody>
+      ${rows.map(([n, c0, v, f]) => `<tr><td>${n}</td><td class="n">${c0 == null ? '—' : money(c0, H, { dec: 0 })}</td><td class="n">${v == null ? '—' : money(v, H, { dec: 0 })}</td><td class="n ${signCls(v - c0)}">${v == null || c0 == null ? '—' : money(v - c0, H, { dec: 0 })}</td><td class="n ${signCls(f)}">${Math.abs(f) > 0.5 ? money(f, H, { dec: 0 }) : ''}</td></tr>`).join('')}</tbody></table>`; }
+  if (!h) return '<p class="sub">No properties or assets yet.</p>';
+  if (!only) h = `<div class="ie3"><div class="stat"><div class="k">Money in</div><div class="v up">${whole(T.inn, H)}</div></div><div class="stat"><div class="k">Money out</div><div class="v down">${whole(T.out, H)}</div></div><div class="stat"><div class="k">Capital gain</div><div class="v ${signCls(T.cap)}">${whole(T.cap, H)}</div></div></div>
+    <p class="sub" style="margin:4px 0 10px">All your properties and assets since you bought them, in ${H}, your share. Each one below in its own currency.</p>` + h;
+  return h + `<p class="sub" style="margin-top:10px">Money in and out come from what is set on each property (rent, taxes, fees) and from the transactions linked to it; rent actually received replaces the planned rent. Value today is your latest estimate.</p>`;
+}
+function assetReport(only) {
+  openSheet(`<h2>📊 ${only ? esc(linkLabel(only).split(' › ')[0]) + ': money report' : 'Properties and assets: money report'}</h2>${assetReportHtml(only)}
+    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => { box.onclick = e => { if (e.target.dataset.f === 'cancel') closeSheet(); }; });
+}
 /* ---- this month, at a glance (like MMEX) ---- */
 /* 1.24: what "This month" is made of, line by line, next to the Cash flow figures */
 function monthSheet() {
@@ -5947,7 +6175,13 @@ function verseHtml(ref, cls) {
   return `<figure class="verse nomask${cls ? ' ' + cls : ''}"><blockquote>${esc(t)}</blockquote><figcaption>${CHRIST.has(ref) ? '<span class="xc" title="Words of Christ">☩</span> ' : ''}${esc(ref)}</figcaption></figure>`;
 }
 /* the same verse all day, a new one each day */
-function dailyRef(d) { const n = Math.floor(dnum(d || today())); return DAILY[((n % DAILY.length) + DAILY.length) % DAILY.length]; }
+/* 1.57: every verse the app has, in a mixed order (not the same short cycle), and a new one when the day turns while the app is open */
+let DAILY_ALL = null;
+function dailyRef(d) { if (!DAILY_ALL) { const all = [...new Set(DAILY.concat(Object.keys(KJV)))].filter(r => KJV[r]); DAILY_ALL = all.map((r, i) => [((i + 1) * 2654435761) % 4294967296, r]).sort((a, b) => a[0] - b[0]).map(x => x[1]); }
+  const n = Math.floor(dnum(d || today())); return DAILY_ALL[((n % DAILY_ALL.length) + DAILY_ALL.length) % DAILY_ALL.length]; }
+let SHOWN_DAY = null;
+function dayTurned() { const t = today(); if (SHOWN_DAY && SHOWN_DAY !== t && APP_READY && !document.querySelector('#sheet:not([hidden])')) { SHOWN_DAY = t; if (state.tab === 'overview') { const st = view().scrollTop; render(); view().scrollTop = st; } } SHOWN_DAY = t; }
+setInterval(dayTurned, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) dayTurned(); }); window.addEventListener('focus', dayTurned);
 function dailyCard() {
   if (!versesOn()) return '';
   return `<div class="card tap vday nomask" data-act="stewardship"><div class="vlabel">Verse of the day</div>${verseHtml(dailyRef())}<div class="sub vmore">Stewards: reflect on God, work and money ›</div></div>`;
@@ -6000,14 +6234,14 @@ function givingCats() {
 }
 function giveForm(preset) {
   const r = givingRoot(true), ord = n => { const i = GIVE_TYPES.findIndex(x => x[0].toLowerCase() === n.toLowerCase()); return i < 0 ? 99 : i; },
-    types = cats().rows.filter(c => c.parent_id === r.id).sort((a, b) => ord(a.name) - ord(b.name) || a.name.localeCompare(b.name)), H = home(), last = getSetting('give_last', '') || '';
-  const accts = q('SELECT * FROM accounts ORDER BY type, name').filter(acctOpen), [la, lt] = last.split('|');
+    types = cats().rows.filter(c => c.parent_id === r.id).sort((a, b) => ord(a.name) - ord(b.name) || abc(a.name, b.name)), H = home(), last = getSetting('give_last', '') || '';
+  const accts = q('SELECT * FROM accounts ORDER BY type, abc(name)').filter(acctOpen), [la, lt] = last.split('|');
   const pre = preset || {}, typeId = pre.category_id || (types.find(t => String(t.id) === lt) || types[0] || {}).id;
   openSheet(`<h2>🎁 Give</h2><p class="sub" style="margin-top:-6px">Recorded as money out of the account you choose, under the type of giving.</p>
     <p class="hint" style="margin-bottom:4px">Type of giving</p><div class="segs fcsegs gtypes">${types.map(t => `<button type="button" class="seg${t.id === typeId ? ' on' : ''}" data-gt="${t.id}">${catIco(t.id)}${esc(t.name)}</button>`).join('')}</div>
     <div class="f2">${field('amount', `Amount`, pre.amount ? fmtNum(pre.amount) : '', 'inputmode="decimal" autocomplete="off"')}${field('date', 'Date', pre.date || today(), 'type="date"')}</div>
     <label class="f"><span>From account</span><select name="account_id">${accts.map(a => `<option value="${a.id}"${String(a.id) === String(pre.account_id || la || '') ? ' selected' : ''}>${esc(a.name)} (${a.currency || H})</option>`).join('')}</select></label>
-    ${field('payee', 'To (optional): the church, cause or person', pre.payee || '', 'autocomplete="off" list="give-payees"')}<datalist id="give-payees">${q(`SELECT DISTINCT payee FROM transactions WHERE category_id IN (${[...givingCats()].join(',') || 0}) AND payee<>'' ORDER BY payee`).map(x => `<option value="${esc(x.payee)}">`).join('')}</datalist>
+    ${field('payee', 'To (optional): the church, cause or person', pre.payee || '', 'autocomplete="off" list="give-payees"')}<datalist id="give-payees">${q(`SELECT DISTINCT payee FROM transactions WHERE category_id IN (${[...givingCats()].join(',') || 0}) AND payee<>'' ORDER BY abc(payee)`).map(x => `<option value="${esc(x.payee)}">`).join('')}</datalist>
     ${field('note', 'Note (optional)', pre.note || '', 'autocomplete="off"')}
     <div class="btns"><button class="btn" data-f="save">Save the gift</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     let tid = typeId;
@@ -6232,7 +6466,7 @@ function invTotals() {
 }
 function renderInvestments() {
   setTitle('Assets');
-  const H = home(), invs = q('SELECT * FROM investments ORDER BY name'), T = invTotals();
+  const H = home(), invs = q('SELECT * FROM investments ORDER BY abc(name)'), T = invTotals();
   let h = missingWarn() + playDoor(true);
   const held = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty > 0), past = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty <= 0);
   if (held.length) { const ch = T.cost ? T.value / T.cost - 1 : null;
@@ -6493,7 +6727,7 @@ const isMetal = sym => METALS.some(m => m.sym === sym), pkey = sym => isMetal(sy
 function playOn() { return (getSetting('play_cash', '') || '') !== ''; }
 function playCfg() {
   const H = home(), trs = q('SELECT MIN(date) d FROM play_trades')[0].d, b = getSetting('play_began', today());
-  return { cash: +getSetting('play_cash', 10000) || 0, fee: +getSetting('play_fee', 9.95) || 0, fxfee: +getSetting('play_fxfee', 1.5) || 0, metal: +getSetting('play_metal', 3) || 0,
+  return { cash: +getSetting('play_cash', '') || 10000, fee: +getSetting('play_fee', 9.95) || 0, fxfee: +getSetting('play_fxfee', 1.5) || 0, metal: +getSetting('play_metal', 3) || 0,
     bench: getSetting('play_bench', '') || (H === 'USD' ? 'VT' : 'XEQT.TO'), began: trs && trs < b ? trs : b };
 }
 /* a price: today's (live), or the closing price on or before a past day (not more than 10 days before) */
@@ -6501,7 +6735,7 @@ function playPx(sym, date) {
   const p = q('SELECT price, currency, updated FROM prices WHERE symbol=?', [pkey(sym)])[0], mc = isMetal(sym) ? 'USD' : null;
   if ((!date || date >= today()) && p && p.price > 0) return { price: p.price, cur: mc || p.currency, date: (p.updated || '').slice(0, 10) };
   const d = date || today(), r = q('SELECT date, price FROM price_history WHERE symbol=? AND date<=? ORDER BY date DESC LIMIT 1', [pkey(sym), d])[0];
-  if (!r || dnum(d) - dnum(r.date) > 10) return null;
+  if (!r || dnum(d) - dnum(r.date) > (dnum(today()) - dnum(d) > 1500 ? 40 : 10)) return null;   /* 1.57: far back, only monthly prices exist */
   return { price: r.price, cur: mc || (p && p.currency), date: r.date };
 }
 const playFx = (cur, d) => { const H = home(); if (!cur || cur === H) return 1; return (d && d < today() ? convOn(1, cur, H, d) : null) || conv(1, cur, H); };
@@ -6540,11 +6774,14 @@ async function playRefresh(force) {
 }
 function renderPlay() {
   setTitle(innerWidth < 520 ? 'Practice' : 'Practice world', true); const H = home();
-  const banner = `<div class="pbanner nomask${playOn() ? '' : ' big'}"><span class="pb1">🎮</span><div>Practice world<small>Play money: nothing here touches your real money</small></div><button class="pmus" data-act="play-sound">${soundOn() ? '🔊 Sound on' : '🔇 Sound off'}</button><button class="linkbtn" data-act="play-exit">Back to the real world</button></div>`;
+  /* 1.57: the game fills the screen: no app menus; a bar with a clear way out stays at the top */
+  const banner = `<div class="pbar nomask"><span class="pbt">🎮 Game <small>play money</small></span><button class="pbb" data-act="play-sound" aria-label="Sound">${soundOn() ? '🔊' : '🔇'}</button><button class="pbb" data-act="update" aria-label="Update prices">↻</button><button class="pbx" data-act="play-exit">✕ Exit game</button></div>
+    <div class="pbanner nomask${playOn() ? '' : ' big'}"><span class="pb1">🎮</span><div>Practice world<small>Play money: nothing here touches your real money</small></div></div>
+    <button class="tmcta nomask" data-act="time-machine"><span class="tm1">⏳</span><span><b>Time machine</b><small>What if I had bought it years ago? See what it would be worth today.</small></span><span class="pc-go">›</span></button>`;
   if (!playOn()) {
     view().innerHTML = banner + `<div class="card"><h3 style="margin-top:0">🎯 Practice with play money</h3>
       <p>See how you would do with real money, without risking any. Buy and sell real stocks, ETFs and funds, and gold and silver, at their real prices, pay realistic fees, and watch how your choices do over the weeks and months.</p>
-      <ul class="plist"><li>Real prices, updated with ↻</li><li>Real costs: a fee per trade, and a charge to change currency</li><li>Try an earlier start date to see how you would have done</li><li>Compared with simply holding one broad index fund</li><li>Never mixed with your real money, totals or reports</li></ul>
+      <ul class="plist"><li>Real prices, updated with ↻</li><li>Real costs: a fee per trade, and a charge to change currency</li><li>Time machine: start in the past (1, 5, 10, 20 years ago) and see how you would have done</li><li>Compared with simply holding one broad index fund</li><li>Never mixed with your real money, totals or reports</li></ul>
       <button class="btn wide" data-act="play-setup">🎲 Try your luck</button></div>`;
     return; }
   const c = playCfg(), trs = playTrades(), now = playValue(trs), s = now.s, gain = now.v - c.cash, days = Math.max(0, dnum(today()) - dnum(c.began));
@@ -6614,8 +6851,9 @@ async function playLook(box, sym, rg) {
 function playSetup() {
   const on = playOn(), c = playCfg(), H = home();
   openSheet(`<h2>${on ? 'Practice settings' : 'Practice with play money'}</h2>
-    <div class="f2">${field('cash', `Play money to start with (${H})`, fmtNum(c.cash), 'inputmode="decimal"')}${field('began', 'Start date', on ? c.began : today(), `type="date" max="${today()}" min="${dstr(dnum(today()) - 1820)}"`)}</div>
-    <p class="hint">Pick an earlier start date to see how you would have done, buying at the prices of that time.</p>
+    <div class="f2">${field('cash', `Play money to start with (${H})`, fmtNum(c.cash), 'inputmode="decimal"')}${field('began', 'Start date', on ? c.began : today(), `type="date" max="${today()}" min="${dstr(dnum(today()) - 11000)}"`)}</div>
+    <p class="hint" style="margin-bottom:4px">⏳ <b>Time machine:</b> start in the past and buy at the prices of that time, then see where you would be today.</p>
+    <div class="segs fcsegs small">${[[0, 'Today'], [1, '1 year ago'], [5, '5 years'], [10, '10 years'], [20, '20 years']].map(([y, l]) => `<button type="button" class="seg" data-yago="${y}">${l}</button>`).join('')}</div>
     <div class="f2">${field('fee', `Fee per buy or sell (${H})`, fmtNum(c.fee), 'inputmode="decimal"')}${field('fxfee', 'Charge to change currency (%)', fmtNum(c.fxfee), 'inputmode="decimal"')}</div>
     <p class="hint">Banks charge about $9.95 per trade and 1.5% to 2.5% to change currency; some online brokers charge $0 per trade.</p>
     ${field('metal', 'Precious metals: dealer margin over and under the spot price (%)', fmtNum(c.metal), 'inputmode="decimal"')}
@@ -6624,7 +6862,8 @@ function playSetup() {
     <p class="hint">${H === 'USD' ? 'VT holds the whole world\'s stock market; VOO or SPY the 500 largest US companies.' : 'XEQT.TO holds the whole world\'s stock market; VFV.TO the 500 largest US companies; XIC.TO the Canadian market.'}</p>
     <div class="btns"><button class="btn" data-f="save">${on ? 'Save' : '🎲 Try your luck'}</button><button class="btn light" data-f="cancel">Cancel</button></div>
     ${on ? '<div class="btns"><button class="btn danger" data-f="reset">Start over</button><button class="btn light" data-f="stop">Stop practising</button></div>' : ''}`, box => {
-    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+    box.onclick = async e => { const ya = e.target.dataset.yago; if (ya != null) { const d = new Date(); d.setFullYear(d.getFullYear() - +ya); const b = box.querySelector('[name=began]'); b.value = ya === '0' ? today() : d.toISOString().slice(0, 10); box.querySelectorAll('[data-yago]').forEach(x => x.classList.toggle('on', x === e.target)); return; }
+      const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       if (f === 'reset' || f === 'stop') { if (!await ask(f === 'reset' ? 'Start over? All practice trades are removed. Your real money is not touched.' : 'Stop practising? All practice trades and settings are removed. Your real money is not touched.', f === 'reset' ? 'Remove and start over' : 'Remove')) return;
         run('DELETE FROM play_trades'); if (f === 'stop') { for (const k of ['play_cash', 'play_began']) setSetting(k, ''); save(); closeSheet(); render(); return; }
         setSetting('play_began', today()); save(); closeSheet(); render(); return; }
@@ -6636,6 +6875,69 @@ function playSetup() {
       setSetting('play_cash', cash); setSetting('play_began', d.began || today()); setSetting('play_fee', fee); setSetting('play_fxfee', fxf); setSetting('play_metal', mg); setSetting('play_bench', bench);
       if (playSim(playTrades()).bad) { setSetting('play_cash', old[0]); setSetting('play_began', old[1]); return bad('Your trades cost more than that: start with more play money.'); }
       save(); closeSheet(); playFetched = false; state.tab = 'play'; render(); };
+  });
+}
+/* 1.57: fetch what is needed for a price on a day: today's, the last five years, or the long monthly history */
+async function pastPrice(sym, day) {
+  if (isMetal(sym)) return; if (!day || day >= today()) return refreshStock(sym);
+  if (!q('SELECT 1 FROM prices WHERE symbol=?', [pkey(sym)]).length) await refreshStock(sym);
+  if (!playPx(sym, day)) await stockHistory(sym);
+  if (!playPx(sym, day)) { LONG_TRIED.delete(sym); await longHistory(sym); }
+}
+/* 1.57: the time machine: "what if I had bought it back then?" (no game needed; nothing is saved unless you play it) */
+function timeMachine(sym0) {
+  const H = home(), c = playCfg(); let pick = null, res = null;
+  const yrs = [[1, '1 year ago'], [5, '5 years'], [10, '10 years'], [20, '20 years']], ago = y => { const d = new Date(); d.setFullYear(d.getFullYear() - y); return d.toISOString().slice(0, 10); };
+  openSheet(`<h2>⏳ Time machine</h2><p class="sub" style="margin-top:0">What if you had bought it back then? Choose what, how much and when: see what it would be worth today. Play money: nothing is saved unless you play it in the game.</p>
+    <label class="f"><span>What: a symbol or a name</span><div class="srow"><input name="find" autocomplete="off" placeholder="e.g. Apple, XEQT, S&P 500, Royal Bank"><button class="btn light" data-f="find" type="button">Search</button></div></label><div class="ires"></div>
+    <p class="hint" style="margin-bottom:4px">Or precious metals:</p><div class="segs fcsegs small">${METALS.map(m => `<button type="button" class="seg" data-tmm="${m.sym}">${m.name}</button>`).join('')}</div>
+    <div class="tmp" hidden><p class="tmname"></p>
+      <div class="f2">${field('amt', `Amount (${H})`, fmtNum(10000), 'inputmode="decimal"')}${field('date', 'Bought on', ago(10), `type="date" max="${today()}"`)}</div>
+      <div class="segs fcsegs small">${yrs.map(([y, l]) => `<button type="button" class="seg${y === 10 ? ' on' : ''}" data-tmy="${y}">${l}</button>`).join('')}</div>
+      <div class="tmres card" style="margin:10px 0"></div></div>
+    <div class="btns"><button class="btn" data-f="play" hidden>🎮 Play it in the game</button><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    const out = box.querySelector('.tmres'), playBtn = box.querySelector('[data-f=play]');
+    const calc = async () => { res = null; playBtn.hidden = true; if (!pick) return; const d = formData(box), amt = num(d.amt), day = d.date;
+      if (!(amt > 0) || !day || day >= today()) { out.innerHTML = '<p class="sub">Enter an amount and a day in the past.</p>'; return; }
+      out.innerHTML = '<p class="sub">Travelling back in time… (getting the prices)</p>';
+      await pastPrice(pick.symbol, day); if (!isMetal(pick.symbol)) await refreshStock(pick.symbol);
+      const p0 = playPx(pick.symbol, day), p1 = playPx(pick.symbol) || playPx(pick.symbol, dstr(dnum(today()) - 1));
+      if (!p0 || !p1) { out.innerHTML = `<p class="sub warn-t">No price for ${esc(pick.name)} on ${fmtDate(day)}${p1 ? ': it may not have existed yet. Try a later day.' : '. Try again when you are online.'}</p>`; return; }
+      const cur = p0.cur || p1.cur || H, f0 = playFx(cur, day), f1 = playFx(p1.cur || cur);
+      if (!f0 || !f1) { out.innerHTML = '<p class="sub warn-t">No exchange rate for that day yet: press ↻ when online.</p>'; return; }
+      const units = amt / (p0.price * f0), now = units * p1.price * f1, g = now - amt, yrs2 = (dnum(today()) - dnum(day)) / 365.25, cagr = yrs2 > 0.9 ? Math.pow(now / amt, 1 / yrs2) - 1 : null;
+      /* the same money in the index, and in gold */
+      const cmp = []; for (const [sym, l] of [[c.bench, 'All in ' + c.bench], ['XAU', 'In gold']]) { if (sym === pick.symbol) continue; await pastPrice(sym, day);
+        const a = playPx(sym, day), b = playPx(sym) || playPx(sym, dstr(dnum(today()) - 1)); if (!a || !b) continue; const fa = playFx(a.cur || (isMetal(sym) ? 'USD' : H), day), fb = playFx(b.cur || a.cur || H); if (!fa || !fb) continue;
+        cmp.push([l, amt / (a.price * fa) * b.price * fb]); }
+      res = { day, amt, units, p0, cur };
+      out.innerHTML = `<p style="margin:0">On ${fmtDate(p0.date)}, ${money(amt, H)} bought <b>${fmtNum(Math.round(units * 1000) / 1000)}${isMetal(pick.symbol) ? ' oz' : ' shares'}</b> at ${money(p0.price, cur)}.</p>
+        <div class="tmbig ${signCls(g)}">${money(now, H, { dec: 0 })}</div>
+        <p style="margin:0">Today: <b class="${signCls(g)}">${g >= 0 ? '+' : '−'}${money(Math.abs(g), H, { dec: 0 })} (${pct(g / amt)})</b>${cagr != null ? ` · <b>${pct(cagr)}</b> a year on average` : ''}</p>
+        ${cmp.length ? `<div class="rows" style="margin-top:8px">${cmp.map(([l, v]) => `<div class="row"><span class="k">${esc(l)} instead</span><span class="v ${signCls(v - amt)}">${money(v, H, { dec: 0 })} (${pct(v / amt - 1)})</span></div>`).join('')}</div>` : ''}
+        <p class="sub" style="margin:8px 0 0">Price only: dividends, fees and taxes are not counted. ${dnum(today()) - dnum(day) > 1800 ? 'Far back, monthly closing prices are used.' : ''}</p>`;
+      playBtn.hidden = false; };
+    const choose = p => { pick = p; box.querySelector('.tmp').hidden = false; box.querySelector('.tmname').innerHTML = `Chosen: <b>${esc(p.name)}</b>${isMetal(p.symbol) ? '' : ' · ' + esc(p.symbol)}`; calc(); };
+    const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const r0 = box.querySelector('.ires'); r0.innerHTML = '<p class="sub">Searching…</p>';
+      const r = await stockSearch(v); if (r == null) { r0.innerHTML = '<p class="sub warn-t">No connection. Try again when you are online.</p>'; return; }
+      r0.innerHTML = r.length ? `<div class="ilist">${r.map((x, k) => `<button type="button" class="ipick" data-k="${k}"><b>${esc(x.symbol)}</b> <span>${esc(x.name)}</span><small>${esc(x.type)} · ${esc(x.exch)}</small></button>`).join('')}</div>` : '<p class="sub">Nothing found. Try the symbol.</p>';
+      r0.querySelectorAll('.ipick').forEach(bn => bn.onclick = () => { const x = r[+bn.dataset.k]; r0.innerHTML = ''; box.querySelectorAll('[data-tmm]').forEach(y => y.classList.remove('on')); choose(x); }); };
+    const fi = box.querySelector('[name=find]'); fi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
+    let tmr; box.addEventListener('input', e => { if (e.target.name === 'find') return; box.querySelectorAll('[data-tmy]').forEach(x => x.classList.remove('on')); clearTimeout(tmr); tmr = setTimeout(calc, 500); });
+    if (sym0) choose({ symbol: sym0, name: isMetal(sym0) ? METALS.find(m => m.sym === sym0).name : sym0 });
+    box.onclick = async e => { const t = e.target;
+      if (t.dataset.tmm) { box.querySelectorAll('[data-tmm]').forEach(x => x.classList.toggle('on', x === t)); return choose({ symbol: t.dataset.tmm, name: METALS.find(m => m.sym === t.dataset.tmm).name }); }
+      if (t.dataset.tmy) { box.querySelector('[name=date]').value = ago(+t.dataset.tmy); box.querySelectorAll('[data-tmy]').forEach(x => x.classList.toggle('on', x === t)); return calc(); }
+      const f = t.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); if (f === 'find') return find();
+      if (f === 'play' && res) {
+        const has = q('SELECT 1 FROM play_trades LIMIT 1').length;
+        if (playOn() && has && playCfg().began > res.day) return bad(`Your game starts on ${fmtDate(playCfg().began)}. To play this, start over in the game settings with an earlier start date.`);
+        if (!playOn() || !has) { setSetting('play_cash', Math.max(10000, Math.ceil(res.amt / 1000) * 1000)); setSetting('play_began', res.day); }
+        const c2 = playCfg(), mt = isMetal(pick.symbol), fx0 = playFx(res.cur, res.day), fx = mt || res.cur === H ? fx0 : fx0 * (1 + c2.fxfee / 100), cash = playSim(playTrades(), res.day).cash;
+        const spend = Math.min(res.amt, cash), n = mt ? Math.floor(spend / (res.p0.price * fx0 * (1 + c2.metal / 100)) * 100) / 100 : Math.floor((spend - c2.fee) / (res.p0.price * fx) + 1e-9);
+        if (!(n > 0)) return bad('Not enough play cash for one share.');
+        state.playFrom = state.playFrom || state.tab; state.tab = 'play';
+        playAdd({ kind: 'buy', date: res.day, symbol: pick.symbol, name: pick.name, currency: res.cur, qty: n, price: res.p0.price, fx: fx0, fees: mt ? n * res.p0.price * fx0 * c2.metal / 100 : c2.fee + n * res.p0.price * (fx - fx0) }); } };
   });
 }
 /* buy: find it, how much to spend, and (optional) an earlier day */
@@ -6660,7 +6962,7 @@ function playBuy(sym0) {
       if (!(amt > 0)) { prev.innerHTML = `<p class="sub">${by === 'amt' ? 'Enter an amount.' : 'Enter how many ' + unit() + '.'}</p>`; return; }
       if (by === 'qty' && !isMetal(pick.symbol) && Math.round(amt) !== amt) { prev.innerHTML = '<p class="sub warn-t">Whole shares only.</p>'; return; }
       let px = playPx(pick.symbol, day);
-      if (!px) { prev.innerHTML = '<p class="sub">Getting the price…</p>'; if (day >= today()) await refreshStock(pick.symbol); else await stockHistory(pick.symbol); px = playPx(pick.symbol, day); }
+      if (!px) { prev.innerHTML = '<p class="sub">Getting the price…</p>'; await pastPrice(pick.symbol, day); px = playPx(pick.symbol, day); }
       if (!px) { prev.innerHTML = '<p class="sub warn-t">No price for that day. Try another day, or when you are online.</p>'; return; }
       const cur = px.cur || H, fx0 = playFx(cur, day); if (!fx0) { prev.innerHTML = '<p class="sub warn-t">No exchange rate yet: press ↻ when online.</p>'; return; }
       if (isMetal(pick.symbol)) { const per = px.price * fx0, n = by === 'qty' ? Math.round(amt * 100) / 100 : Math.floor(amt / (per * (1 + c.metal / 100)) * 100) / 100;
@@ -6703,7 +7005,7 @@ function playSell(sym) {
     const prev = box.querySelector('.pprev');
     const calc = async () => { plan = null; const d = formData(box), n = num(d.qty), day = d.date || today();
       if (!(n > 0) || (!mt && Math.round(n) !== n)) { prev.innerHTML = `<p class="sub">How many ${mt ? 'ounces' : 'whole shares'}?</p>`; return; }
-      let px = playPx(sym, day); if (!px) { prev.innerHTML = '<p class="sub">Getting the price…</p>'; if (day >= today()) await refreshStock(sym); else await stockHistory(sym); px = playPx(sym, day); }
+      let px = playPx(sym, day); if (!px) { prev.innerHTML = '<p class="sub">Getting the price…</p>'; await pastPrice(sym, day); px = playPx(sym, day); }
       if (!px) { prev.innerHTML = '<p class="sub warn-t">No price for that day. Try another day, or when you are online.</p>'; return; }
       const cur = px.cur || p.cur || H, fx0 = playFx(cur, day); if (!fx0) { prev.innerHTML = '<p class="sub warn-t">No exchange rate yet: press ↻ when online.</p>'; return; }
       const gross = n * px.price * fx0, fxc = mt ? gross * c.metal / 100 : cur === H ? 0 : gross * c.fxfee / 100, fee = mt ? 0 : c.fee, avg = p.cost / p.qty, net = gross - fxc - fee, g = net - avg * Math.min(n, p.qty);

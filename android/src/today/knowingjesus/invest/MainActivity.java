@@ -281,7 +281,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/1.56"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/1.57"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
@@ -319,6 +319,7 @@ public class MainActivity extends Activity {
             try { inst = getPackageManager().getInstallerPackageName(getPackageName()); } catch (Throwable ignored) { }
             o.put("silentUpdate", Build.VERSION.SDK_INT >= 31 && getPackageName().equals(inst));
             o.put("version", getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+            o.put("dataDir", getFilesDir().getAbsolutePath());
             reply(id, o);
         } else if ("print".equals(cmd)) {
             /* the printable report: Android's print screen, where "Save as PDF" is one of the printers */

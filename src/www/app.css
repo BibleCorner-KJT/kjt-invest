@@ -998,3 +998,78 @@ main#view > .subnav + .balbar, main#view > .card + .balbar { margin-top: 0; }
 .tidyrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .tidyrow:last-child { border-bottom: 0; } .tidyrow > div { min-width: 0; flex: 1; } .tidyrow .btn { flex: none; }
 .tidyrow.tprop select { margin-top: 6px; width: 100%; max-width: 420px; }
+/* 1.57: file paths shown in Settings */
+code.fpath { font-size: .85em; word-break: break-all; background: var(--chip, rgba(127,127,127,.12)); padding: 1px 5px; border-radius: 5px; }
+.segs.mcurs { margin-bottom: 6px; }
+body.negred .amt.neg { color: var(--down); }
+body.negred header .amt.neg, body.negred .up .amt.neg { color: inherit; }
+/* 1.57: the game fills the screen; a bar with a clear way out */
+body.playmode header#top, body.playmode nav#tabs, body.playmode nav#dbtabs, body.playmode #fab { display: none !important; }
+body.playmode main#view { padding-top: 0; }
+.pbar { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 8px; margin: 0 -12px 12px; padding: calc(8px + var(--safe-top, 0px)) 12px 8px;
+  background: linear-gradient(100deg, #0f0c3d, #2a2380); border-bottom: 1px solid #ffc95c55; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); max-width: none !important; }
+.pbar .pbt { flex: 1; min-width: 0; color: #ffd889; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pbar .pbt small { font-weight: 450; color: #c8c1ec; margin-left: 4px; }
+.pbar .pbb { background: #2c2774; color: #fff; border: 1px solid #3d3790; border-radius: 10px; min-width: 40px; height: 40px; font-size: 1.1rem; cursor: pointer; }
+.pbar .pbx { background: #ffc95c; color: #1b1450; border: 0; border-radius: 12px; padding: 0 16px; height: 42px; font: inherit; font-weight: 800; cursor: pointer; white-space: nowrap; }
+.tmcta { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 12px; padding: 12px 16px; border: 2px solid #7cc7ff; border-radius: 14px; background: linear-gradient(100deg, #123a6b, #2a2380); color: #fff; font: inherit; text-align: left; cursor: pointer; }
+.tmcta .tm1 { font-size: 1.8rem; }
+.tmcta span:nth-child(2) { flex: 1; } .tmcta small { display: block; opacity: .9; font-size: .85rem; }
+.tmbig { font-size: 2rem; font-weight: 800; margin: 6px 0 2px; }
+header#top #game svg .f { fill: currentColor; stroke: none; }
+/* 1.57: an older transaction: does it change today's balance? */
+.nobalq { margin: 6px 0 10px; padding: 10px 12px; border: 1.5px solid var(--c2, #b8861b); border-radius: 12px; background: var(--warn-bg, #fff7e0); }
+.nobalq .nbq { margin: 0 0 6px; color: var(--warn-ink, inherit); }
+.nobalq .nbo { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0; width: 100%; }
+.nobalq .nbo small { display: block; color: var(--muted); font-size: .85rem; }
+.txn .nbtag { font-size: .75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 4px; margin-left: 4px; }
+.nobalq .nbo span { flex: 1; text-align: left; padding: 9px 12px; font-weight: 450; color: var(--ink); background: var(--card); }
+.nobalq .nbo input:checked + span { color: var(--ink); }
+.nobalq .nbo span b { color: var(--ink); }
+/* 1.57: the category tree */
+.ctree { display: flex; flex-direction: column; }
+.ctr { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--soft); min-height: 46px; }
+.ctr .ctog { width: 30px; height: 40px; border: 0; background: none; color: var(--muted); font-size: 1rem; cursor: pointer; flex: none; }
+.ctr .ctog.none { visibility: hidden; }
+.ctr .cname { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 650; text-align: left; padding: 8px 4px; cursor: pointer; }
+.ctr .cname .cnm { overflow-wrap: anywhere; }
+.ctr .cname small { flex-basis: 100%; font-weight: 450; }
+.ctr .ccount { font-size: .75rem; font-weight: 600; color: var(--muted); background: var(--soft); border-radius: 9px; padding: 0 7px; }
+.ctr .cmore { width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; flex: none; }
+.ctr .cmore:hover, .ctr .cname:hover { background: var(--soft); }
+.csubs { margin: 0 0 6px 30px; border-left: 2px solid var(--line); padding-left: 4px; }
+.ctr.csub { min-height: 40px; }
+.ctr.csub .cname { font-weight: 500; padding: 6px 4px; }
+.ctr.csub .cline { width: 10px; border-top: 2px solid var(--line); flex: none; }
+.csubs .catadd { margin: 6px 0 2px 14px; }
+.cmsubs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.cmsub { border: 1px solid var(--line); background: var(--soft); color: var(--ink); border-radius: 9px; padding: 6px 10px; font: inherit; font-size: .9rem; cursor: pointer; }
+.cmrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.slrow { border-bottom: 1px solid var(--soft); padding: 6px 0; }
+.linkbtn { background: none; border: 0; color: var(--brand); text-decoration: underline; font: inherit; cursor: pointer; padding: 0; }
+.ctr[hidden], .csubs[hidden] { display: none !important; }
+/* 1.57: a close button on database tabs */
+#dbtabs .dbtw { display: inline-flex; align-items: stretch; flex: none; border-radius: 10px 10px 0 0; }
+#dbtabs .dbtw .dbt { border-radius: 10px 10px 0 0; }
+#dbtabs .dbtw:has(.dbx) .dbt { border-top-right-radius: 0; padding-right: 6px; }
+#dbtabs .dbx { border: 0; border-radius: 0 10px 0 0; background: color-mix(in srgb, var(--head-ink) 14%, transparent); color: var(--head-ink); font: inherit; font-size: .8rem; padding: 0 10px 0 6px; cursor: pointer; opacity: .85; }
+#dbtabs .dbtw.on .dbx { background: var(--bg); color: var(--muted); opacity: 1; }
+#dbtabs .dbx:hover { color: var(--down); }
+/* 1.57: which property each payment is for */
+.ptxl { max-height: 52vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0 10px; }
+.ptx { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--soft); }
+.ptx select { grid-column: 1 / -1; width: 100%; padding: 8px; border: 1.5px solid var(--line); border-radius: 9px; background: var(--bg); }
+.ptk input { width: 20px; height: 20px; -webkit-appearance: checkbox; appearance: auto; }
+/* 1.57: property and asset money report */
+table.artab { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin: 2px 0 6px; }
+table.artab td, table.artab th { padding: 6px 4px; border-bottom: 1px solid var(--soft); text-align: left; font-size: .92rem; }
+table.artab th { font-size: .8rem; color: var(--muted); font-weight: 600; }
+table.artab .n { text-align: right; white-space: nowrap; }
+table.artab tr.tot td { font-weight: 700; border-top: 1.5px solid var(--line); }
+table.artab td.sub { color: var(--muted); }
+/* 1.57: the selection box is small and sits bottom right */
+#selbar { left: auto; right: 12px; width: auto; max-width: calc(100vw - 24px); gap: 4px; padding: 5px 6px; border-radius: 12px; bottom: calc(140px + var(--safe-bottom, 0px)); }
+#selbar .sn { flex: none; min-width: 26px; text-align: center; font-size: .95rem; }
+#selbar button { padding: 6px 9px; font-size: .85rem; min-width: 34px; }
+#selbar .grip { padding: 4px 2px; font-size: 1.1rem; }
+body.selecting main#view { padding-bottom: 90px; }

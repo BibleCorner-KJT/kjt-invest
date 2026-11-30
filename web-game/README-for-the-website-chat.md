@@ -1,4 +1,4 @@
-# KJT Practice World — website version (game 1.50)
+# KJT Practice World — website version (game 1.57)
 
 The play-money investing game from the KJT Finance app, for the website's **Good Fun** section.
 Visitors invest pretend money at real prices, with realistic fees, and compare their choices with an index fund.

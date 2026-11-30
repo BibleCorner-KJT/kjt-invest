@@ -5,11 +5,11 @@
    All words shown to visitors are in KJTG_TEXT below, ready to translate. */
 (function () {
   'use strict';
-  const VERSION = '1.50';
+  const VERSION = '1.57';
   const T = window.KJTG_TEXT = Object.assign({
     title: 'Practice World', sub: 'Play money: nothing here is real money',
     introH: 'Try yourself with play money', intro: 'See how you would do as an investor, without risking a cent. Buy and sell real stocks, ETFs and funds, and gold and silver, at their real prices, pay realistic fees, and watch how your choices do over the weeks and months.',
-    pts: ['Real prices', 'Real costs: a fee per trade, and a charge to change currency', 'Try an earlier start date to see how you would have done', 'Compared with simply holding one broad index fund', 'Kept only in this browser: no account, nothing sent to anyone'],
+    pts: ['Real prices', 'Real costs: a fee per trade, and a charge to change currency', 'Time machine: start in the past (1, 5, 10, 20 years ago) and see how you would have done', 'Compared with simply holding one broad index fund', 'Kept only in this browser: no account, nothing sent to anyone'],
     tryLuck: '🎲 Try your luck', soundOn: '🔊 Sound on', soundOff: '🔇 Sound off',
     portfolio: 'Your practice portfolio', started: 'Started with {cash} on {date}', cash: 'Cash', upDown: 'Up or down', change: 'Change',
     ifReal: '<b>If this had been real money</b>, you would be {updown} {amt}, after {fees} in fees, before tax.', up: 'up', down: 'down',
@@ -39,6 +39,10 @@
     buyMoreBtn: '+ Buy more', watchH: '📈 Market watch', watchSub: 'real prices', watchHint: 'Small line: the last year. Tap one for its full chart, then buy it with play money if you like.',
     watchEmpty: 'Follow any stock, ETF, fund or market here, to see how it does before you buy it.', watchAdd: '+ Add a stock, ETF or fund', markets: 'Markets:', watchStop: 'Stop watching',
     buyPlay: '🎮 Buy with play money', addWatchH: 'Add to Market watch', index: 'index', lookH: 'Its price', lookAll: 'All', lookChg: '{p} over this time', lookHi: 'high {h} · low {l}', lookNo: 'No price history to show.', yes: 'Yes', no: 'No', metals: { gold: 'Gold', silver: 'Silver', platinum: 'Platinum', palladium: 'Palladium' },
+    tmH: '⏳ Time machine', tmSub: 'What if I had bought it years ago? See what it would be worth today.', tmIntro: 'Choose what, how much and when: see what it would be worth today.',
+    tmAmt: 'Amount', tmDay: 'Bought on', tmYears: ['1 year ago', '5 years', '10 years', '20 years'], tmTravel: 'Travelling back in time… (getting the prices)',
+    tmBought: 'On {d}, {amt} bought {n} at {p}.', tmToday: 'Today', tmYear: 'a year on average', tmInstead: '{x} instead', tmGold: 'In gold', tmNote: 'Price only: dividends, fees and taxes are not counted.',
+    tmNoPrice: 'No price for that day: it may not have existed yet. Try a later day.', tmPast: 'Enter an amount and a day in the past.', startYears: ['Today', '1 year ago', '5 years', '10 years', '20 years'],
     verse: '“He that is faithful in that which is least is faithful also in much.” Luke 16:10', checkCheck: 'Check the amount and the day.', badCash: 'How much play money to start with?', badFees: 'Check the fees.', badBench: 'Which index fund to compare with?'
   }, window.KJTG_TEXT || {});
   const fill = (s, o) => s.replace(/\{(\w+)\}/g, (m, k) => o[k] != null ? o[k] : m);
@@ -84,7 +88,7 @@
   function px(sym, date) {   /* the price on a day: the last close on or before it (not more than 10 days before) */
     const h = P.h[sym]; if (!h || !h.length) return null; const d = date || today(); let lo = 0, hi = h.length - 1, k = -1;
     while (lo <= hi) { const m = (lo + hi) >> 1; if (h[m][0] <= d) { k = m; lo = m + 1; } else hi = m - 1; }
-    if (k < 0 || dnum(d) - dnum(h[k][0]) > 10) return null; return { price: h[k][1], cur: P.c[sym], date: h[k][0] };
+    if (k < 0 || dnum(d) - dnum(h[k][0]) > (dnum(today()) - dnum(d) > 1500 ? 40 : 10)) return null; return { price: h[k][1], cur: P.c[sym], date: h[k][0] };
   }
   const fxSym = cur => cur + G.home + '=X';
   function fx(cur, date) { if (!cur || cur === G.home) return 1; const p = px(fxSym(cur), date) || px(fxSym(cur)); return p ? p.price : null; }
@@ -153,7 +157,8 @@
 
   /* ---------- screens ---------- */
   const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
-  const banner = big => `<div class="kjtg-banner${big ? ' big' : ''}"><div><span class="kjtg-bt">🎮 ${esc(T.title)}</span><small>${esc(T.sub)}</small></div><button class="kjtg-sound" data-a="sound">${snd() ? T.soundOn : T.soundOff}</button></div>`;
+  const banner = big => `<div class="kjtg-banner${big ? ' big' : ''}"><div><span class="kjtg-bt">🎮 ${esc(T.title)}</span><small>${esc(T.sub)}</small></div><button class="kjtg-sound" data-a="sound">${snd() ? T.soundOn : T.soundOff}</button></div>
+    <button class="kjtg-tm" data-a="tm"><span class="kjtg-tm1">⏳</span><span><b>${esc(T.tmH.replace(/^⏳\s*/, ''))}</b><small>${esc(T.tmSub)}</small></span><span>›</span></button>`;
   function render() {
     if (!G) { root.innerHTML = `<div class="kjtg-page">${banner(true)}<div class="kjtg-card"><h3>🎯 ${esc(T.introH)}</h3><p>${esc(T.intro)}</p><ul>${T.pts.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
       <button class="kjtg-btn wide" data-a="setup">${T.tryLuck}</button><p class="kjtg-verse">${esc(T.verse)}</p></div>${watchHtml()}</div>`; return; }
@@ -238,17 +243,56 @@
   let toastT; function toast(m) { let t = document.querySelector('.kjtg-toast'); if (!t) { t = el('<div class="kjtg kjtg-toast"></div>'); document.body.appendChild(t); } t.innerHTML = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
   function ask(m) { return new Promise(res => open(`<p>${esc(m)}</p><div class="kjtg-btns"><button class="kjtg-btn danger" data-y>${esc(T.yes)}</button><button class="kjtg-btn light" data-n>${esc(T.no)}</button></div>`, b => { b.querySelector('[data-y]').onclick = () => { closeSheet(); res(true); }; b.querySelector('[data-n]').onclick = () => { closeSheet(); res(false); }; })); }
 
+  /* the time machine: what if I had bought it back then? (nothing is saved) */
+  function timeMachine() {
+    const H = G ? G.home : ((navigator.language || '').endsWith('US') ? 'USD' : 'CAD'), ago = y => { const d = new Date(); d.setFullYear(d.getFullYear() - y); return d.toISOString().slice(0, 10); };
+    const fxH = (cur, d) => { if (!cur || cur === H) return 1; const p = px(cur + H + '=X', d) || px(cur + H + '=X'); return p ? p.price : null; };
+    const fmtH = v => { try { return new Intl.NumberFormat(lang, { style: 'currency', currency: H, maximumFractionDigits: 0 }).format(v); } catch (e) { return H + ' ' + Math.round(v); } };
+    let pick = null;
+    open(`<h2>${esc(T.tmH)}</h2><p class="kjtg-hint">${esc(T.tmIntro)}</p>
+      <label class="kjtg-f"><span>${esc(T.find)}</span><div class="kjtg-srow"><input name="find" autocomplete="off" placeholder="${esc(T.findPh)}"><button class="kjtg-btn light" data-f="find" type="button">${esc(T.search)}</button></div></label><div class="kjtg-res"></div>
+      <div class="kjtg-segs">${METALS.map(m => `<button type="button" data-tmm="${m.sym}">${esc(T.metals[m.key])}</button>`).join('')}</div>
+      <div class="kjtg-tmp" hidden><p class="kjtg-tmn"></p><div class="kjtg-2">${field('amt', T.tmAmt + ' (' + H + ')', fmtN(10000))}${field('date', T.tmDay, ago(10), `type="date" max="${today()}"`)}</div>
+      <div class="kjtg-segs">${[1, 5, 10, 20].map((y, i) => `<button type="button" data-tmy="${y}"${y === 10 ? ' class="on"' : ''}>${esc(T.tmYears[i])}</button>`).join('')}</div><div class="kjtg-card kjtg-tmres"></div></div>
+      <div class="kjtg-btns"><button class="kjtg-btn light" data-f="cancel">${esc(T.close)}</button></div>`, box => {
+      const out = box.querySelector('.kjtg-tmres');
+      const worth = async (sym, d, amt) => { await fresh(sym); if (dnum(today()) - dnum(d) > 1500) await history(sym, 'max'); const p0 = px(sym, d), p1 = px(sym); if (!p0 || !p1) return null;
+        const cur = P.c[sym]; if (cur && cur !== H) { await fresh(cur + H + '=X'); if (dnum(today()) - dnum(d) > 1500) await history(cur + H + '=X', 'max'); }
+        const f0 = fxH(cur, d), f1 = fxH(cur); if (!f0 || !f1) return null; const n = amt / (p0.price * f0); return { n, now: n * p1.price * f1, p0, cur }; };
+      const calc = async () => { if (!pick) return; const d = form(box), amt = num(d.amt), day = d.date; if (!(amt > 0) || !day || day >= today()) { out.innerHTML = `<p>${esc(T.tmPast)}</p>`; return; }
+        out.innerHTML = `<p>${esc(T.tmTravel)}</p>`; let r; try { r = await worth(pick.symbol, day, amt); } catch (e) { out.innerHTML = `<p class="kjtg-warn">${esc(T.noConn)}</p>`; return; }
+        if (!r) { out.innerHTML = `<p class="kjtg-warn">${esc(T.tmNoPrice)}</p>`; return; }
+        const g = r.now - amt, yrs = (dnum(today()) - dnum(day)) / 365.25, cagr = yrs > 0.9 ? Math.pow(r.now / amt, 1 / yrs) - 1 : null, cmp = [];
+        for (const [sym, l] of [[(G && G.bench) || (H === 'CAD' ? 'XEQT.TO' : 'VT'), fill(T.allIn, { sym: (G && G.bench) || (H === 'CAD' ? 'XEQT.TO' : 'VT') })], ['GC=F', T.tmGold]]) { if (sym === pick.symbol) continue; try { const c = await worth(sym, day, amt); if (c) cmp.push([l, c.now]); } catch (e) {} }
+        out.innerHTML = `<p>${fill(esc(T.tmBought), { d: fmtD(r.p0.date), amt: fmtH(amt), n: '<b>' + fmtN(Math.round(r.n * 1000) / 1000) + (isMetal(pick.symbol) ? ' oz' : '') + '</b>', p: money(r.p0.price, r.cur || H) })}</p>
+          <div class="kjtg-big ${cls(g)}">${fmtH(r.now)}</div><p>${esc(T.tmToday)}: <b class="${cls(g)}">${g >= 0 ? '+' : '−'}${fmtH(Math.abs(g))} (${pct(g / amt)})</b>${cagr != null ? ` · <b>${pct(cagr)}</b> ${esc(T.tmYear)}` : ''}</p>
+          ${cmp.map(([l, v]) => `<p>${esc(fill(T.tmInstead, { x: l }))}: <b class="${cls(v - amt)}">${fmtH(v)} (${pct(v / amt - 1)})</b></p>`).join('')}<p class="kjtg-hint">${esc(T.tmNote)}</p>`; };
+      const choose = x => { pick = x; box.querySelector('.kjtg-tmp').hidden = false; box.querySelector('.kjtg-tmn').innerHTML = `${esc(T.chosen)} <b>${esc(x.name)}</b>`; calc(); };
+      const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const res = box.querySelector('.kjtg-res'); res.innerHTML = `<p>${esc(T.searching)}</p>`;
+        let r; try { const j = await api({ type: 'search', q: v }); r = (j.quotes || []).filter(x => x.symbol && ['EQUITY', 'ETF', 'MUTUALFUND', 'INDEX'].includes(x.quoteType)).slice(0, 8); } catch (e) { res.innerHTML = `<p class="kjtg-warn">${esc(T.noConn)}</p>`; return; }
+        res.innerHTML = r.length ? r.map((x, k) => `<button type="button" class="kjtg-row" data-k="${k}"><span class="kjtg-l"><b>${esc(x.symbol)}</b><small>${esc(x.longname || x.shortname || '')}</small></span></button>`).join('') : `<p>${esc(T.notFound)}</p>`;
+        res.querySelectorAll('[data-k]').forEach(bn => bn.onclick = () => { const x = r[+bn.dataset.k]; res.innerHTML = ''; choose({ symbol: x.symbol, name: x.longname || x.shortname || x.symbol }); }); };
+      box.querySelector('[name=find]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
+      let tmr; box.addEventListener('input', e => { if (e.target.name === 'find') return; clearTimeout(tmr); tmr = setTimeout(calc, 600); });
+      box.onclick = e => { const t = e.target;
+        if (t.dataset.tmm) { box.querySelectorAll('[data-tmm]').forEach(x => x.classList.toggle('on', x === t)); return choose({ symbol: t.dataset.tmm, name: metalName(t.dataset.tmm) }); }
+        if (t.dataset.tmy) { box.querySelector('[name=date]').value = ago(+t.dataset.tmy); box.querySelectorAll('[data-tmy]').forEach(x => x.classList.toggle('on', x === t)); return calc(); }
+        const f = t.dataset.f; if (f === 'cancel') closeSheet(); else if (f === 'find') find(); };
+    });
+  }
+
   function setup() {
     const on = !!G, c = G || { cash: 10000, home: (navigator.language || '').endsWith('US') ? 'USD' : 'CAD', fee: 9.95, fxfee: 1.5, metal: 3, bench: '', began: today() };
     open(`<h2>${esc(on ? T.setupH : T.introH)}</h2>
       <div class="kjtg-2">${field('cash', T.startCash, fmtN(c.cash))}<label class="kjtg-f"><span>${esc(T.currency)}</span><select name="home"${on && G.trades.length ? ' disabled' : ''}>${CURS.map(x => `<option${x === c.home ? ' selected' : ''}>${x}</option>`).join('')}</select></label></div>
-      ${field('began', T.startDate, on ? began() : today(), `type="date" max="${today()}" min="${dstr(dnum(today()) - 1820)}"`)}<p class="kjtg-hint">${esc(T.startHint)}</p>
+      ${field('began', T.startDate, on ? began() : today(), `type="date" max="${today()}" min="${dstr(dnum(today()) - 11000)}"`)}<div class="kjtg-segs">${[0, 1, 5, 10, 20].map((y, i) => `<button type="button" data-yago="${y}">${esc(T.startYears[i])}</button>`).join('')}</div><p class="kjtg-hint">${esc(T.startHint)}</p>
       <div class="kjtg-2">${field('fee', T.feeL, fmtN(c.fee))}${field('fxfee', T.fxL, fmtN(c.fxfee))}</div><p class="kjtg-hint">${esc(T.feeHint)}</p>
       ${field('metal', T.metalL, fmtN(c.metal))}<p class="kjtg-hint">${esc(T.metalHint)}</p>
       ${field('bench', T.benchL, c.bench, 'autocomplete="off" placeholder="XEQT.TO / VT"')}
       <div class="kjtg-btns"><button class="kjtg-btn" data-f="save">${on ? esc(T.save) : T.tryLuck}</button><button class="kjtg-btn light" data-f="cancel">${esc(T.cancel)}</button></div>
       ${on ? `<div class="kjtg-btns"><button class="kjtg-btn danger" data-f="reset">${esc(T.startOver)}</button></div>` : ''}`, box => {
-      box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      box.onclick = async e => { const ya = e.target.dataset.yago; if (ya != null) { const d0 = new Date(); d0.setFullYear(d0.getFullYear() - +ya); box.querySelector('[name=began]').value = ya === '0' ? today() : d0.toISOString().slice(0, 10); box.querySelectorAll('[data-yago]').forEach(x => x.classList.toggle('on', x === e.target)); return; }
+        const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
         if (f === 'reset') { closeSheet(); if (await ask(T.reset)) { G.trades = []; G.began = today(); store(); render(); } return; }
         const d = form(box), cash = num(d.cash), fee = num(d.fee || '0'), fxf = num(d.fxfee || '0'), mg = num(d.metal || '0'), home = d.home || c.home;
         const bench = (d.bench || '').trim().toUpperCase() || (home === 'CAD' ? 'XEQT.TO' : home === 'USD' ? 'VT' : 'VT');
@@ -359,6 +403,7 @@
   root.addEventListener('click', e => { const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.watch) return watchSheet(t.dataset.watch); if (t.dataset.a === 'wadd') return watchAdd();
     if (t.dataset.wq) { const [sy, nm] = t.dataset.wq.split('|'); return watchPut(sy, nm, 'Index'); }
+    if (t.dataset.a === 'tm') return timeMachine();
     if (t.dataset.a === 'setup') setup(); else if (t.dataset.a === 'buy') buy(); else if (t.dataset.hold) holding(t.dataset.hold); else if (t.dataset.tr) takeBack(+t.dataset.tr);
     else if (t.dataset.a === 'sound') { try { localStorage.setItem('kjtPracticeSound', snd() ? '0' : '1'); } catch (e) {} if (snd()) musicStart(); else musicStop(); t.textContent = snd() ? T.soundOn : T.soundOff; } });
 
