@@ -1078,3 +1078,9 @@ body.selecting main#view { padding-bottom: 90px; }
 .chkcta .ck1 { font-size: 1.5rem; } .chkcta span:nth-child(2) { flex: 1; } .chkcta small { display: block; color: var(--muted); }
 .chkit .chkh { display: flex; gap: 10px; align-items: flex-start; } .chkit .ck1 { font-size: 1.4rem; line-height: 1.2; }
 .chkit .btns { margin-top: 8px; }
+/* 1.58: split between several properties */
+.splitbox { margin: -4px 0 10px; padding: 10px; border: 1.5px dashed var(--line); border-radius: 12px; }
+.splrow { display: grid; grid-template-columns: 1fr 110px auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+.splrow select, .splrow input { width: 100%; padding: 9px; border: 1.5px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); font: inherit; min-width: 0; }
+.splleft { margin: 4px 0 0; }
+.splrow { grid-template-columns: 1fr 110px auto; } .splrow .selsearch { grid-column: 1 / -1; }

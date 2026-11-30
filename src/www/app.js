@@ -1,9 +1,9 @@
-/* KJT Finance 1.57 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.58 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.57';
+const APP_VERSION = '1.58';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -235,6 +235,8 @@ function prepareDb() { BALC = {};
   if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'to_amount')) run('ALTER TABLE transactions ADD COLUMN to_amount REAL');
   /* 1.57: an old transaction added only for the detail (spending, categories): it does not change the account's balance */
   if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'nobal')) run('ALTER TABLE transactions ADD COLUMN nobal INTEGER');
+  /* 1.58: one payment divided between several properties (or their costs): link='split', link_split = [{"l":"property:1:condo","a":250}, …] */
+  if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'link_split')) run('ALTER TABLE transactions ADD COLUMN link_split TEXT');
   /* 1.19: a credit card's expiry month (YYYY-MM) */
   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'expires')) run('ALTER TABLE accounts ADD COLUMN expires TEXT');
   /* 1.19: an account can be hidden (still counted) or closed */
@@ -557,7 +559,7 @@ function propertyStats(p) {
   /* what you paid or received through your accounts for this property. The property's figures are for the whole
      property and get multiplied by your share, so your own payments are divided by it first. */
   const lk = {}, lkK = {}, kFirst = {}, lkR = {};   /* 1.56: rent received through your accounts (property:ID:rent) */   /* 1.39: a payment linked to the property and to one of its costs ("Condo › Condo fees") */
-  for (const t of q("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE (t.link=? OR t.link LIKE ?) AND t.kind<>'transfer' AND (t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE kind='save'))", ['property:' + p.id, 'property:' + p.id + ':%'])) {
+  for (const t of linkedRows("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id", 'property:' + p.id, " AND t.kind<>'transfer' AND (t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE kind='save'))")) {
     const v = (conv(t.amount, t.acur || home(), p.currency || home()) || 0) / (share || 1), key = t.date.slice(0, 7), kind = t.link.split(':')[2];
     if (p.purchase_date && t.date < p.purchase_date) continue;   /* 1.56: nothing before you bought it belongs to it */
     if (kind === 'rent') { lkR[key] = (lkR[key] || 0) + (t.kind === 'in' ? v : -v); y0 = Math.min(y0, +t.date.slice(0, 4)); continue; }
@@ -3323,7 +3325,16 @@ function linkOptions(sel) {
   if (os.length) o.push(`<optgroup label="Other assets">${os.map(x => `<option value="asset:${x.id}"${sel === 'asset:' + x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`);
   return o.join('');
 }
+/* 1.58: split payments: each part counts as a payment of its own amount, linked to its own place; the transaction itself (amount, balance) is unchanged */
+const splitParts = t => { if (!t || t.link !== 'split' || !t.link_split) return []; try { return JSON.parse(t.link_split).filter(x => x && x.l && +x.a > 0); } catch (e) { return []; } };
+function linkedRows(sql0, link, extra) {   /* rows linked to `link` (or under it), with split parts turned into rows of their own */
+  const like = link + ':%', rows = q(`${sql0} WHERE (t.link=? OR t.link LIKE ?)${extra || ''}`, [link, like]);
+  for (const t of q(`${sql0} WHERE t.link='split' AND t.link_split LIKE ?${extra || ''}`, ['%"' + link + '%']))
+    for (const x of splitParts(t)) if (x.l === link || x.l.startsWith(link + ':')) rows.push(Object.assign({}, t, { link: x.l, amount: +x.a, split_of: t.amount }));
+  return rows;
+}
 function linkLabel(link) {
+  if (link === 'split') return 'Split between several';
   const [k, id, sub] = String(link).split(':');
   if (k === 'property' && sub === 'rent') { const r0 = q('SELECT name n FROM properties WHERE id=?', [+id])[0]; return (r0 ? r0.n : 'property') + ' › Rent received'; }
   if (k === 'property' && sub && PITEMS[sub]) { const r0 = q('SELECT name n FROM properties WHERE id=?', [+id])[0]; return (r0 ? r0.n : 'property') + ' › ' + PITEMS[sub][0]; }
@@ -3331,7 +3342,7 @@ function linkLabel(link) {
   return r ? r.n || 'linked' : 'linked';
 }
 function linkedTxHtml(link, title) {
-  const txs = link.startsWith('property:') ? q('SELECT * FROM transactions WHERE link=? OR link LIKE ? ORDER BY date DESC, id DESC LIMIT 50', [link, link + ':%'])
+  const txs = link.startsWith('property:') ? q('SELECT * FROM transactions WHERE link=? OR link LIKE ? OR (link=\'split\' AND link_split LIKE ?) ORDER BY date DESC, id DESC LIMIT 50', [link, link + ':%', '%"' + link + '%'])
     : q(`SELECT * FROM transactions WHERE link ${link.endsWith('%') ? 'LIKE' : '='} ? ORDER BY date DESC, id DESC LIMIT 50`, [link]);
   if (!txs.length) return '';
   const A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
@@ -3356,7 +3367,9 @@ function txForm(id, copyOf, preset) {
     <div id="cat-wrap"><label class="f"><span>Category</span><select name="category_id"></select></label>
     ${field('payee', 'Paid to / received from (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
-    <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link || '')}</select></label>
+    <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link && t.link !== 'split' ? t.link : '').replace('</select>', '')}<option value="split"${t.link === 'split' ? ' selected' : ''}>➗ Split between several…</option></select></label>
+    <div class="splitbox" hidden><p class="sub" style="margin:0 0 6px">Divide this payment between properties (or their costs). Only how it is counted changes: the amount and the balance stay as they are.</p><div class="splrows"></div>
+      <div class="btns" style="margin-top:4px"><button type="button" class="btn light small" data-sp="add">+ Another part</button><button type="button" class="btn light small" data-sp="even">Divide evenly</button></div><p class="splleft sub"></p></div>
     ${id ? (rec ? `<p class="hint">Part of a repeating transaction (${esc(FREQS[rec.freq])}); change the repeat under Cash flow › Recurring.</p>` : '') : `<div class="f2"><label class="f"><span>Repeat</span><select name="freq"><option value="">Only once</option>${Object.entries(FREQS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
       <label class="f" id="auto-wrap"><span>Next times</span><select name="auto"><option value="0">Remind me</option><option value="1">Add by itself</option></select></label></div>`}
     ${id && t.account_id && (q('SELECT type FROM accounts WHERE id=?', [t.account_id])[0] || {}).type !== 'cash' ? `<label class="switch"><span>Seen on the bank statement${t.bank_ok === 2 ? ' (from a bank file)' : ''}</span><input type="checkbox" name="bank_ok"${t.bank_ok ? ' checked' : ''}></label>` : ''}
@@ -3378,6 +3391,22 @@ function txForm(id, copyOf, preset) {
       const show = id ? !!t.nobal || (old && after && d.date !== t.date) : old && after;
       w.hidden = !show; if (show) { const n = dnum(today()) - dnum(d.date); w.querySelector('.nbq').innerHTML = `This is dated <b>${fmtDate(d.date)}</b>, ${n} days ago. Should it change today's balance?`; } };
     box.querySelector('[name=date]').addEventListener('change', nobalAsk); box.querySelector('[name=date]').addEventListener('input', nobalAsk);
+    /* 1.58: split between several properties */
+    const lsel = box.querySelector('[name=link]'), sbox = box.querySelector('.splitbox'), srows = sbox.querySelector('.splrows');
+    const lopts = linkOptions('').replace('<option value="">Not linked</option>', '<option value="">Choose…</option>');
+    const spRow = (l, a) => { const d0 = document.createElement('div'); d0.className = 'splrow'; d0.innerHTML = `<select>${lopts}</select><input class="spa" inputmode="decimal" placeholder="Amount" value="${a ? fmtNum(a) : ''}"><button type="button" class="iconbtn" data-sp="del" aria-label="Remove">✕</button>`; d0.querySelector('select').value = l || ''; srows.append(d0); };
+    const spRead = () => [...srows.querySelectorAll('.splrow')].map(r => ({ l: r.querySelector('select').value, a: num(r.querySelector('.spa').value) }));
+    const spLeft = () => { const tot = num(box.querySelector('[name=amount]').value) || 0, used = spRead().reduce((x, r) => x + (r.a || 0), 0), left = Math.round((tot - used) * 100) / 100;
+      sbox.querySelector('.splleft').innerHTML = Math.abs(left) < 0.005 ? '<span class="up">✓ The parts add up to the full amount</span>' : `<span class="warn-t">${left > 0 ? 'Still to divide' : 'Too much by'}: ${fmtNum(Math.abs(left))}</span>`; return left; };
+    const spShow = () => { sbox.hidden = lsel.value !== 'split'; if (!sbox.hidden && !srows.children.length) { const P = splitParts(t); if (P.length) P.forEach(x => spRow(x.l, x.a)); else { spRow('', 0); spRow('', 0); } } if (!sbox.hidden) spLeft(); };
+    lsel.addEventListener('change', spShow); sbox.addEventListener('input', spLeft); box.querySelector('[name=amount]').addEventListener('input', () => { if (!sbox.hidden) spLeft(); });
+    sbox.addEventListener('click', e => { const b = e.target.closest('[data-sp]'); if (!b) return; const k = b.dataset.sp;
+      if (k === 'add') { const left = spLeft(); spRow('', left > 0 ? left : 0); }
+      if (k === 'del') { b.closest('.splrow').remove(); }
+      if (k === 'even') { const R = [...srows.querySelectorAll('.splrow')], tot = num(box.querySelector('[name=amount]').value) || 0; if (!R.length) return; const each = Math.floor(tot / R.length * 100) / 100;
+        R.forEach((r, i) => r.querySelector('.spa').value = fmtNum(i === R.length - 1 ? Math.round((tot - each * (R.length - 1)) * 100) / 100 : each)); }
+      spLeft(); });
+    spShow();
     box.querySelectorAll('[name=kind]').forEach(r => r.onchange = sync); ['account_id', 'to_account_id'].forEach(n => { const e2 = box.querySelector(`[name=${n}]`); if (e2) e2.addEventListener('change', sync); }); const fr = box.querySelector('[name=freq]'); if (fr) fr.onchange = sync; sync();
     if (!id && !copyOf) { const am = box.querySelector('[name=amount]'); if (am && !am.value) setTimeout(() => am.focus(), 250); }
     const pe = box.querySelector('[name=payee]');   /* a payee you used before brings back its category */
@@ -3415,13 +3444,19 @@ function txForm(id, copyOf, preset) {
       const cuOf = x => ((accts.find(a => a.id === x) || {}).currency || home()), ta0 = num(d.to_amount);
       const toAmount = kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7]) && ta0 > 0 ? ta0 : null;
       const nbw0 = box.querySelector('#nobal-wrap'), nb0 = nbw0 && !nbw0.hidden && d.nobal === '1' ? 1 : null;
-      if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, nobal=? WHERE id=?', [toAmount, nb0, id]);
+      let spl = null; if (d.link === 'split') { const P = spRead().filter(x => x.l || x.a);
+        if (P.length < 2 || P.some(x => !x.l || !(x.a > 0))) return bad('Choose a place and an amount for each part (at least two), or choose a single link.');
+        if (Math.abs(spLeft()) >= 0.005) return bad('The parts must add up to the full amount.');
+        for (const x of P) { const pd = (x.l.startsWith('property:') ? q('SELECT purchase_date d FROM properties WHERE id=?', [+x.l.split(':')[1]])[0] : null) || {}; if (pd.d && d.date < pd.d) return bad(`${linkLabel(x.l).split(' › ')[0]} was bought on ${fmtDate(pd.d)}, after this payment.`); }
+        if (d.freq) return bad('A repeating payment cannot be split yet: save it without repeating, or link it to one place.');
+        spl = JSON.stringify(P.map(x => ({ l: x.l, a: Math.round(x.a * 100) / 100 }))); }
+      if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, nobal=?, link_split=? WHERE id=?', [toAmount, nb0, spl, id]);
         const bo = box.querySelector('[name=bank_ok]'); if (bo) run('UPDATE transactions SET bank_ok=? WHERE id=?', [bo.checked ? (t.bank_ok || 1) : null, id]);  }
       else {
         let rid = null;
         if (d.freq) { run('INSERT INTO recurring(account_id,kind,amount,category_id,payee,note,to_account_id,link,freq,next_date,auto,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',
           [vals[0], kind, amt, vals[4], vals[5], vals[6], vals[7], vals[8], d.freq, nextDate(d.date, d.freq), +d.auto || 0]); rid = q('SELECT last_insert_rowid() id')[0].id; }
-        run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,to_amount,nobal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([rid, Date.now(), toAmount, nb0]));
+        run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,to_amount,nobal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([rid, Date.now(), toAmount, nb0])); if (spl) run('UPDATE transactions SET link_split=? WHERE id=last_insert_rowid()', [spl]);
         state.txMonth = d.date.slice(0, 7);
       }
       save(); closeSheet(); render();
@@ -5017,7 +5052,7 @@ function multiEditForm(ids) {
       if (d.acct !== 'keep') { sets.push('account_id=?'); vals.push(+d.acct); }
       if ((d.payee || '').trim()) { sets.push('payee=?'); vals.push(d.payee.trim()); }
       if (d.date) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Check the date.'); sets.push('date=?'); vals.push(d.date); }
-      if (d.link !== 'keep') { sets.push('link=?'); vals.push(d.link === 'none' ? null : d.link); }
+      if (d.link !== 'keep') { sets.push('link=?'); vals.push(d.link === 'none' ? null : d.link); sets.push('link_split=?'); vals.push(null); }
       if (!sets.length) return bad('Choose what to change.');
       db.exec('BEGIN');
       for (const id of ids) { const t = q('SELECT kind, to_account_id FROM transactions WHERE id=?', [id])[0]; if (!t) continue;
@@ -5697,14 +5732,14 @@ function payeeProps(name) {
   openSheet(`<h2>🏠 ${esc(name)}: which property?</h2><p class="sub" style="margin-top:0">Choose what each payment is for. Only the link changes: amounts, dates and balances stay exactly as they are.</p>
     <div class="f2"><label class="f"><span>Set all the ticked ones to</span><select name="all">${linkOptions('')}</select></label><div class="btns" style="align-self:end"><button class="btn light" data-f="setall">Apply to ticked</button></div></div>
     <div class="ptxl">${txs.map(t => `<div class="ptx"><label class="ptk"><input type="checkbox" data-k="${t.id}"></label><div class="ptd"><b>${fmtDate(t.date)}</b> · ${t.kind === 'in' ? '+' : '−'}${money(t.amount, (A[t.account_id] || {}).currency || H)}<div class="sub">${esc((A[t.account_id] || {}).name || '')}${t.note ? ' · ' + esc(t.note) : ''}</div></div>
-      <select name="l${t.id}">${linkOptions(t.link || '')}</select></div>`).join('')}</div>
+      ${t.link === 'split' ? `<div class="sub" style="grid-column:1/-1">➗ Split: ${splitParts(t).map(x => esc(linkLabel(x.l)) + ' ' + fmtNum(x.a)).join(' · ')} (change it in the transaction)</div>` : `<select name="l${t.id}">${linkOptions(t.link || '')}</select>`}</div>`).join('')}</div>
     <label class="switch"><span>Remember by amount: next time ${esc(name)} with the same amount goes to the same property (imports)</span><input type="checkbox" name="learn" checked></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
-      if (f === 'setall') { const v = box.querySelector('[name=all]').value; let n = 0; box.querySelectorAll('[data-k]:checked').forEach(c => { box.querySelector(`[name=l${c.dataset.k}]`).value = v; n++; }); return toast(n ? n + ' set: press Save' : 'Tick some first'); }
+      if (f === 'setall') { const v = box.querySelector('[name=all]').value; let n = 0; box.querySelectorAll('[data-k]:checked').forEach(c => { const se = box.querySelector(`[name=l${c.dataset.k}]`); if (se) { se.value = v; n++; } }); return toast(n ? n + ' set: press Save' : 'Tick some first'); }
       const d = formData(box); let n = 0, skipped = 0; const byAmt = {};
       db.exec('BEGIN');
-      try { for (const t of txs) { const v = d['l' + t.id] || ''; const pdate = pd[base(v)];
+      try { for (const t of txs) { if (t.link === 'split') continue; const v = d['l' + t.id] || ''; const pdate = pd[base(v)];
           if (v && pdate && t.date < pdate) { skipped++; continue; }
           if ((t.link || '') !== v) { run('UPDATE transactions SET link=? WHERE id=?', [v || null, t.id]); n++; }
           if (v) { const k = t.amount.toFixed(2); (byAmt[k] = byAmt[k] || new Set()).add(v); } }
@@ -5917,7 +5952,7 @@ function assetReportHtml(only) {
       ${st.annual != null ? `<p class="sub" style="margin:4px 0 0">About <b class="${signCls(st.annual)}">${pct(st.annual)}</b> a year on what it cost, all included.</p>` : ''}
       ${yrs ? `<details class="fold"><summary><h2>Year by year</h2></summary><table class="artab"><thead><tr><th></th><th class="n">In</th><th class="n">Out</th><th class="n">Net</th></tr></thead><tbody>${yrs}</tbody></table></details>` : ''}`; }
   /* other assets and metals: what they cost, what they are worth, and payments linked to them */
-  const lk = link => { const r = q("SELECT t.kind, t.amount, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.link=? OR t.link LIKE ?", [link, link + ':%']); let i = 0, o = 0; for (const t of r) { const v = cv(t.amount, t.currency || H); if (t.kind === 'in') i += v; else if (t.kind === 'out') o += v; } return [i, o]; };
+  const lk = link => { const r = linkedRows("SELECT t.kind, t.amount, t.link, t.link_split, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id", link); let i = 0, o = 0; for (const t of r) { const v = cv(t.amount, t.currency || H); if (t.kind === 'in') i += v; else if (t.kind === 'out') o += v; } return [i, o]; };
   const os = q('SELECT * FROM other_assets ORDER BY abc(name)').filter(o => !only || only === 'asset:' + o.id);
   const ms = q('SELECT * FROM metal_holdings ORDER BY metal, abc(description)').filter(m => !only || only === 'metal:' + m.id);
   if (os.length || ms.length) { const rows = [];
