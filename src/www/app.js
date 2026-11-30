@@ -2516,6 +2516,7 @@ window.__onBack = () => goBack();
 window.addEventListener('resize', () => { for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
   { const gy = e.target.closest('[data-gy]'); if (gy) { state.gYear = gy.dataset.gy; render(); return; } }
+  if (e.target.closest('[data-balfold]')) { const F = folded(); if (F.has('tx:balbar')) F.delete('tx:balbar'); else F.add('tx:balbar'); setSetting('folded', JSON.stringify(Array.from(F))); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; return; }
   { const bc = e.target.closest('[data-balacct]'); if (bc) { state.txAcct = String(state.txAcct) === bc.dataset.balacct ? '' : bc.dataset.balacct; render(); return; } }
   { const wr = e.target.closest('[data-watch]'); if (wr) return watchSheet(wr.dataset.watch);
     const wq = e.target.closest('[data-watchq]'); if (wq) { const [sy, nm] = wq.dataset.watchq.split('|'); return watchPut(sy, nm, 'Index'); } }
@@ -3207,7 +3208,7 @@ let TXSHOWN = null;
 function stickBalBar() {
   const v = view(), bb = v.querySelector(':scope > .balbar'); if (!bb) { v.style.removeProperty('--stk'); return; }
   if (TXSHOWN && state.msec === 'tx') { const T = TXSHOWN, net = T.inn - T.out;
-    bb.insertAdjacentHTML('afterbegin', `<div class="balchip shown" title="The transactions shown below (filters and search)"><span class="bn">${T.n} shown</span><b class="${signCls(net)}">${net >= 0 ? '+' : '−'}${money(Math.abs(net), T.H)}</b><span class="bl">in ${money(T.inn, T.H)} · out ${money(T.out, T.H)}</span></div>`); }
+    bb.querySelector('.balfold').insertAdjacentHTML('afterend', `<div class="balchip shown" title="The transactions shown below (filters and search)"><span class="bn">${T.n} shown</span><b class="${signCls(net)}">${net >= 0 ? '+' : '−'}${money(Math.abs(net), T.H)}</b><span class="bl">in ${money(T.inn, T.H)} · out ${money(T.out, T.H)}</span></div>`); }
   v.style.setProperty('--stk', bb.offsetHeight + 'px');
 }
 function balBar(accAll) {
@@ -3217,7 +3218,8 @@ function balBar(accAll) {
     const v = b ? b.balance * share : null, left = cr && a.credit_limit > 0 && b ? a.credit_limit + b.balance : null;
     return `<button class="balchip${String(a.id) === String(state.txAcct || '') ? ' on' : ''}${a.color ? ' icol' : ''}" data-balacct="${a.id}"${a.color ? ` style="--ic:${a.color}"` : ''} title="Show only this account">
       <span class="bn">${esc(a.name)}</span><b class="${v != null && v < 0 ? 'down' : ''}">${v == null ? '—' : money(v, c)}</b>${left != null ? `<span class="bl ${left < 0 ? 'down' : 'up'}">${money(left, c)} left</span>` : ''}</button>`; }).join('');
-  return `<div class="balbar" role="list">${chips}</div>`;
+  const mini = folded().has('tx:balbar');   /* 1.54: folds into one short line */
+  return `<div class="balbar${mini ? ' mini' : ''}" role="list"><button class="balfold" data-balfold="1" title="${mini ? 'Show the balances in full' : 'Fold the balances into one line'}" aria-label="${mini ? 'Unfold' : 'Fold'} the balances"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>${chips}</div>`;
 }
 /* 1.51: duplicates: same account, same amount and direction, within 4 days, and descriptions that do not clearly differ.
    Two lines that each came from the bank (different bank references) are real and never shown. */

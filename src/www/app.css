@@ -980,3 +980,10 @@ main#view > .subnav + .balbar, main#view > .card + .balbar { margin-top: 0; }
 .balchip.shown { cursor: default; border-left-color: var(--c2); background: color-mix(in srgb, var(--c2) 10%, var(--card)); }
 .playcta.small { min-height: 118px; margin: 6px 0 12px; }
 @media (min-width: 700px) { .playcta.small { min-height: 140px; } }
+/* 1.54: the balances bar folds into one line */
+.balfold { flex: none; align-self: stretch; width: 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); cursor: pointer; padding: 0; display: grid; place-items: center; }
+.balfold svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transform: rotate(180deg); transition: transform .15s; }
+.balbar.mini .balfold svg { transform: none; }
+.balbar.mini { padding-top: 8px; padding-bottom: 6px; }
+.balbar.mini .balchip { flex-direction: row; align-items: baseline; gap: 6px; min-width: 0; padding: 4px 10px; border-radius: 999px; box-shadow: none; }
+.balbar.mini .balchip .bn { font-size: .78rem; max-width: 110px; } .balbar.mini .balchip b { font-size: .88rem; } .balbar.mini .balchip .bl { display: none; }
