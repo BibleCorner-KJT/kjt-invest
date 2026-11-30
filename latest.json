@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.57",
+  "version": "1.58",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "65604c5a9423b218e29c7d84ca063658fd8d730874cea2cebc7b26fac6057dc0",
-  "notes": "A To check page for anything the app is unsure about (fix it, or record it as an error without changing current balances); categories as a clear tree; one payee for several properties; a money report for each property and asset; older transactions ask whether they change the balance; notes box; full-screen game with a time machine."
+  "sha256": "d99156af872d1a786316d826c4620db464b7e046ff24f6c35f62196ed2064e3a",
+  "notes": "One payment can now be split between several properties (or their costs); amounts and balances stay as they are."
  },
  "linux": {
-  "version": "1.57",
+  "version": "1.58",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "A To check page for anything the app is unsure about (fix it, or record it as an error without changing current balances); categories as a clear tree; one payee for several properties; a money report for each property and asset; older transactions ask whether they change the balance; notes box; full-screen game with a time machine.",
+  "notes": "One payment can now be split between several properties (or their costs); amounts and balances stay as they are.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "c57f6f25624d17ddb00e9f075a733b0cddd26da2a72fa374c68be8da3ea6be0a"
+   "sha256": "c99752d47f9be6bebb2fb816c0663f55e215a4aeaff7cfdfe6a916611d8c12ba"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "70475caa07d975201dfc25b3c24ee90503b0b3acaf674d9a17be3a9ddf7ddfd6"
+   "sha256": "0e50fc2444b6245fdc851536bd4b7b5281fc19f08a7d8c8fd270a4a277e49340"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "b6e167aa296f6b121f7b1603dab0e51cfa8cbd6f5aa265996007977b00fc371a"
+   "sha256": "bab78ad0a3538e71713c1e476f605b770102011adc8c24485d4de10bf2ab05fd"
   }
  }
 }
