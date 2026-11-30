@@ -1,9 +1,9 @@
-/* KJT Finance 1.54 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.55 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.54';
+const APP_VERSION = '1.55';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2169,7 +2169,7 @@ function renderMore() {
     <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button></div>
     <p class="sub" style="margin-top:4px">Import asks first: merge the file into your data, or replace everything with it.</p>
     <h3 class="ieh">From MMEX (Money Manager Ex)</h3><p class="sub">Brings your accounts, categories, payees, every transaction (cash too), scheduled bills and assets from an MMEX database (.mmb). Import the same file again later and only what is new is added.</p>
-    <div class="btns"><button class="btn" data-act="mmex-import">Import MMEX file</button></div>
+    <div class="btns"><button class="btn" data-act="mmex-import">Import MMEX file</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the MMEX import</button>' : ''}</div>
     <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF or CSV), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
     <div class="btns"><button class="btn" data-act="bank-import">Import bank file</button></div>
     ${importsHtml()}
@@ -2616,6 +2616,7 @@ view().addEventListener('click', e => {
     case 'p-clear': state.psel = new Set(); render(); break;
     case 'cat-clean': removeUnusedCats(); break;
     case 'mmex-import': mmexImport(); break;
+    case 'mmex-undo': mmexRestore(); break;
     case 'undo-import': undoImport(+d.id); break;
     case 'start-fresh': startFresh(); break;
     case 'sync-setup': syncSetup(); break;
@@ -5263,29 +5264,84 @@ async function mmexImport() {
   let m; try { m = new SQL.Database(b64ToBytes(r.b64)); qd(m, 'SELECT 1 FROM ACCOUNTLIST_V1 LIMIT 1'); }
   catch (e) { return toast('This is not an MMEX database (.mmb). If it ends in .emb, save it as .mmb in MMEX first.'); }
   const info = mmexRead(m), accts = q('SELECT * FROM accounts ORDER BY name');
-  openSheet(`<h2>Import from MMEX</h2><p class="sub">${info.accts.length} accounts. Choose where each one goes; "New" makes the account here with its opening balance.</p>
+  const nowBal = id => { const b = acctBalance(id); return b ? b.balance : 0; }, firstHere = id => (q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0] || {}).d;
+  openSheet(`<h2>Import from MMEX</h2><p class="sub">${info.accts.length} accounts. Choose where each one goes; "New" makes the account here with its opening balance. <b>Nothing you have is deleted or replaced.</b></p>
     ${info.accts.map((a, i) => `<div class="mpart"><div class="mph"><b>${esc(a.name)}</b> <span class="sub">${esc(a.mtype)} · ${esc(a.cur)} · ${a.n} transaction${a.n === 1 ? '' : 's'}${a.from ? ' · ' + fmtDate(a.from) + ' – ' + fmtDate(a.to) : ''}${a.closed ? ' · closed' : ''}</span></div>
       <select name="to${i}">${MMEX_ASSET(a.mtype) ? `<option value="asset">Not money: its payments become purchases of ${esc(a.name)}</option>` : ''}<option value="new">New account: ${esc(a.name)}</option><option value="skip">Skip it</option>${accts.map(x => `<option value="${x.id}"${low(x.name) === low(a.name) ? ' selected' : ''}>Into ${esc(x.name)}</option>`).join('')}</select></div>`).join('')}
+    <div class="mkeep" hidden><h3 class="ieh" style="margin-top:14px">Your balances today</h3><p class="sub" style="margin-top:0">For the accounts you already have here. Are these right today? Correct any that are not. After the import every balance stays exactly as written here: if the older history does not add up to it, the app records the difference at the start, and tells you.</p><div class="mkeepl"></div></div>
+    <label class="f" style="margin-top:10px"><span>For accounts you already have</span><select name="mode">
+      <option value="older">Bring only what is older than your first entry there (recommended: nothing can be doubled)</option>
+      <option value="all">Bring everything, and skip what is already here (same amount within 7 days)</option></select></label>
     <label class="switch"><span>Payees: remember their categories</span><input type="checkbox" name="payees" checked></label>
     <label class="switch"><span>Scheduled bills: as repeating transactions</span><input type="checkbox" name="bills" checked></label>
     <label class="switch"><span>Assets</span><input type="checkbox" name="assets" checked></label>
-    <p class="hint">Importing the same MMEX file again later adds only what is new.</p>
+    <p class="hint">Importing the same MMEX file again later adds only what is new. A copy of your database is kept just before the import, and the whole import can be undone in one step.</p>
     <div class="btns"><button class="btn" data-f="go">Import</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     info.accts.forEach((a, i) => { const s = box.querySelector(`[name=to${i}]`); if (MMEX_ASSET(a.mtype)) s.value = 'asset'; else if (!accts.some(x => low(x.name) === low(a.name))) s.value = a.n || !a.closed ? 'new' : 'skip'; });
-    box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
+    /* 1.55: the balances of the accounts already here, to confirm */
+    const kept = {};
+    const showKeep = () => { const ids = [...new Set(info.accts.map((a, i) => box.querySelector(`[name=to${i}]`).value).filter(v => /^\d+$/.test(v)).map(Number))];
+      const w = box.querySelector('.mkeepl'); for (const el of w.querySelectorAll('input')) kept[el.dataset.kid] = el.value;
+      box.querySelector('.mkeep').hidden = !ids.length;
+      w.innerHTML = ids.map(id => { const x = accts.find(y => y.id === id) || {}, c = x.currency || home(), f = firstHere(id), v = kept[id] != null ? kept[id] : fmtNum(+nowBal(id).toFixed(2));
+        return `<label class="f"><span>${esc(x.name)} · balance today (${c})${f ? ' · first entry here ' + fmtDate(f) : ''}</span><input inputmode="decimal" data-kid="${id}" value="${esc(v)}"></label>`; }).join(''); };
+    box.addEventListener('change', e => { if (/^to\d+$/.test(e.target.name || '')) showKeep(); }); showKeep();
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') { m.close(); return closeSheet(); }
       const map = {}; info.accts.forEach((a, i) => { map[a.id] = box.querySelector(`[name=to${i}]`).value; });
-      const opt = { payees: box.querySelector('[name=payees]').checked, bills: box.querySelector('[name=bills]').checked, assets: box.querySelector('[name=assets]').checked };
+      const keep = {}; for (const el of box.querySelectorAll('.mkeepl input')) { const v = num(el.value); if (Number.isNaN(v)) return bad('Check the balance of ' + el.closest('label').querySelector('span').textContent.split(' · ')[0] + '.'); keep[el.dataset.kid] = v; }
+      const opt = { payees: box.querySelector('[name=payees]').checked, bills: box.querySelector('[name=bills]').checked, assets: box.querySelector('[name=assets]').checked, mode: box.querySelector('[name=mode]').value, keep };
+      /* a copy of everything just before the import */
+      if (saveTimer) await saveNow();
+      const bk = await native('fileWrite', { name: 'before-mmex-import.kjtdb', b64: bytesToB64(await fileBytes(db.export())) });
+      if (bk && bk.error && !await ask('The copy before the import could not be saved (' + bk.error + '). Import anyway? Undo still works.', 'Import anyway')) return;
+      if (!(bk && bk.error)) { setSetting('mmex_backup', new Date().toISOString()); }
       let st;
       db.exec('BEGIN');
       try { st = mmexDo(m, info, map, opt); db.exec('COMMIT'); } catch (err) { db.exec('ROLLBACK'); m.close(); return bad('Import failed: ' + err.message); }
-      m.close(); clearCats(); save(); closeSheet();
-      toast(`MMEX: ${st.tx} transactions, ${st.accts} accounts, ${st.cats} categories${st.rules ? ', ' + st.rules + ' payees' : ''}${st.bills ? ', ' + st.bills + ' repeating' : ''}${st.assets ? ', ' + st.assets + ' assets' : ''}${st.again ? ' (' + st.again + ' already here)' : ''}`);
-      state.tab = 'accounts'; state.accountId = null; render(); view().scrollTop = 0; };
+      m.close(); clearCats(); BALC = {}; save(); closeSheet();
+      state.tab = 'accounts'; state.accountId = null; render(); view().scrollTop = 0;
+      const A = Object.fromEntries(q('SELECT id, name, currency FROM accounts').map(a => [a.id, a]));
+      openSheet(`<h2>MMEX import done</h2><div class="rows">
+        <div class="row"><span class="k">Transactions brought in</span><span class="v">${st.tx}</span></div>
+        ${st.older ? `<div class="row"><span class="k">Left out: you already have those dates here</span><span class="v">${st.older}</span></div>` : ''}
+        ${st.matched ? `<div class="row"><span class="k">Left out: already here (same amount, within 7 days)</span><span class="v">${st.matched}</span></div>` : ''}
+        ${st.again ? `<div class="row"><span class="k">From an earlier import of this file</span><span class="v">${st.again}</span></div>` : ''}
+        <div class="row"><span class="k">New accounts · categories</span><span class="v">${st.accts} · ${st.cats}</span></div>
+        ${st.rules || st.bills || st.assets ? `<div class="row"><span class="k">Payees · repeating · assets</span><span class="v">${st.rules} · ${st.bills} · ${st.assets}</span></div>` : ''}</div>
+        ${Object.keys(opt.keep).length ? `<h3 class="ieh" style="margin-top:14px">Balances kept as you confirmed</h3><div class="rows">${Object.entries(opt.keep).map(([id, v]) => { const a = A[id] || {}, c = a.currency || home(), adj = st.adj[id];
+          return `<div class="row"><span class="k">${esc(a.name || '')}<br><small class="sub">${adj ? `the history was ${adj > 0 ? 'short' : 'over'} by ${money(Math.abs(adj), c)}: recorded at the start as an opening difference` : 'the history adds up: nothing to correct'}</small></span><span class="v">${money(v, c)} ✓</span></div>`; }).join('')}</div>` : ''}
+        <p class="sub">${getSetting('mmex_backup') ? 'A copy from just before the import is kept: Settings › Import and export › “Go back to before the MMEX import”. ' : ''}Undo (↶) takes back the whole import.</p>
+        <div class="btns"><button class="btn" data-f="x">Done</button></div>`, b2 => { b2.onclick = e2 => { if (e2.target.dataset.f) closeSheet(); }; });
+    };
   });
 }
+/* 1.55: put the database back as it was just before the last MMEX import (a copy kept on this device) */
+async function mmexRestore() {
+  const when = getSetting('mmex_backup'); if (!when) return;
+  if (!await ask(`Go back to your database as it was just before the MMEX import (${fmtDate(when.slice(0, 10))})? Everything since then on this device is replaced by that copy.`, 'Go back')) return;
+  const r = await native('fileRead', { name: 'before-mmex-import.kjtdb' }); if (!r || !r.b64) return bad('The copy was not found on this device.');
+  let bytes = b64ToBytes(r.b64);
+  if (isEncrypted(bytes)) { const o = CRYPT ? await decryptWith(bytes, null, CRYPT.raw) : null; if (!o) return bad('The copy could not be opened.'); bytes = o.plain; }
+  let nd; try { nd = new SQL.Database(bytes); } catch (e) { return bad('The copy could not be opened.'); }
+  const ok = isOurDb(nd); nd.close(); if (!ok) return bad('The copy could not be opened.');
+  if (saveTimer) await saveNow();
+  /* row by row, like undo, so your other devices learn the removals too (a plain swap would let sync bring them back) */
+  try { applyDiff(db.export(), bytes); } catch (e) { return bad('Could not go back: ' + (e.message || e)); }
+  BALC = {}; clearHist(); clearCats(); setSetting('mmex_backup', '');
+  save(); render(); toast('Back to before the MMEX import');
+}
 function mmexDo(m, info, map, opt) {
-  const st = { tx: 0, accts: 0, cats: 0, rules: 0, bills: 0, assets: 0, again: 0, skipped: 0 }, B = Date.now();
+  const st = { tx: 0, accts: 0, cats: 0, rules: 0, bills: 0, assets: 0, again: 0, skipped: 0, older: 0, matched: 0, adj: {} }, B = Date.now();
+  /* 1.55: the accounts already here: their first entry (before this import), and their own entries to match against */
+  const pre = {}, used = new Set();
+  for (const v of Object.values(map)) if (/^\d+$/.test(v) && !pre[v]) { const id = +v;
+    pre[id] = { first: (q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0] || {}).d || null,
+      rows: q("SELECT id, date, kind, amount, payee, note, category_id FROM transactions WHERE account_id=? AND kind<>'transfer'", [id]) }; }
+  const older = (acctId, date) => { const p = pre[acctId]; return !p || !p.first || date < p.first; };
+  const already = (acctId, date, kind, amt, payee) => { const p = pre[acctId]; if (!p) return false; const dn = dnum(date);
+    const hit = p.rows.find(r => !used.has(r.id) && r.kind === kind && Math.abs(r.amount - amt) < 0.005 && Math.abs(dnum(r.date) - dn) <= 7 && (descSim(txText(r), payee || '').v !== 'different' || r.date === date));
+    if (hit) { used.add(hit.id); return true; } return false; };
   /* categories: MMEX 1.6+ (PARENTID, any depth) or older (CATEGORY + SUBCATEGORY) */
   const cc = mmexCols(m, 'CATEGORY_V1'), nested = cc.includes('PARENTID');
   const catRows = cc.length ? qd(m, 'SELECT * FROM CATEGORY_V1') : [], byId = {}; for (const c of catRows) byId[c.CATEGID] = c;
@@ -5347,6 +5403,11 @@ function mmexDo(m, info, map, opt) {
       const toAmt = kind === 'transfer' && +t.TOTRANSAMOUNT > 0 && (Math.abs((+t.TOTRANSAMOUNT || 0) - (+t.TRANSAMOUNT || 0)) > 0.004 || fromCur !== toCur) ? Math.abs(+t.TOTRANSAMOUNT) : null;
       if (!acct) continue;
       const payee = kind === 'transfer' ? null : (payees[t.PAYEEID] || {}).PAYEENAME || null;
+      if (!have.has('mmex:' + t.TRANSID) && !(splits[t.TRANSID] || []).some(s => have.has(`mmex:${t.TRANSID}:${s.SPLITTRANSID}`))) {   /* 1.55: never double what is already here */
+        if (opt.mode !== 'all') { if (!older(acct, date) || (toA && !older(toA, date))) { st.older++; continue; } }
+        else if (kind !== 'transfer' && already(acct, date, kind, amt, payee)) { st.matched++; continue; }
+        else if (kind === 'transfer' && pre[acct] && q("SELECT 1 FROM transactions WHERE kind='transfer' AND account_id=? AND to_account_id IS ? AND abs(amount-?)<0.005 AND abs(julianday(date)-julianday(?))<=7 LIMIT 1", [acct, toA, amt, date]).length) { st.matched++; continue; }
+      }
       const note = [t.NOTES, t.TRANSACTIONNUMBER ? '#' + t.TRANSACTIONNUMBER : ''].filter(Boolean).join(' ').slice(0, 200);
       const parts = splits[t.TRANSID] && kind !== 'transfer' ? splits[t.TRANSID] : null;
       if (parts) {
@@ -5390,6 +5451,12 @@ function mmexDo(m, info, map, opt) {
   }
   /* 1.27: payments into MMEX asset accounts: purchases, linked to the property or asset of the same name */
   for (const [iid, name] of toLink) linkPurchase(q('SELECT id FROM transactions WHERE import_id=?', [iid]).map(r => r.id), name);
+  /* 1.55: every balance you confirmed stays as it is: a difference is recorded at the start of what was brought in */
+  BALC = {};
+  for (const [id, want] of Object.entries(opt.keep || {})) { const b = acctBalance(+id), now = b ? b.balance : 0, diff = +(want - now).toFixed(2); if (Math.abs(diff) < 0.005) continue;
+    const firstNew = (q("SELECT MIN(date) d FROM transactions WHERE (account_id=? OR to_account_id=?) AND created=? AND import_id LIKE 'mmex:%'", [+id, +id, B])[0] || {}).d || today();
+    const chk = (q('SELECT MAX(date) d FROM account_balances WHERE account_id=?', [+id])[0] || {}).d, d = chk && chk > firstNew ? chk : firstNew;
+    addCorrection(+id, d, diff, 'Opening difference from the MMEX import', B + 1); st.adj[id] = diff; BALC = {}; }
   return st;
 }
 /* a payment for something you own: Savings & investments (Property, Precious metals or Big purchases), linked to it */
