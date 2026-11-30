@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.58",
+  "version": "1.59",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "d99156af872d1a786316d826c4620db464b7e046ff24f6c35f62196ed2064e3a",
-  "notes": "One payment can now be split between several properties (or their costs); amounts and balances stay as they are."
+  "sha256": "e5ca543c3ed05f90d7f568b6b6c739f527694ec1a857ab9c341c59d221dc4f9d",
+  "notes": "Remove what nothing uses: categories, subcategories and remembered payees, ticked one by one. A description of the app in Settings › About."
  },
  "linux": {
-  "version": "1.58",
+  "version": "1.59",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "One payment can now be split between several properties (or their costs); amounts and balances stay as they are.",
+  "notes": "Remove what nothing uses: categories, subcategories and remembered payees, ticked one by one. A description of the app in Settings › About.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "c99752d47f9be6bebb2fb816c0663f55e215a4aeaff7cfdfe6a916611d8c12ba"
+   "sha256": "ee6e3818ec7c9115d0bd5a457b49396cd882584f81d409752badbc8e2b974b4d"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "0e50fc2444b6245fdc851536bd4b7b5281fc19f08a7d8c8fd270a4a277e49340"
+   "sha256": "f3b125dd0575a876ac49bd1b433524a4313d65aff8b1ffd2cc1564e2f173f6ee"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "bab78ad0a3538e71713c1e476f605b770102011adc8c24485d4de10bf2ab05fd"
+   "sha256": "0e51317ec6a9bf907f229c00d6b0f1317fe1573ddf87928e88496884c43abef6"
   }
  }
 }
