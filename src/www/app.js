@@ -1,9 +1,9 @@
-/* KJT Finance 1.50 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.51 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.50';
+const APP_VERSION = '1.51';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -27,8 +27,15 @@ const PROP_TYPES = {
   other: ['Other', '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 12h6M12 9v6"/>'],
 };
 const propIcon = (t, size) => `<svg class="picon" viewBox="0 0 24 24" width="${size || 26}" height="${size || 26}" aria-hidden="true">${(PROP_TYPES[t] || PROP_TYPES.house)[1]}</svg>`;
-const ACCT_TYPES = { chequing: 'Chequing', savings: 'Savings', cash: 'Cash', gic: 'GIC / term deposit', credit: 'Credit card', other: 'Other' };
-const ACCT_GROUP = { credit: 'Credit cards' };
+const ACCT_TYPES = { chequing: 'Chequing', savings: 'Savings', cash: 'Cash', gic: 'GIC / term deposit', credit: 'Credit card', loc: 'Line of credit', other: 'Other' };
+const ACCT_GROUP = { credit: 'Credit cards', loc: 'Lines of credit' };
+/* 1.51: overdrafts (a chequing account with an overdraft limit) and lines of credit: simple figures, no compounding.
+   available = limit + balance; interest this month ≈ what you owe × yearly rate ÷ 12 */
+function borrowInfo(a, b) {
+  if (!(a.type === 'loc' || (a.type === 'chequing' && a.credit_limit > 0))) return null;
+  const bal = b ? b.balance : 0, owed = Math.max(0, -bal), lim = a.credit_limit || 0;
+  return { lim, owed, avail: lim ? lim + bal : null, monthly: a.interest_rate ? owed * a.interest_rate / 100 / 12 : null, kind: a.type === 'loc' ? 'Line of credit' : 'Overdraft' };
+}
 const COSTS = [
   ['condo_fees', 'Condo fees'], ['insurance', 'Insurance'], ['municipal_tax', 'Municipal taxes'],
   ['school_tax', 'School taxes'], ['other_costs', 'Other costs (repairs, maintenance)'],
@@ -164,6 +171,8 @@ function prepareDb() { BALC = {};
   const cols = q('PRAGMA table_info(metal_holdings)').map(r => r.name);
   for (const c of ['commission', 'shipping', 'other_fees']) if (!cols.includes(c)) run(`ALTER TABLE metal_holdings ADD COLUMN ${c} REAL DEFAULT 0`);
   if (!cols.includes('form')) run("ALTER TABLE metal_holdings ADD COLUMN form TEXT DEFAULT 'coin'");
+  for (const tb of ['metal_holdings', 'loans']) { const cc = q(`PRAGMA table_info(${tb})`).map(r => r.name);   /* 1.51: your share of metals and loans owned with someone */
+    if (!cc.includes('share_pct')) run(`ALTER TABLE ${tb} ADD COLUMN share_pct REAL`); if (!cc.includes('owners')) run(`ALTER TABLE ${tb} ADD COLUMN owners INTEGER DEFAULT 1`); if (!cc.includes('co_owners')) run(`ALTER TABLE ${tb} ADD COLUMN co_owners TEXT`); }
   if (!getSetting('metal_currency')) setSetting('metal_currency', 'USD');
   /* 1.2: co-owners */
   const pcols = q('PRAGMA table_info(properties)').map(r => r.name);
@@ -192,6 +201,7 @@ function prepareDb() { BALC = {};
   run('CREATE INDEX IF NOT EXISTS tx_import ON transactions(import_id)');
   /* 1.10: a loan you do not expect back can be written off */
   if (!q('PRAGMA table_info(loans)').some(r => r.name === 'written_off')) run('ALTER TABLE loans ADD COLUMN written_off TEXT');
+  if (!q('PRAGMA table_info(loans)').some(r => r.name === 'profit')) run('ALTER TABLE loans ADD COLUMN profit REAL');   /* 1.51: a fixed profit agreed on a loan */
   /* 1.11: remembered payees (payee -> category, or payee -> transfer to an account, like ATM -> cash in hand) */
   run('CREATE TABLE IF NOT EXISTS payee_rules (id INTEGER PRIMARY KEY, pattern TEXT NOT NULL UNIQUE, category_id INTEGER, to_account_id INTEGER, created INTEGER)');
   for (const tb of ['properties', 'accounts', 'other_assets']) {
@@ -292,6 +302,7 @@ async function afterUndo() {
 function fingerprint(b) { let h = 0x811c9dc5; for (let i = 0; i < b.length; i += 7) { h ^= b[i]; h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ':' + b.length; }
 let UNDO_W = Promise.resolve();
 function keepUndo(step) {
+  if (DBCUR) return;   /* 1.51: undo steps are kept across restarts for the main database only */
   UNDO_W = UNDO_W.then(async () => {
     if (step && !step.f) { step.f = 'undo-' + Date.now() + '-' + Math.floor(Math.random() * 1e6) + '.bin'; await native('fileWrite', { name: step.f, b64: bytesToB64(await fileBytes(step.b)) }); }
     await native('fileWrite', { name: 'undo.json', b64: btoa(JSON.stringify({ files: UNDO.map(s0 => s0.f).filter(Boolean), base: BASE ? fingerprint(BASE) : '' })) });
@@ -325,9 +336,9 @@ async function saveNow(noStep) {
     for (let i = UNDO.length - 1; i >= 0; i--) { tot += UNDO[i].a.length; if (UNDO.length - i > 30 || tot > 60e6) { for (const r0 of UNDO.splice(0, i + 1)) dropUndoFile(r0); break; } } }
   BASE = plain; USERCH = false; undoBtn();
   if (pushed) keepUndo(pushed); else if (UNDO.length) keepUndo(null);
-  const r = await native('saveDb', { b64: bytesToB64(await fileBytes(plain)) });
+  const b64 = bytesToB64(await fileBytes(plain)), r = DBCUR ? await native('fileWrite', { name: dbFile(DBCUR), b64 }) : await native('saveDb', { b64 });   /* 1.51: the open database */
   if (r.error) toast('Could not save: ' + r.error);
-  else if (typeof SYNC !== 'undefined' && SYNC.on && !SYNC.busy) syncSoon();
+  else if (!DBCUR && typeof SYNC !== 'undefined' && SYNC.on && !SYNC.busy) syncSoon();
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) saveNow(); });
 
@@ -349,6 +360,7 @@ const fmtCache = {};
 function money(v, cur, opts) {
   cur = cur || home();
   if (v == null || isNaN(v)) return '—';
+  if (opts && opts.dec === 0 && !opts.round) opts = Object.assign({}, opts, { dec: 2 });   /* 1.51: no rounding (cents shown) unless a place asks for round:true */
   const key = cur + (opts && opts.dec);
   if (!fmtCache[key]) {
     try { fmtCache[key] = new Intl.NumberFormat('en-CA', { style: 'currency', currency: cur, currencyDisplay: 'narrowSymbol',
@@ -398,9 +410,10 @@ function holdingStats(h) {
   const fees = (h.commission || 0) + (h.shipping || 0) + (h.other_fees || 0);
   const cost = h.cost == null && !fees ? null : (h.cost || 0) + fees;   // what it really cost, fees included
   const gain = value == null || cost == null ? null : value - cost;
-  return { oz, value, fees, cost, gain, gainPct: gain == null || !cost ? null : gain / cost,
-    valueHome: conv(value, h.currency, home()), costHome: conv(cost, h.currency, home()),
-    valueM: conv(value, h.currency, mcur()), costM: conv(cost, h.currency, mcur()) };
+  const k = shareOf(h), sk = v => v == null ? null : v * k;   /* 1.51: your share, in every total */
+  return { oz, value, fees, cost, gain, gainPct: gain == null || !cost ? null : gain / cost, share: k,
+    valueHome: conv(sk(value), h.currency, home()), costHome: conv(sk(cost), h.currency, home()),
+    valueM: conv(sk(value), h.currency, mcur()), costM: conv(sk(cost), h.currency, mcur()) };
 }
 /* dates as 'YYYY-MM-DD' strings; day numbers for counting */
 const dnum = s => Math.floor(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5);
@@ -593,12 +606,12 @@ function readShare(d) {   /* -> [share_pct, owners, co_owners] or null */
   return [s, s >= 100 ? 1 : Math.max(2, Math.round(100 / s)), (d.co_owners || '').trim()];
 }
 function totals() {
-  const H = home(); let metals = 0, metalsCost = 0, metalsM = 0, metalsCostM = 0, missing = false;
+  const H = home(); let metals = 0, metalsCost = 0, metalsM = 0, metalsCostM = 0, metalsPaidM = 0, missing = false;
   for (const h of q('SELECT * FROM metal_holdings')) {
     const s = holdingStats(h);
     if (s.valueHome == null || s.valueM == null) { missing = true; continue; }
     metals += s.valueHome; if (s.costHome != null) metalsCost += s.costHome;
-    metalsM += s.valueM; if (s.costM != null) metalsCostM += s.costM;
+    metalsM += s.valueM; if (s.costM != null) { metalsCostM += s.costM; metalsPaidM += s.valueM; }   /* 1.51: gain only over holdings with a price paid */
   }
   let re = 0, reInvested = 0, reIncome = 0, reLastNet = 0, reLastYear = null;
   for (const p of q('SELECT * FROM properties')) {
@@ -624,7 +637,7 @@ function totals() {
     other += hv; otherCost += conv((a.purchase_price != null ? a.purchase_price : val) * k, a.currency || H, H) || 0;
   }
   const IT = invTotals(); if (IT.missing) missing = true;   /* 1.38 */
-  return { inv: IT.value, invCost: IT.cost, other, otherCost, cash, metals, metalsCost, metalsM, metalsCostM, re, reInvested, reIncome, reLastNet, reLastYear, debt, loans: lt.total, total: metals + re + cash + other + lt.total + IT.value, missing: missing || lt.missing };
+  return { inv: IT.value, invCost: IT.cost, other, otherCost, cash, metals, metalsCost, metalsM, metalsCostM, metalsPaidM, re, reInvested, reIncome, reLastNet, reLastYear, debt, loans: lt.total, total: metals + re + cash + other + lt.total + IT.value, missing: missing || lt.missing };
 }
 
 /* ---------------- price updates ---------------- */
@@ -689,20 +702,117 @@ function quotes(kind) {   /* { code: { source: value } } */
 function applyQuotes(now) {
   const fxPick = getSetting('fx_source', 'auto'), mPick = getSetting('metal_source', 'auto');
   const fx = quotes('fx'), mt = quotes('metal');
-  const use = (byS, pick) => pick !== 'auto' && byS[pick] > 0 ? byS[pick] : median(Object.values(byS));
-  const perUsd = {}; for (const [c, byS] of Object.entries(fx)) { const v = use(byS, fxPick); if (v > 0) perUsd[c] = v; }
+  const perUsd = {}; for (const [c, byS] of Object.entries(fx)) { const v = srcUse('fx', byS, fxPick); if (v > 0) perUsd[c] = v; }   /* 1.51: ticked sources only */
   perUsd.USD = 1;
   if (perUsd.EUR > 0) {
     const rows = Object.entries(perUsd).map(([c, v]) => [c, v / perUsd.EUR, now, fxPick === 'auto' ? 'middle of the sources' : SRC_NAME[fxPick]]);
     bulk('INSERT INTO fx(currency,per_eur,updated,source) VALUES(?,?,?,?) ON CONFLICT(currency) DO UPDATE SET per_eur=excluded.per_eur, updated=excluded.updated, source=excluded.source', rows);
     bulk('INSERT OR REPLACE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)', rows.map(r => [r[0], now.slice(0, 10), r[1]]));
   }
-  for (const [sym, byS] of Object.entries(mt)) { const v = use(byS, mPick); if (!(v > 0)) continue;
+  for (const [sym, byS] of Object.entries(mt)) { const v = srcUse('metal', byS, mPick); if (!(v > 0)) continue;
     run('INSERT INTO prices(symbol,price,currency,updated,source) VALUES(?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET price=excluded.price, currency=excluded.currency, updated=excluded.updated, source=excluded.source',
       [sym, v, 'USD', now, mPick === 'auto' ? 'middle of the sources' : SRC_NAME[mPick]]);
     run('INSERT OR REPLACE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', [sym, now.slice(0, 10), v, 'app (daily)']); }
   loadFx();
 }
+/* 1.51: Price sources page: every source, by category; tick the ones to use. By default all are used and the app takes
+   their middle value, so one late or wrong source cannot change your totals. One source can be chosen instead. */
+const STOCK_SOURCES = [{ id: 'yahoo', name: 'Yahoo Finance' }, { id: 'stooq', name: 'Stooq' }];
+function srcOff() { try { return new Set(JSON.parse(getSetting('src_off', '[]')) || []); } catch (e) { return new Set(); } }
+function srcUse(cat, byS, pick) {   /* the value used from the sources' quotes: the chosen one, else the middle of the ticked ones */
+  const off = srcOff(), ok = Object.fromEntries(Object.entries(byS).filter(([k, v]) => v > 0 && !off.has(cat + ':' + k)));
+  if (pick && pick !== 'auto' && ok[pick] > 0) return ok[pick];
+  const vals = Object.values(ok); return vals.length ? median(vals) : median(Object.values(byS).filter(v => v > 0));
+}
+function renderSources() {
+  setTitle('Price sources', true);
+  const off = srcOff(), fx = quotes('fx'), mt = quotes('metal');
+  const cnt = (byCat, id) => Object.values(byCat).filter(byS => byS[id] > 0).length;
+  const stockN = id => q("SELECT COUNT(*) n FROM source_quotes WHERE kind='stock' AND source=?", [id === 'yahoo' ? 'yahoo' : 'stooq'])[0].n;
+  const group = (cat, title, intro, list, pickKey, count) => {
+    const pick = getSetting(pickKey, 'auto');
+    return `<h2 class="sect">${title}</h2><div class="card"><p class="sub" style="margin-top:0">${intro}</p>
+      <div class="list">${list.map(s => `<label class="item nolink srcrow"><span class="fn"><b>${esc(s.name)}</b> <span class="sub">${count(s.id) ? count(s.id) + ' price' + (count(s.id) > 1 ? 's' : '') + ' last time' : 'nothing yet'}</span></span>
+        <input type="checkbox" data-src="${cat}:${s.id}"${off.has(cat + ':' + s.id) ? '' : ' checked'}></label>`).join('')}</div>
+      <label class="f"><span>Use</span><select data-srcpick="${pickKey}"><option value="auto"${pick === 'auto' ? ' selected' : ''}>The middle value of the ticked sources (recommended)</option>${list.map(s => `<option value="${s.id}"${pick === s.id ? ' selected' : ''}>Only ${esc(s.name)}</option>`).join('')}</select></label></div>`;
+  };
+  let h = `<div class="card"><p style="margin-top:0">Where the app gets prices. By default it asks <b>every source</b> and uses <b>the middle value</b>, so one late or wrong source cannot change your totals. Untick a source to leave it out, or choose one source only.</p>
+    <div class="switch"><span>Update prices when the app opens</span><input type="checkbox" id="src-auto"${getSetting('auto_prices', '1') === '1' ? ' checked' : ''}></div>
+    <p class="sub">Last updated ${when(getSetting('prices_updated'))}.</p><div class="btns"><button class="btn" data-act="update">Update now</button></div></div>`;
+  h += group('fx', 'Exchange rates', 'For converting between currencies and your totals.', FX_SOURCES, 'fx_source', id => cnt(fx, id));
+  h += group('metal', 'Precious metals', 'Spot prices for gold, silver, platinum and palladium.', METAL_SOURCES, 'metal_source', id => cnt(mt, id));
+  h += group('stock', 'Stocks, ETFs and funds', 'For your investments, the watchlist and the practice world. When both answer and differ by more than 5%, Yahoo Finance is used.', STOCK_SOURCES, 'stock_source', stockN);
+  view().innerHTML = h;
+  view().querySelectorAll('[data-src]').forEach(cb => cb.onchange = () => { const o = srcOff(); if (cb.checked) o.delete(cb.dataset.src); else o.add(cb.dataset.src);
+    if ([...o].filter(k => k.startsWith(cb.dataset.src.split(':')[0] + ':')).length >= (cb.dataset.src.startsWith('fx:') ? FX_SOURCES : cb.dataset.src.startsWith('metal:') ? METAL_SOURCES : STOCK_SOURCES).length) { cb.checked = true; o.delete(cb.dataset.src); toast('Keep at least one source'); }
+    setSetting('src_off', JSON.stringify([...o])); applyQuotes(getSetting('prices_updated') || new Date().toISOString()); save(); });
+  view().querySelectorAll('[data-srcpick]').forEach(sl => sl.onchange = () => { setSetting(sl.dataset.srcpick, sl.value); applyQuotes(getSetting('prices_updated') || new Date().toISOString()); save(); });
+  const au = document.getElementById('src-auto'); au.onchange = () => { setSetting('auto_prices', au.checked ? '1' : '0'); save(); };
+}
+/* ---- 1.51: several databases, switched with tabs (like documents in OnlyOffice).
+   "My finances" is the main one (the only one that syncs between devices). Others are kept next to it, encrypted the same
+   way when a passcode is on: for a business, a parent's affairs, a church or a "what if" copy. The app always opens on the
+   main one. Undo works inside the database you are in, and starts fresh when you switch. */
+let DBCUR = null;
+const dbList = () => Array.isArray(PREFS.dbs) ? PREFS.dbs : [];
+const dbFile = id => 'db-' + id + '.kjtdb';
+const dbName = id => id ? ((dbList().find(d => d.id === id) || {}).name || 'Database') : (PREFS.mainName || 'My finances');
+function dbTabsRender() {
+  const n = document.getElementById('dbtabs'); if (!n) return; const L = dbList();
+  n.hidden = !L.length; document.body.classList.toggle('hasdbtabs', !!L.length); if (!L.length) { n.innerHTML = ''; return; }
+  n.innerHTML = [{ id: null }].concat(L).map(d => `<button class="dbt${(d.id || null) === DBCUR ? ' on' : ''}" data-db="${d.id || ''}" title="${esc(dbName(d.id))}">${d.id ? '' : '<span class="dbm">★</span>'}${esc(dbName(d.id))}</button>`).join('')
+    + `<button class="dbt add" data-dbnew="1" title="New database" aria-label="New database">+</button>`;
+}
+async function switchDb(id) {
+  id = id || null; if (id === DBCUR) return;
+  if (saveTimer) await saveNow(); 
+  let bytes = null;
+  try { const r = id ? await native('fileRead', { name: dbFile(id) }) : await native('loadDb', {}); if (r && r.b64) bytes = b64ToBytes(r.b64); } catch (e) { bytes = null; }
+  if (id && !bytes) return toast('That database file is missing.');
+  if (bytes && isEncrypted(bytes)) { const o = CRYPT ? await decryptWith(bytes, null, CRYPT.raw) : null; if (!o) return toast('Could not open it: it was locked with another passcode.'); bytes = o.plain; }
+  let nd; try { nd = bytes ? new SQL.Database(bytes) : new SQL.Database(); } catch (e) { return toast('Could not open that database. It was not changed.'); }
+  if (bytes && !isOurDb(nd)) { nd.close(); return toast('That file is not a KJT Finance database.'); }
+  const old = db; db = nd; try { old.close(); } catch (e) {}
+  DBCUR = id; UNDO = []; REDO = []; BASE = null; USERCH = false; undoBtn(); FOLDED = null; BALC = {}; clearHist(); clearCats();
+  prepareDb(); loadFx(); processRecurring();
+  Object.assign(state, { tab: 'overview', propertyId: null, accountId: null, assetId: null, loanId: null, invId: null, txAcct: '', txCat: '', txSearch: '', sel: null });
+  NAVH.length = 0; navLast = null;
+  await saveNow(true); closeSheet(); dbTabsRender(); render(); toast('Now in: ' + dbName(id));
+}
+function dbForm(id) {
+  const isNew = id === undefined, d = isNew ? {} : { name: dbName(id) };
+  openSheet(`<h2>${isNew ? 'New database' : 'Database'}</h2>
+    ${field('name', 'Name', d.name || '', 'autocomplete="off" placeholder="e.g. Business, Mother’s affairs, Church"')}
+    ${isNew ? `<label class="f"><span>Start with</span><select name="from"><option value="empty">An empty database</option><option value="copy">A copy of “${esc(dbName(DBCUR))}”</option></select></label>
+      <p class="hint">Only “${esc(dbName(null))}” syncs between your devices. Each database has its own accounts, prices and settings; the passcode is the same.</p>` : ''}
+    <div class="btns"><button class="btn" data-f="save">${isNew ? 'Create and open' : 'Save'}</button><button class="btn light" data-f="cancel">Cancel</button></div>
+    ${!isNew && id ? `<div class="btns"><button class="btn danger" data-f="del">Delete this database</button></div>` : ''}`, box => {
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'del') { if (!await ask(`Delete “${dbName(id)}” and everything in it? Export it first if you may want it back.`, 'Delete it')) return;
+        if (DBCUR === id) await switchDb(null); await native('fileDelete', { name: dbFile(id) }); PREFS.dbs = dbList().filter(x => x.id !== id); await savePrefs(); closeSheet(); dbTabsRender(); render(); return; }
+      const nm = (formData(box).name || '').trim().slice(0, 40); if (!nm) return bad('Give it a name.');
+      if (!isNew) { if (id) { const x = dbList().find(y => y.id === id); if (x) x.name = nm; } else PREFS.mainName = nm; await savePrefs(); closeSheet(); dbTabsRender(); render(); return; }
+      if (saveTimer) await saveNow();
+      const nid = Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), from = formData(box).from;
+      let plain;
+      if (from === 'copy') plain = db.export();
+      else { const H = home(), nd = new SQL.Database(), keep = db; db = nd; try { prepareDb(); setSetting('home_currency', H); plain = db.export(); } finally { db = keep; nd.close(); } BALC = {}; clearCats(); }
+      const w = await native('fileWrite', { name: dbFile(nid), b64: bytesToB64(await fileBytes(plain)) }); if (w && w.error) return bad('Could not create it: ' + w.error);
+      PREFS.dbs = dbList().concat([{ id: nid, name: nm }]); await savePrefs(); closeSheet(); await switchDb(nid); };
+  });
+}
+function dbCardHtml() {
+  const L = dbList();
+  return `<h2 class="sect">Databases</h2><div class="card"><p class="sub" style="margin-top:0">Keep separate records, each with its own accounts and settings: for a business, a parent's affairs, a church, or a “what if” copy. With more than one, tabs at the top switch between them.</p>
+    <div class="list">${[{ id: null }].concat(L).map(d => `<div class="item"><span class="fn"><b>${d.id ? '' : '★ '}${esc(dbName(d.id))}</b> <span class="sub">${d.id ? '' : 'main · syncs between devices'}${(d.id || null) === DBCUR ? ' · open now' : ''}</span></span>
+      <span class="r">${(d.id || null) === DBCUR ? '' : `<button class="btn light small" data-db="${d.id || ''}">Open</button> `}<button class="btn light small" data-dbedit="${d.id || ''}">Rename${d.id ? ' / delete' : ''}</button></span></div>`).join('')}</div>
+    <div class="btns"><button class="btn" data-dbnew="1">+ New database</button></div></div>`;
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-db],[data-dbnew],[data-dbedit]'); if (!t || !APP_READY) return;
+  e.preventDefault(); e.stopPropagation();
+  if (t.dataset.dbnew) dbForm(); else if (t.dataset.dbedit != null) dbForm(t.dataset.dbedit || null); else switchDb(t.dataset.db || null);
+}, true);
 let updating = false;
 async function updatePrices(quiet) {
   if (updating) return; updating = true;
@@ -844,6 +954,7 @@ function setTitle(t, back) {
 /* Menus: Overview · Assets (Accounts, Property, Metals, Loans, Other assets) · Cash flow · Prices (metal prices, currencies) */
 /* small coloured pictures for the sub-menus */
 const SUBICON = {
+  giving: () => `<svg class="sico" viewBox="0 0 24 24"><rect class="f" x="4" y="10" width="16" height="10" rx="1.5"/><path d="M3 7h18v3H3zM12 7v13M12 7c-1.5-3-5-3.5-5-1.2C7 7 12 7 12 7zM12 7c1.5-3 5-3.5 5-1.2C17 7 12 7 12 7z"/></svg>`,
   metals: () => metalIcon('XAU', 'bar', 22),
   property: () => `<svg class="sico" viewBox="0 0 24 24"><path class="f" d="M5 10.5 12 5l7 5.5V20H5z"/><path d="M3 11.5 12 4l9 7.5M5 10v10h14V10M10 20v-5.5h4V20"/></svg>`,
   accounts: () => `<svg class="sico" viewBox="0 0 24 24"><rect class="f" x="3" y="7.5" width="18" height="12.5" rx="2.5"/><path d="M5.5 7.5 15.5 4l1.2 3.5M21 12h-4.5a1.75 1.75 0 0 0 0 3.5H21"/></svg>`,
@@ -877,6 +988,7 @@ function render() {
   else if (state.tab === 'recon') renderRecon(state.reconId);
   else if (state.tab === 'stewardship') renderStewardship();
   else if (state.tab === 'play') renderPlay();
+  else if (state.tab === 'sources') renderSources();
   else renderMore();
   const inDetail = state.propertyId && state.tab === 'property' || state.accountId && state.tab === 'accounts' || state.assetId && state.tab === 'assets' || state.loanId && state.tab === 'loans' || state.invId && state.tab === 'invest';
   if (isAsset(state.tab) && !inDetail) {
@@ -940,7 +1052,7 @@ function renderOverview() {
       <div class="btns"><button class="btn" data-act="add-metal">Add precious metal</button><button class="btn" data-act="add-property">Add property</button><button class="btn" data-act="add-account">Add bank account</button><button class="btn" data-act="add-asset">Add other asset</button></div>
       <div class="btns"><button class="btn light" data-act="mmex-import">Bring my data from MMEX</button><button class="btn light" data-act="merge-file">From my other device (file)</button></div>${moodVerse('start')}</div>`;
   }
-  const M = mcur(), mGain = t.metalsM - t.metalsCostM;
+  const M = mcur(), mGain = t.metalsPaidM - t.metalsCostM;
   h += remindersCard();
   if (q('SELECT COUNT(*) n FROM transactions')[0].n) h += monthCard();
   const cards = {};
@@ -956,20 +1068,37 @@ function renderOverview() {
     ${t.reLastYear ? `<div class="row"><span class="k">Net income ${t.reLastYear}</span><span class="v ${signCls(t.reLastNet)}">${whole(t.reLastNet, H)}</span></div>` : ''}
     <div class="row"><span class="k">Total gain (value + income)</span><span class="v ${signCls(reGain)}">${whole(reGain, H)} ${t.reInvested ? '(' + pct(reGain / t.reInvested) + ')' : ''}</span></div></div>`;
   cards.accounts = `<div class="card tap ocard${cardFolded('accounts') ? ' folded' : ''}" data-go="accounts"><div class="phead"><span class="pbadge"><svg class="picon" viewBox="0 0 24 24" width="26" height="26"><path d="M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 7l13-3v3M16 13.5h2"/></svg></span><h2 style="margin:0">Cash & bank accounts</h2>${foldBits('accounts', whole(t.cash, H))}</div>
-    <div class="row strong"><span class="k">Balance${t.debt > 0.005 ? ' (less credit cards)' : ''}</span><span class="v ${t.cash < 0 ? 'down' : ''}">${whole(t.cash, H)}</span></div>
-    ${t.debt > 0.005 ? `<div class="row"><span class="k">Owed on credit cards</span><span class="v down">${whole(t.debt, H)}</span></div>` : ''}</div>`;
+    <div class="row strong"><span class="k">Balance${t.debt > 0.005 ? ' (less what you owe)' : ''}</span><span class="v ${t.cash < 0 ? 'down' : ''}">${whole(t.cash, H)}</span></div>
+    ${t.debt > 0.005 ? `<div class="row"><span class="k">Owed (cards, overdrafts, credit lines)</span><span class="v down">${whole(t.debt, H)}</span></div>` : ''}</div>`;
   cards.assets = `<div class="card tap ocard${cardFolded('assets') ? ' folded' : ''}" data-go="assets"><div class="phead"><span class="pbadge">${assetIcon('car')}</span><h2 style="margin:0">Other assets</h2>${foldBits('assets', whole(t.other, H))}</div>
     <div class="row strong"><span class="k">Value (your estimate)</span><span class="v">${whole(t.other, H)}</span></div>
     ${t.otherCost ? `<div class="row"><span class="k">Paid</span><span class="v">${whole(t.otherCost, H)}</span></div>` : ''}</div>`;
   if (q('SELECT COUNT(*) n FROM loans')[0].n) cards.loans = `<div class="card tap ocard${cardFolded('loans') ? ' folded' : ''}" data-go="loans"><div class="phead"><span class="pbadge">${loanIcon()}</span><h2 style="margin:0">Loans you made</h2>${foldBits('loans', whole(t.loans, H))}</div>
     <div class="row strong"><span class="k">Owed to you</span><span class="v">${whole(t.loans, H)}</span></div></div>`;
   /* in the same order as the Assets menu */
-  h += `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">What you own</h2>` + ['accounts', 'property', 'metals', 'loans', 'assets'].map(k => cards[k] || '').join('');
+  h += `<h2 class="sect" data-ftot="${esc(money(t.total + t.debt, H))}">What you own</h2>` + ['accounts', 'property', 'metals', 'loans', 'assets'].map(k => cards[k] || '').join('');
+  h += oweHtml(t);
   const ie12 = ieRange(ieModel(), 'L12');
   h += `<h2 class="sect" data-ftot="${esc((ie12.net >= 0 ? '+' : '') + whole(ie12.net, H))} net, 12 months">Income & expenses</h2>` + ieCard();
   h += `<h2 class="sect">Current prices <span class="sub">${mcur()} per ${pname()}</span></h2><div class="card tap" data-go="markets">${priceStrip()}</div>`;
   if (nAll) h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
   view().innerHTML = h; bindChart();
+}
+/* 1.51: what you owe, next to what you own: every account below zero (cards, overdrafts, lines of credit) */
+function oweHtml(t) {
+  const H = home(), rows = [];
+  for (const a of q('SELECT * FROM accounts ORDER BY name')) { const b = acctBalance(a.id); if (!b) continue; const mine = b.balance * shareOf(a); if (mine > -0.005) continue;
+    const c = a.currency || H, hv = conv(-mine, c, H), bi = borrowInfo(a, b), lim = a.type === 'credit' ? a.credit_limit : bi && bi.lim;
+    const mo = a.interest_rate ? -mine * a.interest_rate / 100 / 12 : null;
+    rows.push({ a, c, owed: -mine, hv, lim, mo }); }
+  const own = t.total + t.debt, owe = t.debt, net = t.total, pOwn = own > 0 ? Math.min(100, owe / own * 100) : 0;
+  let h = `<h2 class="sect" data-ftot="${esc(owe > 0.005 ? '−' + money(owe, H) : money(0, H))}">What you owe</h2><div class="card owec">
+    <div class="ie3"><div class="stat"><div class="k">You own</div><div class="v">${money(own, H)}</div></div><div class="stat"><div class="k">You owe</div><div class="v ${owe > 0.005 ? 'down' : ''}">${owe > 0.005 ? '−' : ''}${money(owe, H)}</div></div><div class="stat"><div class="k">Net worth</div><div class="v ${signCls(net)}">${money(net, H)}</div></div></div>
+    <div class="owebar" title="What you owe, against what you own"><i style="width:${pOwn.toFixed(1)}%"></i></div><p class="sub" style="margin:4px 0 8px">${own > 0 ? `You owe ${pOwn < 0.1 && owe > 0 ? 'less than 0.1' : pOwn.toFixed(1)}% of what you own.` : ''}</p>`;
+  h += rows.length ? `<div class="txns" style="margin-top:0">${rows.sort((x, y) => (y.hv || 0) - (x.hv || 0)).map(r => `<div class="txn" data-go="accounts"><div class="txn-top"><span class="txn-date">${esc(ACCT_TYPES[r.a.type] || '')}</span><span class="txn-desc">${esc(r.a.name)}</span></div>
+      <div class="txn-body"><div class="sub">${r.lim ? 'limit ' + money(r.lim, r.c) + ' · ' + money(r.lim - r.owed, r.c) + ' left' : ''}${r.mo ? (r.lim ? ' · ' : '') + 'about ' + money(r.mo, r.c) + ' interest a month' : ''}</div><div class="r"><div class="strongv down">−${money(r.owed, r.c)}</div>${r.c !== H && r.hv != null ? `<div class="sub">${money(r.hv, H)}</div>` : ''}</div></div></div>`).join('')}</div>`
+    : '<p class="up" style="margin:0">✓ You owe nothing: no card, overdraft or line of credit below zero.</p>';
+  return h + '</div>';
 }
 /* ---------------- 1.3: metal pictures, other assets, overview pages ---------------- */
 const METAL_COL = { XAU: ['#f7dc85', '#c9971f', '#7a5a06'], XAG: ['#f3f5f7', '#a9b2ba', '#59626b'], XPT: ['#e6edf3', '#93a6b8', '#4a5b6c'], XPD: ['#f1ebe3', '#b6a998', '#675d50'] };
@@ -1324,7 +1453,7 @@ function summaryHtml(t) {
     ${t.missing ? '<div class="sub warn-t">Some items are not counted: an exchange rate or price is missing.</div>' : ''}
     <div class="stack" style="margin-top:12px">${parts.filter(x => x[2] > 0).map(x => `<i class="${x[3]}" style="width:${(x[2] / own * 100).toFixed(2)}%"></i>`).join('')}</div>
     <div class="alloc">${parts.map(x => `<div class="arow tap" data-go="${x[0]}"><span class="sw ${x[3]}"></span><span class="al">${x[1]}</span><span class="ap">${x[2] > 0 ? (x[2] / own * 100).toFixed(1) + '%' : ''}</span><span class="av">${whole(x[2], H)}</span><span class="go">›</span></div>` + (subRows[x[0]] || []).map(r => `<div class="arow subrow tap" ${r.attr}><span class="sw"></span><span class="al">${esc(r.name)}${r.note ? ` <small class="sub">${r.note}</small>` : ''}</span><span class="ap">${r.v > 0 ? (r.v / own * 100).toFixed(1) + '%' : ''}</span><span class="av">${whole(r.v, H)}</span><span class="go">›</span></div>`).join('')).join('')}
-      ${t.debt > 0.5 ? `<div class="arow tap" data-go="accounts"><span class="sw" style="background:var(--down)"></span><span class="al">Owed on credit cards</span><span class="ap"></span><span class="av down">−${whole(t.debt, H)}</span><span class="go">›</span></div>` : ''}
+      ${t.debt > 0.5 ? `<div class="arow tap" data-go="accounts"><span class="sw" style="background:var(--down)"></span><span class="al">Owed (cards, overdrafts, credit lines)</span><span class="ap"></span><span class="av down">−${whole(t.debt, H)}</span><span class="go">›</span></div>` : ''}
       <div class="arow tot"><span class="sw"></span><span class="al"><b>Net worth</b></span><span class="ap"></span><span class="av"><b>${whole(t.total, H)}</b></span><span class="go"></span></div></div>
     <div class="sumcf"><div class="row" style="padding:0"><b>Cash flow, last ${n === 1 ? 'month (this month so far)' : n + ' months'}</b><span class="sub">${fmtDate(a)} – ${fmtDate(b)}</span></div>
       <div class="segs" style="margin:8px 0">${CF_TABS.map(([k]) => `<button class="seg${n === k ? ' on' : ''}" data-act="cf-n" data-v="${k}">${k} mo</button>`).join('')}</div>
@@ -1427,14 +1556,14 @@ function chartCard() {
 function renderMetals() {
   setTitle('Precious metals');
   const H = mcur(), hs = q("SELECT * FROM metal_holdings ORDER BY metal, COALESCE(purchase_date,'') DESC, description");
-  let tv = 0, tc = 0; for (const x of hs) { const st = holdingStats(x); if (st.valueM != null) { tv += st.valueM; tc += st.costM || 0; } }
+  let tv = 0, tc = 0, tvp = 0; for (const x of hs) { const st = holdingStats(x); if (st.valueM != null) { tv += st.valueM; if (st.costM != null) { tc += st.costM; tvp += st.valueM; } } }
   /* 1.30: summary: per metal, ounces, value, what you paid, the price per ounce against your average cost, and today's move */
   const per = {}, yd = dstr(dnum(today()) - 1);
   for (const x of hs) { const st = holdingStats(x), m = per[x.metal] = per[x.metal] || { oz: 0, v: 0, c: 0, n: 0 }; m.oz += st.oz; m.n++; if (st.valueM != null) { m.v += st.valueM; m.c += st.costM || 0; } }
   let day = 0; const mrows = METALS.filter(m => per[m.sym]).map(m => { const x = per[m.sym], spot = spotIn(m.sym, H), p0 = priceOn(m.sym, yd, H); if (spot != null && p0) day += (spot - p0) * x.oz;
     return [`${m.name} <small class="sub">${x.n} holding${x.n > 1 ? 's' : ''}</small>`, whole(x.v, H), '', `${x.oz.toFixed(x.oz < 10 ? 3 : 1)} oz · paid ${whole(x.c, H)}${x.c ? ` · <span class="${signCls(x.v - x.c)}">${pct(x.v / x.c - 1)}</span>` : ''}${x.oz && spot != null ? ` · your average ${money(x.c / x.oz, H, { dec: 0 })}/oz, now ${money(spot, H, { dec: 0 })}` : ''}`]; });
   let h = missingWarn() + (hs.length ? secSummary({ label: `Precious metals (${H})`, big: whole(tv, H), sub: [`${hs.length} holding${hs.length === 1 ? '' : 's'}`, day ? `<span class="${signCls(day)}">${sgnW(day, H)}</span> since yesterday's prices` : ''],
-      stats: [['Paid (fees included)', whole(tc, H)], ['Up or down', sgnW(tv - tc, H), signCls(tv - tc)], ['Change', tc ? pct(tv / tc - 1) : '—', signCls(tv - tc)]], rows: mrows,
+      stats: [['Paid (fees included)', whole(tc, H)], ['Up or down', sgnW(tvp - tc, H), signCls(tvp - tc)], ['Change', tc ? pct(tvp / tc - 1) : '—', signCls(tvp - tc)]], rows: mrows,
       foot: ['<a href="#" data-go="markets">Prices, sources and the price chart are under Prices ›</a>'] }) : `<h2 class="sect">Summary</h2><div class="card empty">No metals yet.</div>`)
     + `<h2 class="sect"${hs.length ? ` data-ftot="${esc(whole(tv, H))}"` : ''}>Your holdings</h2>`;
   if (!hs.length) h += `<div class="card empty">No metals yet.</div>`;
@@ -1465,7 +1594,7 @@ function renderProperties() {
       const v = cv(s.value), i = cv(s.invested); if (v == null || i == null) { miss = true; continue; } val += v; inv += i; perM += cv(s.perMonth || 0) || 0; inc += cv(s.sumNet || 0) || 0; }
     const ch = inv ? val / inv - 1 : null;
     const y = +today().slice(0, 4), mo = +today().slice(5, 7); let rentM = 0, costM = 0, rented = 0, homes = 0, perRows = [];
-    for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, f = monthFlow(p, st.periods, st.items, y, mo);
+    for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, yr0 = (st.rows || []).find(r => r.year === y), f = yr0 && yr0.months[mo - 1] || monthFlow(p, st.periods, st.items, y, mo - 1);   /* 1.51: with linked payments, as on the property's page */
       const now = st.periods.find(r => r.start_date <= today() && (!r.end_date || r.end_date >= today())); if (now) rented++; if (p.main_home) homes++;
       rentM += conv((f.rent + f.income) * k, c, H) || 0; costM += conv(f.costs * k, c, H) || 0;
       const v = conv(st.value * k, c, H), i0 = conv(st.invested * k, c, H); if (v != null) perRows.push([esc(p.name), whole(v, H), '', `${i0 ? `<span class="${signCls(v - i0)}">${pct(v / i0 - 1)}</span> · ` : ''}${p.main_home ? 'main home' : now ? 'rented ' + money(now.monthly_rent * k, c, { dec: 0 }) + ' a month' : 'not rented'}`, `data-prop="${p.id}"`]); }
@@ -1659,18 +1788,19 @@ function renderAccounts() {
     const list = groups[type]; if (!list) continue; if (type === '_off') { offBody = body; body = ''; seenOff = true; }
     let gsum = 0; const rowsH = list.map(a => {
       const b = acctBalance(a.id), c = a.currency || H, share = shareOf(a), cr = a.type === 'credit';
-      const mine = b ? b.balance * share : null, hv = conv(mine, c, H); if (hv != null) { total += hv; gsum += hv; if (cr) owed -= hv; }
+      const mine = b ? b.balance * share : null, hv = conv(mine, c, H); if (hv != null) { total += hv; gsum += hv; if (hv < 0) owed -= hv; }   /* 1.51: every account below zero, as on Overview */
       if (mine != null && a.interest_rate && !cr) yearly += conv(mine * a.interest_rate / 100, c, H) || 0;
       const used = cr && a.credit_limit > 0 && b ? -b.balance / a.credit_limit : null;
       const ex = cardExpiry(a), sub = [b ? (cr ? 'owed, ' : '') + fmtDate(b.date) : 'no balance yet', ex ? (ex.gone ? 'expired ' : 'expires ') + ex.label : '', a.institution, a.interest_rate && !cr ? a.interest_rate + '%' : '', shareOf(a) < 1 ? 'your share ' + shareLbl(a) : ''].filter(Boolean).map(esc).join(' · ');
       return `<div class="arowx${acctOpen(a) ? '' : ' offacct'}${a.color ? ' icol' : ''}" data-acct="${a.id}"${a.color ? ` style="--ic:${a.color}"` : ''}><div class="al"><div class="an">${esc(a.name)}${a.status === 'closed' ? ' <span class="badge">closed</span>' : a.status === 'hidden' ? ' <span class="badge">hidden</span>' : ''}</div><div class="sub">${sub}</div>
+        ${(() => { const bi = borrowInfo(a, b); if (!bi) return ''; return `<div class="sub">${bi.kind}${bi.lim ? ` limit ${money(bi.lim, c)} · <b class="${bi.avail < 0 ? 'down' : 'up'}">${money(bi.avail, c)} available</b>` : ''}${bi.owed > 0.005 ? ` · <b class="down">${money(bi.owed, c)} used</b>${bi.monthly ? ` · about ${money(bi.monthly, c)} interest a month` : ''}` : ''}</div>`; })()}
         ${cr && a.credit_limit ? `<div class="sub">limit ${money(a.credit_limit, c, { dec: 0 })}${b ? ` · <b class="${a.credit_limit + b.balance < 0 ? 'down' : 'up'}">${money(a.credit_limit + b.balance, c, { dec: 0 })} left</b>` : ''}</div>` : ''}</div>
         <div class="ar"><div class="av${mine < 0 ? ' down' : ''}">${mine == null ? '—' : money(mine, c)}</div>${c !== H && hv != null ? `<div class="sub">${money(hv, H)}</div>` : ''}${used != null ? `<div class="sub${used > .7 ? ' down' : ''}">${Math.round(used * 100)}% used</div>` : ''}</div>
         ${used != null ? limitBar(used) : ''}</div>`; }).join('');
     body += `<div class="card acard${folded().has('accounts:grp:' + type) ? ' folded' : ''}" data-t="${type}"><h2 class="gh" data-agrp="${type}" title="Fold or unfold"><span class="ghl"><span class="gbadge">${acctIcon(type)}</span><span class="gname">${ACCT_GROUP[type] || label}</span>${list.length > 1 ? `<span class="gcount">${list.length}</span>` : ''}</span><span class="gt ${gsum < -0.005 ? 'down' : ''}">${money(gsum, H)}</span><svg class="gfold" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></h2><div class="alist">${rowsH}</div></div>`;
   }
   h += `<h2 class="sect">Total</h2><div class="card hero"><div class="label">Cash & bank (${H})</div><div class="big">${whole(total, H)}</div>
-    ${owed > 0.005 ? `<div class="sub">${whole(total + owed, H)} in accounts and cash, less ${whole(owed, H)} owed on credit cards</div>` : ''}
+    ${owed > 0.005 ? `<div class="sub">${whole(total + owed, H)} in accounts and cash, less ${whole(owed, H)} owed</div>` : ''}
     ${yearly ? `<div class="sub">About ${whole(yearly, H)} interest a year</div>` : ''}</div>`;
   { /* 1.30: summary */
     const open = as.filter(acctOpen), nB = open.filter(a => a.type !== 'credit' && a.type !== 'cash').length, nC = open.filter(a => a.type === 'credit').length, nK = open.filter(a => a.type === 'cash').length;
@@ -1681,7 +1811,7 @@ function renderAccounts() {
     h = h.replace(/<h2 class="sect">Total<\/h2><div class="card hero">[\s\S]*$/, '') + secSummary({
       label: `Cash & bank (${H})`, big: whole(total, H),
       sub: [`${open.length} account${open.length === 1 ? '' : 's'}: ${[nB && nB + ' bank', nC && nC + ' credit card' + (nC > 1 ? 's' : ''), nK && nK + ' cash'].filter(Boolean).join(', ')}`],
-      stats: [['In accounts and cash', whole(total + owed, H)], ['Owed on cards', owed > 0.5 ? '−' + whole(owed, H) : whole(0, H), owed > 0.5 ? 'down' : ''], limit ? ['Credit left', whole(Math.max(0, limit - used), H) + ` <small>(${Math.round(used / limit * 100)}% used)</small>`, used / limit > 0.7 ? 'down' : ''] : ['Interest a year', yearly ? '≈ ' + whole(yearly, H) : '—']],
+      stats: [['In accounts and cash', whole(total + owed, H)], ['Owed (cards, overdrafts, credit lines)', owed > 0.005 ? '−' + whole(owed, H) : whole(0, H), owed > 0.005 ? 'down' : ''], limit ? ['Credit left', whole(Math.max(0, limit - used), H) + ` <small>(${Math.round(used / limit * 100)}% used)</small>`, used / limit > 0.7 ? 'down' : ''] : ['Interest a year', yearly ? '≈ ' + whole(yearly, H) : '—']],
       rowsTitle: 'Money in and out',
       rows: [['This month', sgnW(S.moneyIn - S.moneyOut, H), signCls(S.moneyIn - S.moneyOut), `in ${whole(S.moneyIn, H)} · out ${whole(S.moneyOut, H)}`, 'data-go="money"'],
              ['Last 3 months, a month on average', sgnW((S3.moneyIn - S3.moneyOut) / 3, H), signCls(S3.moneyIn - S3.moneyOut), `in ${whole(S3.moneyIn / 3, H)} · out ${whole(S3.moneyOut / 3, H)}`, 'data-go="money"']],
@@ -1737,7 +1867,7 @@ function lastReconText(accountId) {   /* for the message after a new balance che
   if (a.type === 'cash') return Math.abs(rc.diff) < 0.01 ? ' · matches your records ✓' : '';
   return Math.abs(rc.diff) < 0.01 ? ' · agrees with your transactions ✓' : ` · differs by ${money(Math.abs(rc.diff), a.currency || home())} from your transactions`;
 }
-const ACCT_ICON = { cash: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/>', credit: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 9.5h19M6 15h4"/>',
+const ACCT_ICON = { loc: '<path d="M4 18h16M6 18V10M10 18V10M14 18V10M18 18V10M3 9l9-5 9 5"/><path d="M9 6.5h6"/>', cash: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/>', credit: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 9.5h19M6 15h4"/>',
   chequing: '<path d="M3 9.5 12 4l9 5.5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>', savings: '<path d="M3 9.5 12 4l9 5.5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>', gic: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', other: '<rect x="4" y="4" width="16" height="16" rx="3"/>' };
 const acctIcon = t => `<svg class="gico" viewBox="0 0 24 24" aria-hidden="true">${ACCT_ICON[t] || ACCT_ICON.other}</svg>`;
 function limitBar(used) { const u = Math.max(0, Math.min(1, used)); return `<div class="limitbar${used > .7 ? ' hi' : ''}"><i style="width:${(u * 100).toFixed(1)}%"></i></div>`; }
@@ -1762,7 +1892,7 @@ function renderAccount(id) {
     h = `<div class="card hero"><div class="label">${esc(ACCT_TYPES[a.type] || 'Account')}${a.institution ? ' · ' + esc(a.institution) : ''}</div>
       <div class="big">${b ? money(b.balance * share, c) : '—'}</div>
       <div class="sub">${b ? 'as of ' + fmtDate(b.date) : 'no balance yet'}${share < 1 ? ' · your share (' + shareLbl(a) + ') of ' + money(b ? b.balance : 0, c) : ''}${a.interest_rate ? ' · ' + a.interest_rate + '% interest' : ''}</div>
-      <div class="btns"><button class="btn" data-act="add-tx" data-acct-id="${a.id}">+ ${isCash ? 'Cash spent or received' : 'Transaction'}</button><button class="btn light" data-act="add-balance" data-id="${a.id}">${isCash ? 'Count your cash' : 'Update balance'}</button></div>
+      <div class="btns"><button class="btn" data-act="add-tx" data-acct-id="${a.id}">+ New transaction</button><button class="btn light" data-act="add-balance" data-id="${a.id}">${isCash ? 'Count your cash' : 'Update balance'}</button></div>
       <div class="btns">${isCash ? '' : `<button class="btn light" data-act="bank-import" data-id="${a.id}">Import bank file</button>`}<button class="btn light" data-act="recon" data-id="${a.id}">Reconcile</button><button class="btn light" data-act="err-add" data-id="${a.id}">Record an error</button><button class="btn light" data-act="edit-account" data-id="${a.id}">Edit</button></div>
       ${isCash ? '<p class="sub" style="margin:8px 0 0">Counting your cash is optional: do it now and then, and any difference can be recorded as cash spending.</p>' : ''}</div>`;
   }
@@ -1790,16 +1920,19 @@ function accountForm(id, copyOf) {
     ${field('institution', 'Bank (optional)', a.institution, 'autocomplete="off"')}
     ${id ? '' : `<span id="bal-wrap">${field('balance', 'Balance today', null)}</span>`}
     <div class="f2">${field('interest_rate', 'Interest % a year (optional)', a.interest_rate)}
-<span id="limit-wrap">${field('credit_limit', 'Credit limit', a.credit_limit)}<label class="f"><span>Card expires (month / year)</span><input type="month" name="expires" value="${esc(a.expires || '')}"></label></span></div>
+<span id="limit-wrap">${field('credit_limit', 'Credit limit', a.credit_limit)}<label class="f" id="exp-wrap"><span>Card expires (month / year)</span><input type="month" name="expires" value="${esc(a.expires || '')}"></label></span></div>
+    <p class="hint" id="loc-hint" hidden></p>
     ${colorField('accounts', id, a.color)}
     ${shareFields(a)}
     <label class="f"><span>Notes</span><textarea name="notes">${esc(a.notes)}</textarea></label>
     ${id ? `<label class="f"><span>Show this account</span><select name="status"><option value="">Open: in all lists</option><option value="hidden"${a.status === 'hidden' ? ' selected' : ''}>Hidden: not in lists, still counted in totals</option><option value="closed"${a.status === 'closed' ? ' selected' : ''}>Closed: not in lists</option></select></label>` : ''}
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
     ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn danger" data-f="delete">Delete account</button></div>' : ''}`, box => {
-    const ts = box.querySelector('[name=type]'), sync = () => { const cr = ts.value === 'credit';
-      box.querySelector('#limit-wrap').style.display = cr ? '' : 'none';
-      const bl = box.querySelector('#bal-wrap span'); if (bl) bl.textContent = cr ? 'What you owe today' : ts.value === 'cash' ? 'Cash you have now (optional)' : 'Balance today';
+    const ts = box.querySelector('[name=type]'), sync = () => { const cr = ts.value === 'credit', lc = ts.value === 'loc', ch = ts.value === 'chequing';
+      box.querySelector('#limit-wrap').style.display = cr || lc || ch ? '' : 'none'; box.querySelector('#exp-wrap').style.display = cr ? '' : 'none';
+      box.querySelector('[name=credit_limit]').closest('label').querySelector('span').textContent = ch ? 'Overdraft limit (optional)' : 'Credit limit';
+      const lh = box.querySelector('#loc-hint'); lh.hidden = !(lc || ch); lh.textContent = lc ? 'Enter the balance as a minus amount when you owe (e.g. −5,000). The app shows what is available and about how much interest a month.' : 'With an overdraft limit, a balance below zero shows as overdraft used, with about how much interest a month.';
+      const bl = box.querySelector('#bal-wrap span'); if (bl) bl.textContent = cr ? 'What you owe today' : ts.value === 'cash' ? 'Cash you have now (optional)' : lc ? 'Balance today (minus if you owe)' : 'Balance today';
       const ir = box.querySelector('[name=interest_rate]').closest('label').querySelector('span'); ir.textContent = cr ? 'Interest % a year (optional)' : 'Interest % a year (optional)'; };
     ts.onchange = sync; sync();
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
@@ -1812,7 +1945,7 @@ function accountForm(id, copyOf) {
       if (!d.name.trim()) return bad('Give the account a name.');
       if (Number.isNaN(rate) || Number.isNaN(bal)) return bad('Check the amounts.');
       const sh = readShare(d); if (!sh) return bad('Your share is a percentage from 1 to 100.');
-      const lim = d.type === 'credit' ? num(d.credit_limit) : null; if (Number.isNaN(lim)) return bad('Check the credit limit.');
+      const lim = ['credit', 'loc', 'chequing'].includes(d.type) ? num(d.credit_limit) : null; if (Number.isNaN(lim)) return bad('Check the limit.');
       const vals = [d.name.trim(), d.type, d.institution.trim(), d.currency, rate, sh[1], d.notes.trim(), sh[0], sh[2], lim];
       const exp = d.type === 'credit' && /^\d{4}-\d{2}$/.test(d.expires || '') ? d.expires : null;
       if (id) { run('UPDATE accounts SET name=?,type=?,institution=?,currency=?,interest_rate=?,owners=?,notes=?,share_pct=?,co_owners=?,credit_limit=? WHERE id=?', vals.concat([id]));
@@ -1919,6 +2052,7 @@ function renderCurrency(prefix) {
   const vals = rows.map(r => r[1]).filter(Boolean), md = median(vals);
   h += `<h2 class="sect">${secIcon('shield')}Sources for ${from} → ${to}</h2><div class="card"><div class="list">${rows.map(([s, v]) => `<div class="item nolink"><span>${esc(s.name)}</span><span class="r">${v == null ? '<span class="sub">no rate</span>' : fmtNum(v, 6)}${v != null && md ? `<small class="sub"> ${((v / md - 1) * 100 >= 0 ? '+' : '')}${((v / md - 1) * 100).toFixed(2)}%</small>` : ''}</span></div>`).join('')}</div>
     <p class="sub" style="margin:8px 0 0">${vals.length === 1 ? 'Only ' + esc(rows.find(r => r[1])[0].name) + ' has a rate for this pair. ' : ''}${vals.length > 1 ? `The app uses ${getSetting('fx_source', 'auto') === 'auto' ? 'the middle value of the ' + vals.length + ' sources' : esc(SRC_NAME[getSetting('fx_source')])} (change it in Settings).` : vals.length ? '' : 'Press ↻ when you are online to compare the sources.'} Updated ${when(getSetting('prices_updated'))}.</p></div>`;
+  h += `<button class="btn wide light" data-go="sources">Price sources: where prices come from ›</button>`;
   view().innerHTML = h;
   const keep = () => { setSetting('conv_from', document.getElementById('cv-from').value); setSetting('conv_to', document.getElementById('cv-to').value); save('auto'); };
   document.getElementById('cv-from').onchange = () => { keep(); render(); };
@@ -1995,8 +2129,8 @@ function renderMore() {
     <p class="sub" style="margin:6px 0 10px">Every theme has a light and a dark side: choose below. For long evenings, Dim on its dark side is the gentlest on the eyes.</p>
     <div class="f2"><label class="f"><span>Light or dark</span><select id="set-theme">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}"${(PREFS.theme || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Text size</span><select id="set-size">${[['', 'Normal'], ['large', 'Large'], ['larger', 'Larger']].map(([v, l]) => `<option value="${v}"${(PREFS.size || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
-    <div class="switch"><span>Show the total of a folded section or card</span><input type="checkbox" id="set-ftot"${getSetting('fold_totals', '1') === '1' ? ' checked' : ''}></div>
-    <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide amounts when folded, for privacy.</p></div>`;
+    <div class="switch"><span>Show totals in section headings and folded cards</span><input type="checkbox" id="set-ftot"${getSetting('fold_totals', '1') === '1' ? ' checked' : ''}></div>
+    <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide those totals, for privacy.</p></div>`;
   h += `<h2 class="sect">Transactions</h2><div class="card"><label class="f"><span>Colour coding in transaction lists</span><select id="set-txcolor">${[['cat', 'By category'], ['acct', 'By account'], ['off', 'No colours']].map(([k, l]) => `<option value="${k}"${txColorBy() === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="sub" style="margin:4px 0 0">Icons and colours of categories: Cash flow › Categories, tap a category.</p></div>`;
   h += `<h2 class="sect">Stewards</h2><div class="card"><p class="sub" style="margin-top:0">Also on the bottom bar (the cross). Bible verses on work, honesty and the right use of money (King James Version).</p>
@@ -2008,8 +2142,9 @@ function renderMore() {
     <label class="f"><span>Currency for precious metals</span><select id="set-mcur">${curOptions(mcur())}</select></label></div>`;
   h += `<h2 class="sect">Price sources</h2><div class="card">
     <div class="switch"><span>Update prices when the app opens</span><input type="checkbox" id="set-auto"${getSetting('auto_prices', '1') === '1' ? ' checked' : ''}></div>
-    <label class="f"><span>Metal prices from</span><select id="set-msrc"><option value="auto">The middle of all sources (recommended)</option>${METAL_SOURCES.map(x => `<option value="${x.id}"${getSetting('metal_source', 'auto') === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-    <label class="f"><span>Exchange rates from</span><select id="set-fsrc"><option value="auto">The middle of all sources (recommended)</option>${FX_SOURCES.map(x => `<option value="${x.id}"${getSetting('fx_source', 'auto') === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+    <div class="btns"><button class="btn light" data-go="sources">Choose the price sources ›</button></div>
+    <label class="f" hidden><span>Metal prices from</span><select id="set-msrc"><option value="auto">The middle of all sources (recommended)</option>${METAL_SOURCES.map(x => `<option value="${x.id}"${getSetting('metal_source', 'auto') === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+    <label class="f" hidden><span>Exchange rates from</span><select id="set-fsrc"><option value="auto">The middle of all sources (recommended)</option>${FX_SOURCES.map(x => `<option value="${x.id}"${getSetting('fx_source', 'auto') === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     <p class="sub">With the middle value, one late or wrong source cannot change your totals. Every source is shown on the Metals and Currency pages. Updated ${when(getSetting('prices_updated'))}.</p>
     <div class="btns"><button class="btn" data-act="update">Update now</button></div>
     <details class="fold"><summary><h2>Enter a price yourself</h2></summary><p class="sub">For when there is no internet; the next update replaces it.</p><div class="list">`;
@@ -2027,6 +2162,7 @@ function renderMore() {
     <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
     <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
   h += `<h2 class="sect">Security</h2><div id="sec"></div>`;
+  h += dbCardHtml();
   h += syncCard();
   h += `<h2 class="sect">Your data</h2><div class="card">
     <p class="sub">Everything is kept in one SQLite database file on this device. Export it to back it up or to move it to another phone or computer; import it there.</p>
@@ -2121,6 +2257,7 @@ function metalForm(id, copyOf) {
     ${field('other_fees', 'Other fees (bank fees, insurance, storage…)', x.other_fees || '')}
     <p class="hint">Fees are added to what you paid, so the gain shows your real return.</p>
     ${field('purchase_date', 'Date bought', x.purchase_date, 'type="date"')}
+    ${shareFields(x)}
     <label class="f"><span>Notes</span><textarea name="notes">${esc(x.notes)}</textarea></label>
     <div class="preview" id="pv"></div>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
@@ -2148,8 +2285,10 @@ function metalForm(id, copyOf) {
       const com = num(d.commission), ship = num(d.shipping), oth = num(d.other_fees);
       if ([cost, com, ship, oth].some(Number.isNaN)) return bad('Check the amounts: one is not a number.');
       const vals = [d.metal, d.description.trim(), qn, w, d.unit, pu, cost, com || 0, ship || 0, oth || 0, d.currency, d.purchase_date, d.notes.trim(), d.form || 'coin'];
+      const sh = readShare(d); if (!sh) return bad('Your share is a percentage from 1 to 100.');
       if (id) run('UPDATE metal_holdings SET metal=?,description=?,quantity=?,weight=?,unit=?,purity=?,cost=?,commission=?,shipping=?,other_fees=?,currency=?,purchase_date=?,notes=?,form=? WHERE id=?', vals.concat([id]));
       else run('INSERT INTO metal_holdings(metal,description,quantity,weight,unit,purity,cost,commission,shipping,other_fees,currency,purchase_date,notes,form) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', vals);
+      run('UPDATE metal_holdings SET share_pct=?,owners=?,co_owners=? WHERE id=?', [sh[0], sh[1], sh[2], id || q('SELECT last_insert_rowid() id')[0].id]);
       save(); closeSheet(); render(); };
   });
 }
@@ -2369,12 +2508,15 @@ function goBack() {
   if (state.tab === 'loans' && state.loanId) { state.loanId = null; render(); return true; }
   if (state.tab === 'invest' && state.invId) { state.invId = null; render(); return true; }
   if (state.tab === 'play') { state.tab = 'invest'; render(); return true; }
+  if (state.tab === 'sources') { state.tab = 'more'; render(); return true; }
   if (state.tab !== 'overview') { navRoot(); state.tab = 'overview'; render(); return true; }
   return false;
 }
 window.__onBack = () => goBack();
 window.addEventListener('resize', () => { for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
+  { const gy = e.target.closest('[data-gy]'); if (gy) { state.gYear = gy.dataset.gy; render(); return; } }
+  { const bc = e.target.closest('[data-balacct]'); if (bc) { state.txAcct = String(state.txAcct) === bc.dataset.balacct ? '' : bc.dataset.balacct; render(); return; } }
   { const wr = e.target.closest('[data-watch]'); if (wr) return watchSheet(wr.dataset.watch);
     const wq = e.target.closest('[data-watchq]'); if (wq) { const [sy, nm] = wq.dataset.watchq.split('|'); return watchPut(sy, nm, 'Index'); } }
   { const gh = e.target.closest('h2.gh[data-agrp]'); if (gh) {   /* 1.49: each kind of account folds on its own (Chequing, Savings, Cards…) */
@@ -2487,8 +2629,10 @@ view().addEventListener('click', e => {
       toast('All of them are ticked: press Edit to choose a category, or untick some first'); break;
     case 'print-report': printReport(); break;
     case 'print-menu': printMenu(); break;
-    case 'giving-cats': givingCatsForm(); break;
+    case 'give': giveForm(); break;
+    case 'giving-page': state.tab = 'money'; state.msec = 'giving'; render(); break;
     case 'add-inv': invTypeSheet(); break;
+    case 'find-dups': findDups(); break;
     case 'play': state.tab = 'play'; render(); break;
     case 'play-setup': playSetup(); break;
     case 'play-buy': playBuy(); break;
@@ -2977,7 +3121,7 @@ function remindersCard() {
       ${!r.auto && due ? `<div class="btns" style="margin-top:6px"><button class="btn" data-remdo="${r.id}">Add it</button><button class="btn light" data-remskip="${r.id}">Skip this time</button></div>` : ''}</div>`; }).join('') + `</div></div>`;
 }
 /* ---- money tab ---- */
-const MSECS = [['tx', 'Transactions'], ['recurring', 'Recurring'], ['categories', 'Categories'], ['payees', 'Payees'], ['reports', 'Reports']];
+const MSECS = [['tx', 'Transactions'], ['recurring', 'Recurring'], ['giving', 'Giving'], ['categories', 'Categories'], ['payees', 'Payees'], ['reports', 'Reports']];
 function renderMoney() {
   setTitle('Cash flow');
   state.msec = state.msec || 'tx';
@@ -2989,7 +3133,8 @@ function renderMoney() {
   else if (state.msec === 'recurring') h += recurringHtml();
   else if (state.msec === 'categories') h += categoriesHtml();
   else if (state.msec === 'payees') h += payeesHtml();
-  else h += remindersCard() + txListHtml();
+  else if (state.msec === 'giving') h += givingPageHtml();
+  else h += balBar(q('SELECT * FROM accounts ORDER BY name')) + remindersCard() + txListHtml();
   view().innerHTML = h;
   const s = document.getElementById('tx-search'); if (s) { s.oninput = () => { state.txSearch = s.value; clearTimeout(s._t); s._t = setTimeout(() => { const pos = s.selectionStart; render(); const n = document.getElementById('tx-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 350); }; }
   const fa = document.getElementById('tx-acct'); if (fa) fa.onchange = () => { state.txAcct = fa.value; render(); };
@@ -3034,10 +3179,10 @@ function txListHtml() {
     <label class="f"><span>Category</span><select id="tx-cat"><option value="">All categories</option><option value="none"${state.txCat === 'none' ? ' selected' : ''}>No category yet</option>${tops.map(c => `<option value="${c.id}"${String(c.id) === String(state.txCat || '') ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>
     <div class="f2"><label class="f"><span>Sort</span><select id="tx-sort">${TXSORTS.map(([k, l]) => `<option value="${k}"${k === sort ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Search</span><input id="tx-search" value="${esc(state.txSearch || '')}" placeholder="payee, note, amount…" autocomplete="off"></label></div>
-    <div class="ie3"><div class="stat"><div class="k">In</div><div class="v up">${whole(inn, H)}</div></div><div class="stat"><div class="k">Out</div><div class="v down">${whole(out, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(inn - out)}">${whole(inn - out, H)}</div></div></div>
+    <div class="ie3"><div class="stat"><div class="k">In</div><div class="v up">${money(inn, H)}</div></div><div class="stat"><div class="k">Out</div><div class="v down">${money(out, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(inn - out)}">${money(inn - out, H)}</div></div></div>
     ${unsorted && state.txCat !== 'none' ? `<button class="btn wide light sortcta" data-act="sort-uncat"><b>${unsorted}</b> without a category: choose one for them</button>` : ''}
-    <div class="btns"><button class="btn" data-act="add-tx">+ Add transaction</button><button class="btn light" data-act="bank-import"${state.txAcct ? ` data-id="${state.txAcct}"` : ''}>Import bank file</button></div>
-    ${txs.length ? `<div class="btns"><button class="btn light" data-act="select-tx">Select several…</button></div>` : ''}</div>`;
+    <div class="btns"><button class="btn" data-act="add-tx">+ New transaction</button><button class="btn light" data-act="bank-import"${state.txAcct ? ` data-id="${state.txAcct}"` : ''}>Import bank file</button></div>
+    ${txs.length ? `<div class="btns"><button class="btn light" data-act="select-tx">Select several…</button><button class="btn light" data-act="find-dups">Find duplicates</button></div>` : ''}</div>`;
   if (!txs.length) return h + `<div class="card empty">${state.txCat === 'none' ? 'Every transaction here has a category ✓' : 'No transactions here' + (srch || state.txCat ? ' with these filters' : '') + '.'}${state.txCat || srch ? '<div class="btns"><button class="btn light" data-act="tx-clear">Show all transactions</button></div>' : ''}</div>`;
   /* headings: the day when sorted by date, the category when sorted by category, none otherwise (each row then shows its date) */
   const byDate = sort === 'new' || sort === 'old', head = t => byDate ? t.date : sort === 'cat' ? C.label(t.category_id) : null;
@@ -3048,7 +3193,59 @@ function txListHtml() {
     if (k != null && k !== cur) { cur = k; h += `<div class="txday">${byDate ? new Date(k + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', year: per === 'm' ? undefined : 'numeric' }) : esc(k)}</div>`; }
     h += txRow(t, A, !byDate);
   }
-  return h + `</div></div>`;
+  /* 1.51: the total of what is shown (after filters and search), at the foot of the list */
+  const nT = txs.filter(t => t.kind === 'transfer').length;
+  h += `</div><div class="txfoot"><div><b>${txs.length} transaction${txs.length === 1 ? '' : 's'}</b>${lookAt ? ` <span class="sub">· ${esc(lookAt)}</span>` : ''}${nT ? ` <span class="sub">· ${nT} transfer${nT > 1 ? 's' : ''} not counted</span>` : ''}</div>
+    <div class="txfootn"><span>In <b class="up">${money(inn, H)}</b></span><span>Out <b class="down">${money(out, H)}</b></span><span>Total <b class="${signCls(inn - out)}">${inn - out >= 0 ? '+' : '−'}${money(Math.abs(inn - out), H)}</b></span></div></div>`;
+  return h + `</div>`;
+}
+/* 1.51: balances at the top of Transactions: bank accounts and cash, and what is left on each card */
+function balBar(accAll) {
+  const H = home(), open = accAll.filter(acctOpen); if (!open.length) return '';
+  const order = { chequing: 0, savings: 1, cash: 2, credit: 3 }, chips = open.slice().sort((a, b) => (order[a.type] ?? 4) - (order[b.type] ?? 4) || a.name.localeCompare(b.name)).map(a => {
+    const b = acctBalance(a.id), c = a.currency || H, cr = a.type === 'credit', share = shareOf(a);
+    const v = b ? b.balance * share : null, left = cr && a.credit_limit > 0 && b ? a.credit_limit + b.balance : null;
+    return `<button class="balchip${String(a.id) === String(state.txAcct || '') ? ' on' : ''}${a.color ? ' icol' : ''}" data-balacct="${a.id}"${a.color ? ` style="--ic:${a.color}"` : ''} title="Show only this account">
+      <span class="bn">${esc(a.name)}</span><b class="${v != null && v < 0 ? 'down' : ''}">${v == null ? '—' : money(v, c)}</b>${left != null ? `<span class="bl ${left < 0 ? 'down' : 'up'}">${money(left, c)} left</span>` : ''}</button>`; }).join('');
+  return `<div class="balbar" role="list">${chips}</div>`;
+}
+/* 1.51: duplicates: same account, same amount and direction, within 4 days, and descriptions that do not clearly differ.
+   Two lines that each came from the bank (different bank references) are real and never shown. */
+function dupPairs(onlyId) {
+  let okL = []; try { okL = JSON.parse(getSetting('dup_ok', '[]') || '[]'); } catch (e) {}
+  const ok = new Set(okL), all = q('SELECT * FROM transactions ORDER BY account_id, kind, amount, date'), out = [];
+  const key = t => t.account_id + '|' + t.kind + '|' + Math.round(t.amount * 100) + '|' + (t.to_account_id || '');
+  const groups = {}; for (const t of all) (groups[key(t)] = groups[key(t)] || []).push(t);
+  for (const g of Object.values(groups)) { if (g.length < 2) continue; g.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id);
+    for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const a = g[i], b = g[j], dd = dnum(b.date) - dnum(a.date); if (dd > 4) break;
+      if (onlyId && a.id !== onlyId && b.id !== onlyId) continue; if (ok.has(a.id + '-' + b.id)) continue;
+      if (a.import_id && b.import_id && a.import_id !== b.import_id) continue;
+      if (a.recurring_id && a.recurring_id === b.recurring_id && a.date !== b.date) continue;
+      const sim = a.kind === 'transfer' ? { v: 'unknown', score: 0 } : descSim(txText(a), txText(b)); if (sim.v === 'different' && dd > 0) continue;
+      out.push({ a, b, dd, sim, score: (sim.score || 0) * 2 + (dd === 0 ? 2 : dd <= 1 ? 1 : 0) }); } }
+  return out.sort((x, y) => y.score - x.score || (y.a.date < x.a.date ? -1 : 1));
+}
+function findDups(onlyId) {
+  const P = dupPairs(onlyId), A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
+  const src = t => t.import_id ? 'from the bank file' : t.bank_ok ? 'matched to the bank' : 'entered by you';
+  const one = (t, k) => `<div class="dupone"><div><b>${esc(t.kind === 'transfer' ? 'Transfer' : t.payee || cats().label(t.category_id))}</b> <span class="sub">${fmtDate(t.date)} · ${esc((A[t.account_id] || {}).name || '')} · ${esc(cats().label(t.category_id))}${t.note ? ' · ' + esc(t.note) : ''}</span></div>
+    <div class="dupb"><span class="sub">${src(t)}</span><button class="btn light small" data-dup="del|${t.id}|${k}">Delete this one</button></div></div>`;
+  openSheet(`<h2>${onlyId ? 'Duplicates of this transaction' : 'Possible duplicates'}</h2>
+    <p class="sub" style="margin-top:-4px">Same account, same amount, within 4 days, with descriptions that could be the same. Two separate lines from the bank are never shown: the bank says both are real.</p>
+    ${P.length ? P.slice(0, 60).map((x, k) => `<div class="card dupcard"><div class="duph"><b>${money(x.a.amount, (A[x.a.account_id] || {}).currency || home())}</b><span class="sub">${x.dd === 0 ? 'same day' : x.dd + ' day' + (x.dd > 1 ? 's' : '') + ' apart'}${x.sim.v === 'same' ? ' · same description' : x.sim.v === 'likely' ? ' · similar description' : ''}</span></div>
+      ${one(x.a, k)}${one(x.b, k)}<div class="btns"><button class="btn" data-dup="merge|${k}">Merge into one</button><button class="btn light" data-dup="keep|${k}">Not duplicates</button></div></div>`).join('') : '<p>✓ No duplicates found.</p>'}
+    ${P.length > 60 ? `<p class="sub">Showing the first 60 of ${P.length}.</p>` : ''}<div class="btns"><button class="btn light" data-dup="close">Close</button></div>`, box => {
+    box.onclick = async e => { const b = e.target.closest('[data-dup]'); if (!b) return; const [act, x, y] = b.dataset.dup.split('|');
+      if (act === 'close') { closeSheet(); render(); return; }
+      const card = b.closest('.dupcard'), pr = P[+(y != null ? y : x)];
+      if (act === 'keep') { let ok = []; try { ok = JSON.parse(getSetting('dup_ok', '[]') || '[]'); } catch (e2) {} ok.push(pr.a.id + '-' + pr.b.id); setSetting('dup_ok', JSON.stringify(ok.slice(-2000))); save('auto'); card.remove(); return; }
+      if (act === 'del') { if (!await ask('Delete this one? The other stays.', 'Delete')) return; run('DELETE FROM transactions WHERE id=?', [+x]); save(); card.remove(); return; }
+      if (act === 'merge') {   /* keep the one the bank confirmed; take the category, payee and note from the other where it is missing */
+        const conf = t => !!(t.import_id || t.bank_ok), keep = conf(pr.b) && !conf(pr.a) ? pr.b : pr.a, gone = keep === pr.a ? pr.b : pr.a;
+        run("UPDATE transactions SET category_id=COALESCE(category_id,?), payee=CASE WHEN COALESCE(payee,'')='' THEN ? ELSE payee END, note=CASE WHEN COALESCE(note,'')='' THEN ? ELSE note END WHERE id=?", [gone.category_id, gone.payee, gone.note, keep.id]);
+        if (!keep.import_id && gone.import_id) run('UPDATE transactions SET import_id=? WHERE id=?', [gone.import_id, keep.id]);
+        run('DELETE FROM transactions WHERE id=?', [gone.id]); save(); card.remove(); toast('Merged into one'); } };
+  });
 }
 function txRow(t, A, withDate) {
   A = A || Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
@@ -3057,7 +3254,7 @@ function txRow(t, A, withDate) {
   const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`);
   const sign = t.kind === 'in' ? '+' : t.kind === 'out' ? '−' : '';
   const pk = state.sel ? `<span class="tick${state.sel.has(t.id) ? ' on' : ''}" aria-hidden="true"></span>` : '';
-  const wait = isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Not in a bank file yet">not in bank yet</span>' : '';
+  const wait = isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Entered by you, not in a bank file yet">not in bank yet</span>' : (t.import_id || t.bank_ok) ? ' <span class="bankok" title="Confirmed by the bank file">✓ bank</span>' : '';
   const cb = txColorBy(), col = cb === 'off' ? null : cb === 'acct' ? acctColor(t.account_id) : t.kind === 'transfer' ? null : catColor(t.category_id);
   const ico = t.kind === 'transfer' ? '<span class="cico" aria-hidden="true">↔️</span>' : catIco(t.category_id);
   return `<div class="txrow${state.sel && state.sel.has(t.id) ? ' picked' : ''}${col ? ' tc' : ''}" data-tx="${t.id}"${col ? ` style="--txc:${col}"` : ''}>${pk}${ico}<div class="txl"><div class="txt">${title}${wait}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
@@ -3178,7 +3375,7 @@ function recurringHtml() {
     return `<div class="txn ${r.kind === 'in' ? 'inc' : 'cost'}${r.active ? '' : ' off'}" data-rec="${r.id}"><div class="txn-top"><span class="txn-date">${r.active ? 'next ' + fmtDate(r.next_date) : 'ended'}</span><span class="txn-desc">${esc(r.kind === 'transfer' ? 'Transfer' : (r.payee || cats().label(r.category_id)))}</span></div>
       <div class="txn-body"><div class="sub">${esc(FREQS[r.freq])} · ${esc(a.name || '')} · ${r.auto ? 'added by itself' : 'reminder'}</div><div class="r"><div class="strongv">${r.kind === 'in' ? '+' : r.kind === 'out' ? '−' : ''}${money(r.amount, a.currency || H)}</div></div></div></div>`; }).join('') + `</div>`
     : `<p class="sub">Nothing repeats yet. When you add a transaction, choose "Repeat" (every week, 2 weeks, month or year) and whether the app adds it by itself or reminds you.</p>`) +
-    `<div class="btns"><button class="btn" data-act="add-tx">+ Add transaction</button><button class="btn light" data-act="find-repeat">Find repeating payments</button></div></div>`;
+    `<div class="btns"><button class="btn" data-act="add-tx">+ New transaction</button><button class="btn light" data-act="find-repeat">Find repeating payments</button></div></div>`;
   return h;
 }
 function recForm(id) {
@@ -3294,9 +3491,11 @@ function periodRange(k) {
 function spendBy(a, b) {   /* household spending by top category (in home currency), and income */
   const H = home(), A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x])), C = cats();
   const out = {}, inc = {}, payees = {}; let total = 0, totalIn = 0, count = 0, big = [];
+  /* 1.51: your share of the account, at the month's exchange rate: the same as Income & expenses */
+  const tv = t => { const ac = A[t.account_id] || {}, c = ac.currency || H, amt = t.amount * shareOf(ac); return c === H ? amt : (convOn(amt, c, H, t.date.slice(0, 7) + '-15') || conv(amt, c, H) || 0); };
   for (const t of q("SELECT * FROM transactions WHERE kind<>'transfer' AND date>=? AND date<=?", [a, b])) {
     if (t.link && t.link.startsWith('property:')) continue;
-    const top = C.top(t.category_id), v = conv(t.amount, (A[t.account_id] || {}).currency || H, H) || 0;
+    const top = C.top(t.category_id), v = tv(t);
     if (top && top.kind === 'save') continue;
     const name = top ? top.name : 'No category';
     if (t.kind === 'in') { inc[name] = (inc[name] || 0) + v; totalIn += v; }
@@ -3304,10 +3503,10 @@ function spendBy(a, b) {   /* household spending by top category (in home curren
   }
   /* 1.23: money in / money out: every deposit and withdrawal except transfers between your own accounts and balance corrections */
   const flowIn = {}, flowOut = {}, corr = (C.rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id;
-  for (const t of q("SELECT kind, amount, account_id, category_id, link FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=?", [a, b])) {
+  for (const t of q("SELECT kind, amount, account_id, category_id, link, date FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=?", [a, b])) {
     if (t.link && t.link.startsWith('property:')) continue;   /* in the property's figures below */
     const top = C.top(t.category_id); if (!top || top.kind !== 'save' || (corr && top.id === corr)) continue;   /* income and spending are added below */
-    const v = conv(t.amount, (A[t.account_id] || {}).currency || H, H) || 0, nm = C.label(t.category_id);
+    const v = tv(t), nm = C.label(t.category_id);
     if (t.kind === 'in') flowIn[nm] = (flowIn[nm] || 0) + v; else flowOut[nm] = (flowOut[nm] || 0) + v;
   }
   /* 1.23: rent, other property income and property costs (your share), and estimated interest: the same figures as Overview */
@@ -3345,7 +3544,7 @@ function reportsHtml() {
   for (const c of q("SELECT * FROM accounts WHERE type='credit' AND credit_limit>0")) { const bl = acctBalance(c.id); if (bl && -bl.balance / c.credit_limit > 0.7) notes.push(`<span class="down">${esc(c.name)} is at ${Math.round(-bl.balance / c.credit_limit * 100)}% of its limit.</span>`); }
   const max = sorted.length ? sorted[0][1] : 1;
   let h = `<h2 class="sect" data-ftot="${esc(sgnW(cur.totalIn - cur.total, H))} left">Reports</h2><div class="card"><div class="segs">${segs}</div>
-    <div class="ie3"><div class="stat"><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat"><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over</div><div class="v ${signCls(cur.totalIn - cur.total)}">${whole(cur.totalIn - cur.total, H)}</div></div></div>
+    <div class="ie3"><div class="stat"><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat"><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over <small class="sub">(property rent and costs included)</small></div><div class="v ${signCls(cur.totalIn - cur.total)}">${whole(cur.totalIn - cur.total, H)}</div></div></div>
     <div class="flowbox"><div class="flowh">Money in and out <small class="sub">every deposit and payment, except moves between your own accounts</small></div>
       <div class="ie3"><div class="stat"><div class="k">Money in</div><div class="v up">${whole(cur.moneyIn, H)}</div></div><div class="stat"><div class="k">Money out</div><div class="v down">${whole(cur.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(cur.moneyIn - cur.moneyOut)}">${whole(cur.moneyIn - cur.moneyOut, H)}</div></div></div>
       ${Object.keys(cur.flowIn).length || Object.keys(cur.flowOut).length ? `<div class="alloc">${Object.entries(cur.flowIn).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie"><span class="al">In: ${esc(k)}</span><span class="av up">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}${Object.entries(cur.flowOut).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie"><span class="al">Out: ${esc(k)}</span><span class="av down">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div><p class="sub" style="margin:6px 0 0">These lines are money in and out, but not income or spending: savings, loans repaid or lent, and moves to accounts not in the app.</p>` : ''}</div>
@@ -3405,7 +3604,7 @@ function standTable(t, H, out) {
     const row = (l, v, paid, note, noCh) => { const ch = !noCh && paid != null && v != null ? v - paid : null; if (ch != null) { pv += v; pp += paid; } pr.push(`<tr><td>${l}${note ? `<div class="psub">${note}</div>` : ''}</td>${td(v < 0 ? '−' + m(-v) : m(v), v < 0 ? 'down' : '')}${td(paid != null ? m(paid) : '')}${td(ch != null ? (ch >= 0 ? '+' : '−') + m(Math.abs(ch)) : '', sgn(ch))}${td(ch != null && paid ? pct(ch / paid) : '', sgn(ch))}</tr>`); };
     row('Bank accounts & cash', t.cash + (t.debt || 0));
     if (t.inv) row('Investments', t.inv, t.invCost, 'value and book cost of what you hold now; dividends and sales are in Investments');
-    if (t.debt > 0.005) row('Owed on credit cards', -t.debt);
+    if (t.debt > 0.005) row('Owed (cards, overdrafts, credit lines)', -t.debt);
     if (t.re) row('Real estate', t.re, t.reInvested, `value change only; rent less costs since bought: ${pnet >= 0 ? '+' : '−'}${m(Math.abs(pnet))}`);
     if (mvAll) row('Precious metals', mvAll, mc || null, mvAll - mv > 0.5 ? `change counted on holdings with a price paid (${m(mv)} of ${m(mvAll)})` : '');
     if (t.loans) row('Loans you made, still owed', lv, ll, 'still owed, and what you lent, on open loans', true);
@@ -3487,13 +3686,13 @@ function printReport() {
   /* metals */
   const hs = q('SELECT * FROM metal_holdings ORDER BY metal, description');
   if (hs.length) {
-    let tv = 0, tc = 0;
+    let tv = 0, tc = 0, tvp = 0;
     h += `<h2>Precious metals <small>${M} per troy ounce: ${METALS.map(x => { const p = spotIn(x.sym, M); return p == null ? '' : x.name + ' ' + money(p, M); }).filter(Boolean).join(' · ')}</small></h2>
       <table><thead><tr><th>Holding</th><th>Bought</th><th class="n">Pure oz</th><th class="n">Paid</th><th class="n">Value</th><th class="n">Gain</th></tr></thead><tbody>` +
-      hs.map(x => { const s = holdingStats(x); if (s.valueHome != null) tv += s.valueHome; if (s.costHome != null) tc += s.costHome;
+      hs.map(x => { const s = holdingStats(x); if (s.valueHome != null) tv += s.valueHome; if (s.costHome != null) { tc += s.costHome; if (s.valueHome != null) tvp += s.valueHome; }
         return `<tr><td>${esc(x.description || METAL[x.metal].name)}<div class="psub">${METAL[x.metal].name} · ${FORMS[x.form] || 'Coin'}${x.quantity > 1 ? ' · ' + x.quantity + ' pieces' : ''}</div></td><td>${x.purchase_date ? fmtDate(x.purchase_date) : ''}</td>
           ${td(s.oz.toFixed(3))}${td(m(s.costHome))}${td(m(s.valueHome))}${td(s.costHome ? pct((s.valueHome - s.costHome) / s.costHome) : '', sgn(s.valueHome - s.costHome))}</tr>`; }).join('') +
-      `<tr class="tot"><td>Total</td><td></td><td></td>${td(m(tc))}${td(m(tv))}${td(tc ? pct((tv - tc) / tc) : '', sgn(tv - tc))}</tr></tbody></table>`;
+      `<tr class="tot"><td>Total</td><td></td><td></td>${td(m(tc))}${td(m(tv))}${td(tc ? pct((tvp - tc) / tc) : '', sgn(tvp - tc))}</tr></tbody></table>`;
   }
   /* loans */
   const lns = q('SELECT * FROM loans ORDER BY closed, person');
@@ -3560,11 +3759,12 @@ function loanStats(l, onDate) {
   const off = l.written_off && l.written_off <= d, left = Math.max(0, l.amount - repaid);
   const owed = l.date > d || off ? 0 : left, lost = l.written_off ? Math.max(0, l.amount - pays.reduce((s, p) => s + (p.principal || 0), 0)) : 0;
   const overdue = !l.closed && owed > 0.005 && l.due_date && l.due_date < today();
-  return { pays, repaid, interest, owed, overdue, lost, off: !!l.written_off, paidPct: l.amount ? Math.min(1, repaid / l.amount) : 0 };
+  const profit = l.profit || 0, profitLeft = profit && !off ? Math.max(0, profit - interest) : 0;   /* 1.51: interest and profit both come in as "interest or profit" on repayments */
+  return { pays, repaid, interest, owed, overdue, lost, off: !!l.written_off, paidPct: l.amount ? Math.min(1, repaid / l.amount) : 0, profit, profitLeft };
 }
 function loansTotal() {   /* what people owe you, in your home currency */
   const H = home(); let total = 0, missing = false;
-  for (const l of q('SELECT * FROM loans WHERE closed=0')) { const v = conv(loanStats(l).owed, l.currency || H, H); if (v == null) missing = true; else total += v; }
+  for (const l of q('SELECT * FROM loans WHERE closed=0')) { const v = conv(loanStats(l).owed * shareOf(l), l.currency || H, H); if (v == null) missing = true; else total += v; }
   return { total, missing };
 }
 const loanIcon = (size) => `<svg class="picon" viewBox="0 0 24 24" width="${size || 26}" height="${size || 26}" aria-hidden="true"><path d="M3 15.5l3.5-.5 4 2.5h4a1.5 1.5 0 0 0 0-3h-3"/><path d="M6.5 15l4.2-3.2a2 2 0 0 1 2.3-.1L16 13.5l4-1.5"/><circle cx="15.5" cy="6" r="2.6"/></svg>`;
@@ -3574,7 +3774,7 @@ function renderLoans() {
   let h = missingWarn(), open = 0, n = 0;
   const rows = ls.map(l => { const s = loanStats(l), c = l.currency || H; if (!l.closed) { open += conv(s.owed, c, H) || 0; n++; }
     return `<div class="txn${l.closed ? ' off' : s.overdue ? ' cost' : ' inc'}${l.color ? ' icol' : ''}" data-loan="${l.id}"${l.color ? ` style="--ic:${l.color}"` : ''}><div class="txn-top"><span class="txn-date${s.overdue ? ' warn-t' : ''}">${l.written_off ? 'written off ' + fmtDate(l.written_off) : l.closed ? 'repaid' : l.due_date ? (s.overdue ? 'overdue since ' : 'due ') + fmtDate(l.due_date) : 'lent ' + fmtDate(l.date)}</span><span class="txn-desc">${esc(l.person)}</span></div>
-      <div class="txn-body"><div class="sub">lent ${money(l.amount, c, { dec: 0 })}${l.rate ? ' · ' + l.rate + '% a year' : ''}${s.repaid ? ' · repaid ' + money(s.repaid, c, { dec: 0 }) : ''}</div>
+      <div class="txn-body"><div class="sub">lent ${money(l.amount, c, { dec: 0 })}${l.rate ? ' · ' + l.rate + '% a year' : ''}${l.profit ? ' · profit ' + money(l.profit, c) : ''}${s.repaid ? ' · repaid ' + money(s.repaid, c, { dec: 0 }) : ''}</div>
       <div class="r">${s.off ? `<div class="strongv down">−${money(s.lost, c)}</div><div class="sub">written off</div>` : `<div class="strongv">${money(s.owed, c)}</div><div class="sub">still owed</div>`}</div></div>${limitBar(s.paidPct).replace('limitbar', 'limitbar paid')}</div>`; });
   { /* 1.30: summary */
     let lent = 0, repaid = 0, interest = 0, lost = 0, over = 0, overN = 0, soon = 0, soonN = 0; const in30 = dstr(dnum(today()) + 30);
@@ -3598,8 +3798,9 @@ function renderLoan(id) {
   let h = `<div class="card hero"><div class="label">Lent to ${esc(l.person)} · ${fmtDate(l.date)}</div>
     <div class="big ${s.overdue || s.off ? 'down' : ''}">${s.off ? '−' + money(s.lost, c) : money(s.owed, c)}</div><div class="sub">${s.off ? 'written off on ' + fmtDate(l.written_off) + ': not counted in your total any more' : l.closed ? 'repaid in full' : 'still owed'}${l.due_date ? ' · due ' + fmtDate(l.due_date) : ''}${s.overdue ? ' · <b class="down">overdue</b>' : ''}</div>
     ${limitBar(s.paidPct).replace('limitbar', 'limitbar paid')}
-    <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Lent</div><div class="v">${money(l.amount, c, { dec: 0 })}</div></div><div class="stat"><div class="k">Repaid</div><div class="v up">${money(s.repaid, c, { dec: 0 })}</div></div><div class="stat"><div class="k">Interest</div><div class="v up">${money(s.interest, c, { dec: 0 })}</div></div></div>
+    <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Lent</div><div class="v">${money(l.amount, c, { dec: 0 })}</div></div><div class="stat"><div class="k">Repaid</div><div class="v up">${money(s.repaid, c, { dec: 0 })}</div></div><div class="stat"><div class="k">${l.profit ? 'Interest / profit' : 'Interest'}</div><div class="v up">${money(s.interest, c, { dec: 0 })}</div></div></div>
     ${l.rate ? `<p class="sub" style="margin:8px 0 0">${l.rate}% a year: about ${money(s.owed * l.rate / 100 / 12, c)} interest a month on what is owed now.</p>` : ''}
+    ${l.profit ? `<p class="sub" style="margin:6px 0 0">Agreed profit: <b>${money(l.profit, c)}</b> on top of the ${money(l.amount, c)} lent, so ${money(l.amount + l.profit, c)} back in all.${s.profitLeft > 0.005 ? ` ${money(s.profitLeft, c)} of the profit still to come.` : s.interest ? ' Profit received ✓' : ''}</p>` : ''}
     ${l.notes ? `<div class="note" style="margin-top:10px;text-align:left">${esc(l.notes)}</div>` : ''}
     <div class="btns">${l.closed ? '' : `<button class="btn" data-act="add-loanpay" data-id="${l.id}">+ Repayment</button>`}<button class="btn light" data-act="edit-loan" data-id="${l.id}">Edit</button></div></div>`;
   h += `<h2 class="sect"${s.pays.length ? ` data-ftot="${esc(money(s.repaid, c))}"` : ''}>Repayments</h2><div class="card">` + (s.pays.length ? `<div class="txns" style="margin-top:0">` + s.pays.map(p => `<div class="txn inc" data-lpay="${p.id}"><div class="txn-top"><span class="txn-date">${fmtDate(p.date)}</span><span class="txn-desc">${esc(p.note || 'Repayment')}</span></div>
@@ -3614,8 +3815,10 @@ function loanForm(id) {
     ${field('person', 'Lent to', l.person, 'autocomplete="off" list="lpeople" placeholder="name"')}<datalist id="lpeople">${people.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <div class="f2">${field('amount', 'Amount lent', l.amount)}<label class="f"><span>Currency</span><select name="currency">${curOptions(l.currency || home())}</select></label></div>
     <div class="f2">${field('date', 'Date lent', l.date, 'type="date"')}${field('due_date', 'Due date (optional)', l.due_date, 'type="date"')}</div>
-    ${field('rate', 'Interest % a year (optional)', l.rate)}
+    <div class="f2">${field('rate', 'Interest % a year (optional)', l.rate)}${field('profit', 'Or a fixed profit (optional)', l.profit)}</div>
+    <p class="hint">A fixed profit is an agreed amount on top of what you lent (for example 500 on a 10,000 loan). You can have interest, a fixed profit, or both. Record what you receive of it as "interest or profit" on a repayment.</p>
     ${id ? '' : `<label class="f"><span>The money came from (optional)</span><select name="account_id"><option value="">Not from an account here</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>`}
+    ${shareFields(l)}
     <label class="f"><span>Notes</span><textarea name="notes">${esc(l.notes)}</textarea></label>
     ${id ? `<label class="switch"><span>Repaid in full / closed</span><input type="checkbox" name="closed"${l.closed ? ' checked' : ''}></label>` : ''}
     ${id ? colorField('loans', id, l.color) : ''}
@@ -3630,17 +3833,19 @@ function loanForm(id) {
       if (f === 'delete') { ask('Delete this loan and its repayments? Transactions already in your accounts stay.').then(y => { if (!y) return;
         run('DELETE FROM loan_payments WHERE loan_id=?', [id]); run('DELETE FROM loans WHERE id=?', [id]); run('UPDATE transactions SET link=NULL WHERE link=?', ['loan:' + id]);
         state.loanId = null; save(); closeSheet(); render(); }); return; }
-      const d = formData(box), amt = num(d.amount), rate = num(d.rate);
+      const d = formData(box), amt = num(d.amount), rate = num(d.rate), profit = num(d.profit);
+      if (Number.isNaN(profit) || profit < 0) return bad('Check the profit.');
+      const sh = readShare(d); if (!sh) return bad('Your share is a percentage from 1 to 100.');
       if (!(d.person || '').trim()) return bad('Who did you lend to?');
       if (!(amt > 0)) return bad('Enter the amount lent.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
       if (Number.isNaN(rate)) return bad('Check the interest rate.');
       const closed = box.querySelector('[name=closed]') && box.querySelector('[name=closed]').checked ? 1 : 0;
       const vals = [d.person.trim(), amt, d.currency, d.date, d.due_date || null, rate, (d.notes || '').trim()];
-      if (id) run('UPDATE loans SET person=?,amount=?,currency=?,date=?,due_date=?,rate=?,notes=?,closed=? WHERE id=?', vals.concat([closed, id]));
+      if (id) { run('UPDATE loans SET person=?,amount=?,currency=?,date=?,due_date=?,rate=?,notes=?,closed=? WHERE id=?', vals.concat([closed, id])); run('UPDATE loans SET profit=?,share_pct=?,owners=?,co_owners=? WHERE id=?', [profit || null, sh[0], sh[1], sh[2], id]); }
       else {
         run('INSERT INTO loans(person,amount,currency,date,due_date,rate,notes,closed) VALUES(?,?,?,?,?,?,?,0)', vals);
-        const nid = q('SELECT last_insert_rowid() id')[0].id;
+        const nid = q('SELECT last_insert_rowid() id')[0].id; run('UPDATE loans SET profit=?,share_pct=?,owners=?,co_owners=? WHERE id=?', [profit || null, sh[0], sh[1], sh[2], nid]);
         if (d.account_id) run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
           [+d.account_id, d.date, 'out', amt, loanCat('Lent'), d.person.trim(), 'Loan', null, 'loan:' + nid, null, Date.now()]);
         state.tab = 'loans'; state.loanId = nid;
@@ -3654,7 +3859,7 @@ function loanPayForm(loanId, payId) {
   const s = loanStats(l), c = l.currency || home(), accts = q("SELECT * FROM accounts WHERE type<>'credit' ORDER BY name").filter(acctOpen);
   openSheet(`<h2>${esc(l.person)}: ${payId ? 'edit' : 'new'} repayment</h2>
     <p class="sub">Still owed: <b>${money(s.owed, c)}</b></p>
-    <div class="f2">${field('principal', 'Repaid (' + c + ')', p.principal)}${field('interest', 'Interest received (optional)', p.interest)}</div>
+    <div class="f2">${field('principal', 'Repaid (' + c + ')', p.principal)}${field('interest', l.profit ? 'Interest or profit received (optional)' : 'Interest received (optional)', p.interest)}</div>
     ${field('date', 'Date', p.date, 'type="date"')}
     ${payId ? '' : `<label class="f"><span>Paid into (optional)</span><select name="account_id"><option value="">Not into an account here (cash in hand…)</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>`}
     ${field('note', 'Note (optional)', p.note, 'autocomplete="off"')}
@@ -4666,10 +4871,28 @@ function multiEditForm(ids) {
       db.exec('COMMIT'); save(); closeSheet(); toast(ids.length + ' changed · remembered for next time'); endSel(); };
   });
 }
-/* a long press on a transaction starts choosing several */
-view().addEventListener('contextmenu', e => {
+/* a long press on a transaction starts choosing several; 1.51: a right-click (mouse) opens a small menu */
+let lastPtr = 'mouse'; document.addEventListener('pointerdown', e => { lastPtr = e.pointerType || 'mouse'; }, true);
+function ctxMenu(x, y, items) {
+  closeCtx(); const m = document.createElement('div'); m.className = 'ctxmenu'; m.innerHTML = items.map(([k, l, cls]) => `<button data-cm="${k}"${cls ? ` class="${cls}"` : ''}>${l}</button>`).join('');
+  document.body.appendChild(m); const r = m.getBoundingClientRect(); m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 6)) + 'px'; m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 6)) + 'px';
+  return new Promise(res => { m.onclick = e => { const b = e.target.closest('[data-cm]'); closeCtx(); res(b ? b.dataset.cm : null); }; setTimeout(() => document.addEventListener('pointerdown', ctxOut, true), 0); });
+}
+function ctxOut(e) { if (!e.target.closest('.ctxmenu')) closeCtx(); }
+function closeCtx() { document.querySelectorAll('.ctxmenu').forEach(m => m.remove()); document.removeEventListener('pointerdown', ctxOut, true); }
+view().addEventListener('contextmenu', async e => {
   const r = e.target.closest('.txrow[data-tx]'); if (!r) return;
-  e.preventDefault(); if (!state.sel) { state.sel = new Set(); render(); }
+  e.preventDefault(); const id = +r.dataset.tx;
+  if (lastPtr === 'mouse' && !state.sel) {
+    const t = q('SELECT * FROM transactions WHERE id=?', [id])[0]; if (!t) return;
+    const a = await ctxMenu(e.clientX, e.clientY, [['edit', 'Open'], ['dup', 'Duplicate'], ['dups', 'Find duplicates of this'], ['sel', 'Select several'], ['del', 'Delete', 'danger']]);
+    if (a === 'edit') txForm(id);
+    else if (a === 'dup') { const cp = Object.assign({}, t); delete cp.id; delete cp.recurring_id; delete cp.import_id; delete cp.import_id2; delete cp.bank_ok; txForm(null, cp); }
+    else if (a === 'dups') findDups(id);
+    else if (a === 'del') { if (await ask('Delete this transaction?')) { run('DELETE FROM transactions WHERE id=?', [id]); save(); render(); } }
+    if (a !== 'sel') return;
+  }
+  if (!state.sel) { state.sel = new Set(); render(); }
   const row = view().querySelector(`.txrow[data-tx="${r.dataset.tx}"]`); if (row && !state.sel.has(+r.dataset.tx)) pickTx(row, +r.dataset.tx); selBar();
 });
 
@@ -4756,7 +4979,7 @@ const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', '
   'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades'];
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
-const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|play_.*|watchlist|csvmap:.*)$/;
+const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
 function syncMeta() {
   run('CREATE TABLE IF NOT EXISTS sync_tomb (tbl TEXT NOT NULL, uid TEXT NOT NULL, mod INTEGER, PRIMARY KEY(tbl, uid))');
   run('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); run('DELETE FROM sync_busy');
@@ -4921,7 +5144,7 @@ async function syncInit() {
 let syncSoonT = null;
 function syncSoon() { if (!SYNC.on) return; clearTimeout(syncSoonT); syncSoonT = setTimeout(syncNow, 4000); }
 async function syncNow(manual) {
-  if (!SYNC.on || SYNC.busy || !db || (!manual && nativeBusy)) return; SYNC.busy = true;
+  if (!SYNC.on || SYNC.busy || !db || DBCUR || (!manual && nativeBusy)) return; SYNC.busy = true;   /* 1.51: only the main database syncs */
   try {
     const l = await native('syncList', {}); if (l.error) { SYNC.err = l.error; if (manual) toast('Sync folder: ' + l.error); return; }
     const files = l.files || [], main = files.find(f => f.name === SYNC_FILE);
@@ -5475,7 +5698,7 @@ window.__updateStatus = msg => toast(msg);
     prepareDb(); loadFx(); processRecurring(); syncInit();
     await saveNow();   /* also stores any upgrade of an older database */
     await loadUndo(loadedPlain);
-    render(); APP_READY = true;
+    dbTabsRender(); render(); APP_READY = true;
     if (window.__quickPending) setTimeout(window.__quickAdd, 300);
     if (getSetting('auto_update', '1') === '1') setTimeout(() => checkUpdate(false), 3000);   /* every start */
     const last = getSetting('prices_updated');
@@ -5525,6 +5748,7 @@ const KJV = {
   'Proverbs 22:7': 'The rich ruleth over the poor, and the borrower is servant to the lender.',
   'Romans 13:8': 'Owe no man any thing, but to love one another: for he that loveth another hath fulfilled the law.',
   '1 Corinthians 10:31': 'Whether therefore ye eat, or drink, or whatsoever ye do, do all to the glory of God.',
+  '2 Corinthians 9:7': 'Every man according as he purposeth in his heart, so let him give; not grudgingly, or of necessity: for God loveth a cheerful giver.',
   'Colossians 3:17': 'And whatsoever ye do in word or deed, do all in the name of the Lord Jesus, giving thanks to God and the Father by him.',
   'Proverbs 3:6': 'In all thy ways acknowledge him, and he shall direct thy paths.',
   'Luke 6:35': 'But love ye your enemies, and do good, and lend, hoping for nothing again; and your reward shall be great, and ye shall be the children of the Highest.',
@@ -5593,9 +5817,63 @@ const SV = (...refs) => refs.map(r => verseHtml(r)).join('');
 /* 1.37: Giving: what you gave to church and good causes, from the categories you choose (by default those named like church,
    giving, charity, donation, tithe or alms, and their subcategories). Money given is spending: it is not in net worth. */
 const GIVE_RE = /church|giving|charit|donat|tithe|alms|offering|mission|poor/i;
-function givingCats() { const C = cats(); let ids; try { ids = JSON.parse(getSetting('giving_cats', 'null')); } catch (e) { ids = null; }
-  if (!Array.isArray(ids)) ids = C.rows.filter(c => c.kind === 'out' && (GIVE_RE.test(c.name) || (c.parent_id && GIVE_RE.test((C.byId[c.parent_id] || {}).name || '')))).map(c => c.id);
-  const set = new Set(ids); for (const c of C.rows) if (c.parent_id && set.has(c.parent_id)) set.add(c.id); return set; }
+/* 1.51: Giving, made simple. One "Giving" category (or your existing "Church & giving") with a subcategory for each type of giving.
+   A gift is a transaction: money out of one of your accounts, filed under its type, so it shows everywhere a transaction does.
+   Entered and listed in Cash flow › Giving; the Stewards page keeps the summary. Categories with giving-like names elsewhere count too. */
+const GIVE_TYPES = [['Church', 'tithe, offering, candles, memorials'], ['Alms', 'the poor and those in need'], ['Charity', 'good causes'], ['Missions', 'sending the Gospel'], ['Other giving', '']];
+function givingRoot(create) {
+  const C = cats(); let r = C.rows.find(c => !c.parent_id && c.kind === 'out' && /^giving$/i.test(c.name)) || C.rows.find(c => !c.parent_id && c.kind === 'out' && /church\s*&\s*giving/i.test(c.name));
+  if (!r && !create) return null;
+  if (!r) { run("INSERT INTO categories(name,parent_id,kind,sort) VALUES('Giving',NULL,'out',60)"); clearCats(); r = cats().rows.find(c => !c.parent_id && c.name === 'Giving'); }
+  if (create) { let added = false; for (const [n] of GIVE_TYPES) if (!cats().rows.some(c => c.parent_id === r.id && c.name.toLowerCase() === n.toLowerCase())) { run('INSERT INTO categories(name,parent_id,kind,sort) VALUES(?,?,?,?)', [n, r.id, 'out', 61]); added = true; }
+    if (added) clearCats(); }
+  return r;
+}
+function givingCats() {
+  const C = cats(), r = givingRoot(false), set = new Set();
+  if (r) { set.add(r.id); for (const c of C.rows) if (c.parent_id === r.id) set.add(c.id); }
+  for (const c of C.rows) if (c.kind === 'out' && (GIVE_RE.test(c.name) || (c.parent_id && GIVE_RE.test((C.byId[c.parent_id] || {}).name || '')))) set.add(c.id);
+  for (const c of C.rows) if (c.parent_id && set.has(c.parent_id)) set.add(c.id);
+  return set;
+}
+function giveForm(preset) {
+  const r = givingRoot(true), ord = n => { const i = GIVE_TYPES.findIndex(x => x[0].toLowerCase() === n.toLowerCase()); return i < 0 ? 99 : i; },
+    types = cats().rows.filter(c => c.parent_id === r.id).sort((a, b) => ord(a.name) - ord(b.name) || a.name.localeCompare(b.name)), H = home(), last = getSetting('give_last', '') || '';
+  const accts = q('SELECT * FROM accounts ORDER BY type, name').filter(acctOpen), [la, lt] = last.split('|');
+  const pre = preset || {}, typeId = pre.category_id || (types.find(t => String(t.id) === lt) || types[0] || {}).id;
+  openSheet(`<h2>🎁 Give</h2><p class="sub" style="margin-top:-6px">Recorded as money out of the account you choose, under the type of giving.</p>
+    <p class="hint" style="margin-bottom:4px">Type of giving</p><div class="segs fcsegs gtypes">${types.map(t => `<button type="button" class="seg${t.id === typeId ? ' on' : ''}" data-gt="${t.id}">${catIco(t.id)}${esc(t.name)}</button>`).join('')}</div>
+    <div class="f2">${field('amount', `Amount`, pre.amount ? fmtNum(pre.amount) : '', 'inputmode="decimal" autocomplete="off"')}${field('date', 'Date', pre.date || today(), 'type="date"')}</div>
+    <label class="f"><span>From account</span><select name="account_id">${accts.map(a => `<option value="${a.id}"${String(a.id) === String(pre.account_id || la || '') ? ' selected' : ''}>${esc(a.name)} (${a.currency || H})</option>`).join('')}</select></label>
+    ${field('payee', 'To (optional): the church, cause or person', pre.payee || '', 'autocomplete="off" list="give-payees"')}<datalist id="give-payees">${q(`SELECT DISTINCT payee FROM transactions WHERE category_id IN (${[...givingCats()].join(',') || 0}) AND payee<>'' ORDER BY payee`).map(x => `<option value="${esc(x.payee)}">`).join('')}</datalist>
+    ${field('note', 'Note (optional)', pre.note || '', 'autocomplete="off"')}
+    <div class="btns"><button class="btn" data-f="save">Save the gift</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    let tid = typeId;
+    box.onclick = e => { const g = e.target.closest('[data-gt]'); if (g) { tid = +g.dataset.gt; box.querySelectorAll('[data-gt]').forEach(x => x.classList.toggle('on', x === g)); return; }
+      const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      const d = formData(box), amt = num(d.amount); if (!(amt > 0)) return bad('Enter the amount.'); if (!d.account_id) return bad('Which account did it come from?'); if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
+      run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,created) VALUES(?,?,?,?,?,?,?,?)', [+d.account_id, d.date, 'out', +amt.toFixed(2), tid, (d.payee || '').trim() || null, (d.note || '').trim() || null, Date.now()]);
+      if ((d.payee || '').trim()) learnRule(d.payee.trim(), tid, null);
+      setSetting('give_last', d.account_id + '|' + tid); save(); closeSheet(); toast('Gift recorded · ' + money(amt, (accts.find(a => String(a.id) === d.account_id) || {}).currency || H)); render(); };
+  });
+}
+/* the giving page in Cash flow */
+function givingPageHtml() {
+  const H = home(), y = +(state.gYear || today().slice(0, 4)), ids = [...givingCats()], C = cats(), r = givingRoot(false);
+  const cur = givingData(y + '-01-01', y + '-12-31'), last = givingData((y - 1) + '-01-01', (y - 1) + '-12-31'), inc = spendBy(y + '-01-01', y + '-12-31').totalIn;
+  const byType = {}; let list = [];
+  if (ids.length) { list = q(`SELECT t.*, a.currency, a.name aname FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.kind<>'transfer' AND t.date>=? AND t.date<=? AND t.category_id IN (${ids.map(() => '?').join(',')}) ORDER BY t.date DESC, t.id DESC`, [y + '-01-01', y + '-12-31', ...ids]);
+    for (const t of list) { const c = C.byId[t.category_id] || {}, k = r && c.id === r.id ? 'Giving' : c.name || '—', v = (conv(t.amount, t.currency || H, H) || 0) * (t.kind === 'in' ? -1 : 1); byType[k] = (byType[k] || 0) + v; } }
+  const tot = cur.total, types = Object.entries(byType).sort((a, b) => b[1] - a[1]);
+  let h = `<h2 class="sect" data-ftot="${esc(money(tot, H))}">Giving <span class="sub">${y}</span></h2><div class="card">
+    <div class="ysel"><button data-gy="${y - 1}" aria-label="Year before">‹</button><b>${y}</b>${y < +today().slice(0, 4) ? `<button data-gy="${y + 1}" aria-label="Year after">›</button>` : '<span></span>'}</div>
+    <div class="ie3"><div class="stat"><div class="k">Given</div><div class="v">${money(tot, H)}</div></div><div class="stat"><div class="k">Of your income</div><div class="v">${inc > 0 ? (tot / inc * 100).toFixed(1) + '%' : '—'}</div></div><div class="stat"><div class="k">In ${y - 1}</div><div class="v">${money(last.total, H)}</div></div></div>
+    ${types.length ? `<div class="catbars" style="margin-top:10px">${types.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${money(v, H)} <small class="sub">${tot ? Math.round(v / tot * 100) + '%' : ''}</small></span></div>`).join('')}</div>` : ''}
+    <div class="btns"><button class="btn" data-act="give">🎁 Give</button></div></div>`;
+  h += list.length ? `<h2 class="sect">Gifts in ${y} <span class="sub">${list.length}</span></h2><div class="card"><div class="txlist">${list.map(t => txRow(t, null, true)).join('')}</div></div>`
+    : `<div class="card empty">No gifts recorded in ${y}. Press <b>🎁 Give</b> to record one: choose the account it came from and the type of giving.</div>`;
+  return h + verseHtml('2 Corinthians 9:7');
+}
 function givingData(a, b) { const ids = [...givingCats()], H = home(); const o = { total: 0, by: {}, n: 0 }; if (!ids.length) return o;
   for (const t of q(`SELECT t.amount, t.kind, t.payee, t.category_id, a.currency, a.share_pct, a.owners FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.kind<>'transfer' AND t.date>=? AND t.date<=? AND t.category_id IN (${ids.map(() => '?').join(',')})`, [a, b, ...ids])) {
     const v = (conv(t.amount, t.currency || H, H) || 0) * (t.kind === 'in' ? -1 : 1); o.total += v; o.n++; const k = (t.payee || '').trim() || cats().label(t.category_id); o.by[k] = (o.by[k] || 0) + v; }
@@ -5608,19 +5886,10 @@ function givingHtml() {
   return `<h2 class="sect">Your giving</h2><div class="card stw">
     ${names.length ? `<div class="ie3"><div class="stat"><div class="k">Given in ${y}</div><div class="v">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Of your income</div><div class="v">${inc > 0 ? (cur.total / inc * 100).toFixed(1) + '%' : '—'}</div></div><div class="stat"><div class="k">In ${+y - 1}</div><div class="v">${whole(last.total, H)}${incL > 0 && last.total ? `<div class="sub">${(last.total / incL * 100).toFixed(1)}% of income</div>` : ''}</div></div></div>
       ${top.length ? `<div class="rows" style="margin-top:8px">${top.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${whole(v, H)}</span></div>`).join('')}</div>` : `<p class="sub">Nothing recorded in these categories this year yet.</p>`}
-      <p class="sub">From: ${esc(names.join(', '))}. Money given is spending, so it is not part of your net worth.</p>`
-    : `<p class="sub" style="margin-top:0">Choose the categories you use for church, alms and good causes, and this shows what you gave each year and what share of your income it was.</p>`}
-    <div class="btns"><button class="btn light" data-act="giving-cats">Choose the giving categories</button></div>
+      <p class="sub">Money given is spending, so it is not part of your net worth. Gifts are entered in Cash flow › Giving.</p>`
+    : `<p class="sub" style="margin-top:0">Record what you give to church, the poor and good causes with <b>🎁 Give</b>, and this shows what you gave each year and what share of your income it was.</p>`}
+    <div class="btns"><button class="btn" data-act="give">🎁 Give</button><button class="btn light" data-act="giving-page">All giving ›</button></div>
     ${verseHtml('Mark 12:43-44')}</div>`;
-}
-function givingCatsForm() {
-  const C = cats(), ids = givingCats(), tops = C.rows.filter(c => c.kind === 'out' && !c.parent_id);
-  openSheet(`<h2>Giving categories</h2><p class="sub">Tick the categories for church, alms and good causes. A main category takes its subcategories with it.</p>
-    <div class="ticks">${tops.map(t => `<label class="switch"><span>${catIco(t.id)}${esc(t.name)}</span><input type="checkbox" value="${t.id}"${ids.has(t.id) ? ' checked' : ''}></label>` +
-      C.rows.filter(c => c.parent_id === t.id).map(c => `<label class="switch sub2"><span>› ${catIco(c.id)}${esc(c.name)}</span><input type="checkbox" value="${c.id}"${ids.has(c.id) ? ' checked' : ''}></label>`).join('')).join('')}</div>
-    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
-    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
-      setSetting('giving_cats', JSON.stringify([...box.querySelectorAll('input[type=checkbox]:checked')].map(x => +x.value))); save(); closeSheet(); render(); }; });
 }
 function renderStewardship() {
   setTitle('Stewards');
@@ -5687,6 +5956,9 @@ async function fetchStock(sym) {
   return out;
 }
 function pickStock(r) {
+  { const off = srcOff(), pick = getSetting('stock_source', 'auto'); r = Object.assign({}, r);   /* 1.51: the sources you ticked, or the one you chose */
+    if (pick === 'yahoo' && r.yahoo) return { price: r.yahoo.price, src: 'Yahoo Finance' }; if (pick === 'stooq' && r.stooq) return { price: r.stooq.price, src: 'Stooq' };
+    if (off.has('stock:yahoo') && r.stooq) delete r.yahoo; if (off.has('stock:stooq') && r.yahoo) delete r.stooq; }
   if (r.yahoo && r.stooq) { const a = r.yahoo.price, b = r.stooq.price; return Math.abs(a - b) / a > 0.05 ? { price: a, src: 'Yahoo Finance' } : { price: (a + b) / 2, src: 'middle of 2 sources' }; }
   if (r.yahoo) return { price: r.yahoo.price, src: 'Yahoo Finance' }; if (r.stooq) return { price: r.stooq.price, src: 'Stooq' }; return null;
 }
