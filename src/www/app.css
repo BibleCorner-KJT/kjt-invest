@@ -973,8 +973,9 @@ main#view > h2.sect .ftot { font-size: 1rem; color: var(--ink); }
 #dbtabs .dbt.add { padding: 7px 12px 8px; font-weight: 800; }
 #dbtabs .dbm { color: var(--c2); margin-right: 5px; }
 /* 1.52: the balances bar stays at the top of Transactions while you scroll; headings stick just under it */
-main#view > .balbar { position: sticky; top: -14px; z-index: 6; margin: -14px -12px 6px; padding: 10px 12px 8px; background: var(--bg); box-shadow: 0 2px 6px rgba(0, 0, 0, .08); }
+main#view > .balbar { position: sticky; top: -14px; z-index: 6; margin: -14px auto 6px; padding: 10px 2px 8px; background: var(--bg); box-shadow: 0 2px 6px rgba(0, 0, 0, .08); }
 main#view > .subnav + .balbar, main#view > .card + .balbar { margin-top: 0; }
+@media (min-width: 760px) { main#view > .balbar { box-shadow: none; border-bottom: 1px solid var(--line); } }
 #view[data-page="money"] > h2.sect { top: calc(var(--stk, 0px) - 14px); }
 .balchip.shown { cursor: default; border-left-color: var(--c2); background: color-mix(in srgb, var(--c2) 10%, var(--card)); }
 .playcta.small { min-height: 118px; margin: 6px 0 12px; }
