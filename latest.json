@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.50",
+  "version": "1.51",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "d4676b6d0074e3201042f3568e1dddae8be2d72bd45281043dc4cac9728781da",
-  "notes": "Thirteen themes; watchlist mini charts; charts up to 20 years and the whole history; market watch in the practice world; the Linux window remembers its size."
+  "sha256": "5c5a92430ec78e65c68e4affea66acb6b88509a362c76e3a831d2204e1612f0c",
+  "notes": "Several databases with tabs; Giving in Cash flow; what you owe on Overview; overdrafts and lines of credit; transaction tools; loan profit; price sources page; calculation fixes."
  },
  "linux": {
-  "version": "1.50",
+  "version": "1.51",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Thirteen themes; watchlist mini charts; charts up to 20 years and the whole history; market watch in the practice world; the Linux window remembers its size.",
+  "notes": "Several databases with tabs; Giving in Cash flow; what you owe on Overview; overdrafts and lines of credit; transaction tools; loan profit; price sources page; calculation fixes.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "6c6087ca29ddbd5e051dc6fcd4f87a61e38ee5d9c7284f58ba60b1dd2a39975a"
+   "sha256": "d0c44d8bc762b25c63a042d7450d45410c125a3caf932177d4c807c7a61fdeb0"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "a4f7bf49728c7db7be4ea18dd0ad9a09d7a3f8b6ca6c0a466f481e1a83a34bab"
+   "sha256": "8b35e6a9f65cb09e531c14d6b0e948b7797a9e4367f984fc6331a910e679dfc3"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "fbd6bec1d3c86d29e069a1fe5dfdaf3d5db7daab1a1b4d0eeaa02b1d4b2b4f4b"
+   "sha256": "4712aac2c5b259482b6bf3904d67dccd5761e85a3a17d28911e7ddd8a5bc6a51"
   }
  }
 }
