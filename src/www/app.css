@@ -879,3 +879,13 @@ body.playmode nav#tabs { background: #120f42; }
 @media (prefers-reduced-motion: reduce) { .playcta .pc-go { animation: none; } }
 .pmus { margin-left: auto; align-self: flex-start; background: rgba(10, 8, 40, .6); color: #ffd889; border: 1px solid #ffc95c88; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: .85rem; cursor: pointer; }
 .plook { margin: 6px 0 10px; } .plookh { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .92rem; }
+/* 1.49: each kind of account folds on its own */
+.acard h2.gh[data-agrp] { cursor: pointer; user-select: none; }
+.acard .gfold { width: 18px; height: 18px; margin-left: 8px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: .7; transition: transform .15s; }
+.acard.folded .gfold { transform: rotate(-90deg); }
+.acard.folded .alist { display: none; }
+.acard.folded h2.gh { margin-bottom: 0; border-bottom: 0; }
+/* 1.49: stocks & funds to watch; favourites inside the currency box */
+.wrow { cursor: pointer; } .wsym { flex: none; min-width: 52px; padding: 4px 6px; border-radius: 8px; background: var(--soft); font-weight: 700; font-size: .78rem; text-align: center; margin-right: 10px; }
+.wrow .fn { flex: 1; min-width: 0; } .wrow .fn b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.convh { margin: 0 0 8px; font-size: 1rem; }

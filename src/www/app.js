@@ -1,9 +1,9 @@
-/* KJT Finance 1.48 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.49 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.48';
+const APP_VERSION = '1.49';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1667,7 +1667,7 @@ function renderAccounts() {
         ${cr && a.credit_limit ? `<div class="sub">limit ${money(a.credit_limit, c, { dec: 0 })}${b ? ` · <b class="${a.credit_limit + b.balance < 0 ? 'down' : 'up'}">${money(a.credit_limit + b.balance, c, { dec: 0 })} left</b>` : ''}</div>` : ''}</div>
         <div class="ar"><div class="av${mine < 0 ? ' down' : ''}">${mine == null ? '—' : money(mine, c)}</div>${c !== H && hv != null ? `<div class="sub">${money(hv, H)}</div>` : ''}${used != null ? `<div class="sub${used > .7 ? ' down' : ''}">${Math.round(used * 100)}% used</div>` : ''}</div>
         ${used != null ? limitBar(used) : ''}</div>`; }).join('');
-    body += `<div class="card acard" data-t="${type}"><h2 class="gh"><span class="ghl"><span class="gbadge">${acctIcon(type)}</span><span class="gname">${ACCT_GROUP[type] || label}</span>${list.length > 1 ? `<span class="gcount">${list.length}</span>` : ''}</span><span class="gt ${gsum < -0.005 ? 'down' : ''}">${whole(gsum, H)}</span></h2><div class="alist">${rowsH}</div></div>`;
+    body += `<div class="card acard${folded().has('accounts:grp:' + type) ? ' folded' : ''}" data-t="${type}"><h2 class="gh" data-agrp="${type}" title="Fold or unfold"><span class="ghl"><span class="gbadge">${acctIcon(type)}</span><span class="gname">${ACCT_GROUP[type] || label}</span>${list.length > 1 ? `<span class="gcount">${list.length}</span>` : ''}</span><span class="gt ${gsum < -0.005 ? 'down' : ''}">${money(gsum, H)}</span><svg class="gfold" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></h2><div class="alist">${rowsH}</div></div>`;
   }
   h += `<h2 class="sect">Total</h2><div class="card hero"><div class="label">Cash & bank (${H})</div><div class="big">${whole(total, H)}</div>
     ${owed > 0.005 ? `<div class="sub">${whole(total + owed, H)} in accounts and cash, less ${whole(owed, H)} owed on credit cards</div>` : ''}
@@ -1896,17 +1896,17 @@ function renderCurrency(prefix) {
   const r1 = conv(1, from, to), res = conv(amt, from, to);
   const dec = c => ['JPY', 'KRW', 'IDR', 'HUF', 'ISK', 'CLP', 'VND'].includes(c) ? 0 : 2;
   let h = missingWarn();
-  /* favourites */
+  /* favourites (1.49: inside the currency box, above the converter) */
   const f = favs(), H = home();
-  h += `<h2 class="sect">${secIcon('star')}Favourite currencies <span class="sub">1 ${H} is worth</span></h2><div class="card"><div class="list">` +
+  let favH = `<h3 class="convh">Favourite currencies <span class="sub">1 ${H} is worth</span></h3><div class="list">` +
     (f.length ? f.map(c => { const v = conv(1, H, c), inv = conv(1, c, H), v0 = convOn(1, H, c, dstr(dnum(today()) - 1)), ch = v != null && v0 ? v / v0 - 1 : null;
       return `<div class="item nolink fav">${curBadge(c)}<span class="fn"><b>${c}</b> <span class="sub">${esc(curName(c))}</span></span>
       <span class="r">${v == null ? '—' : fmtNum(v, 4)}${ch != null && Math.abs(ch) > 0.00005 ? ` <small class="pc ${signCls(ch)}">${ch > 0 ? '▲' : '▼'}${Math.abs(ch * 100).toFixed(2)}%</small>` : ''}<small class="sub">1 ${c} = ${inv == null ? '—' : money(inv, H, { dec: 4 })}</small></span>
       <span class="favmv"><button class="mv" data-favmv="${c}|-1" aria-label="Move ${c} up"${f.indexOf(c) === 0 ? ' disabled' : ''}>▲</button><button class="mv" data-favmv="${c}|1" aria-label="Move ${c} down"${f.indexOf(c) === f.length - 1 ? ' disabled' : ''}>▼</button></span>
       <button class="iconbtn star on" data-unfav="${c}" aria-label="Remove ${c} from favourites">★</button></div>`; }).join('') : '<p class="sub">No favourites yet.</p>') +
-    `</div><div class="addfav"><select id="fav-add"><option value="">+ Add a favourite currency…</option>${allCurrencies().filter(c => !f.includes(c) && c !== H).map(c => `<option value="${c}">${c} · ${esc(curName(c))}</option>`).join('')}</select></div></div>`;
-  h += (prefix || '');
-  h += `<h2 class="sect">${secIcon('fx')}Currency converter</h2><div class="card conv">
+    `</div><div class="addfav"><select id="fav-add"><option value="">+ Add a favourite currency…</option>${allCurrencies().filter(c => !f.includes(c) && c !== H).map(c => `<option value="${c}">${c} · ${esc(curName(c))}</option>`).join('')}</select></div>`;
+  h += (prefix || '') + watchHtml();
+  h += `<h2 class="sect">${secIcon('fx')}Currencies</h2><div class="card conv">${favH}<h3 class="convh" style="margin-top:16px">Currency converter</h3>
     <label class="f"><span>Amount</span><input id="cv-amt" value="${esc(fmtNum(amt))}" inputmode="decimal" autocomplete="off"></label>
     <div class="convrow"><label class="f"><span>${curBadge(from)} From</span>${curSelect('cv-from', from)}</label>
       <button class="iconbtn swap" id="cv-swap" aria-label="Swap"><svg viewBox="0 0 24 24"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button>
@@ -1928,9 +1928,54 @@ function renderCurrency(prefix) {
   ai.oninput = () => { const n = num(ai.value); if (n == null || Number.isNaN(n)) return; setSetting('conv_amt', String(n));
     const v = conv(n, from, to); document.querySelector('.convres .big').textContent = v == null ? '—' : money(v, to, { dec: dec(to) }); };
   ai.onblur = () => { save('auto'); const n = num(ai.value); if (n != null && !Number.isNaN(n)) ai.value = fmtNum(n); };
+  bindChart();
   document.getElementById('fav-add').onchange = e => { if (!e.target.value) return; setFavs(favs().concat([e.target.value])); render(); };
 }
 
+/* ---- 1.49: Stocks & funds to watch, on the Prices page: any stock, ETF, fund or market index, owned or not.
+   Prices come with the others (↻); tap one for its chart, 1 month to 5 years. Only the ones you add are fetched. */
+function watchList() { try { return JSON.parse(getSetting('watchlist', '[]')) || []; } catch (e) { return []; } }
+function setWatch(l) { setSetting('watchlist', JSON.stringify(l)); save(); }
+const WATCH_QUICK = [['^GSPC', 'S&P 500 (US)'], ['^GSPTSE', 'Toronto (TSX)'], ['^IXIC', 'Nasdaq'], ['^DJI', 'Dow Jones']];
+function watchHtml() {
+  const W = watchList(), H = home();
+  const rows = W.map(w => { const p = q('SELECT price, currency, prev, updated FROM prices WHERE symbol=?', ['S:' + w.s])[0], ch = p && p.prev ? p.price / p.prev - 1 : null, idx = w.s.startsWith('^');
+    const own = q('SELECT 1 FROM investments WHERE symbol=? AND closed IS NOT 1 LIMIT 1', [w.s]).length, play = playOn() && q('SELECT 1 FROM play_trades WHERE symbol=? LIMIT 1', [w.s]).length;
+    return `<div class="item wrow" data-watch="${esc(w.s)}"><span class="wsym">${esc(w.s.replace(/^\^/, ''))}</span><span class="fn"><b>${esc(w.n || w.s)}</b> <span class="sub">${idx ? 'index' : esc(w.t || '')}${own ? ' · you own it' : ''}${play ? ' · in your practice game' : ''}</span></span>
+      <span class="r">${p ? (idx ? fmtNum(p.price, 2) : money(p.price, p.currency || H)) : '<span class="sub">press ↻</span>'}${ch != null ? ` <small class="pc ${signCls(ch)}">${ch > 0 ? '▲' : ch < 0 ? '▼' : ''}${Math.abs(ch * 100).toFixed(2)}%</small>` : ''}</span></div>`; }).join('');
+  const quick = WATCH_QUICK.filter(x => !W.some(w => w.s === x[0]));
+  return `<h2 class="sect">${secIcon('chart')}Stocks & funds to watch</h2><div class="card">
+    ${W.length ? `<div class="list">${rows}</div>` : '<p class="sub" style="margin-top:0">Follow any stock, ETF, fund or market here, to see how it does before you buy it. Tap one for its chart.</p>'}
+    <div class="btns"><button class="btn light" data-act="watch-add">+ Add a stock, ETF or fund</button></div>
+    ${quick.length ? `<p class="sub" style="margin:10px 0 4px">Markets:</p><div class="segs fcsegs small">${quick.map(x => `<button class="seg" data-watchq="${esc(x[0])}|${esc(x[1])}">+ ${esc(x[1])}</button>`).join('')}</div>` : ''}</div>`;
+}
+function watchAdd() {
+  openSheet(`<h2>Add to watch</h2><label class="f"><span>Find it: symbol or name</span><div class="srow"><input name="find" autocomplete="off" placeholder="e.g. Apple, XEQT, Royal Bank, S&P 500"><button class="btn light" data-f="find" type="button">Search</button></div></label><div class="ires"></div>
+    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const res = box.querySelector('.ires'); res.innerHTML = '<p class="sub">Searching…</p>';
+      const r = await stockSearch(v); if (r == null) { res.innerHTML = '<p class="sub warn-t">No connection. Try again when you are online.</p>'; return; }
+      const W = watchList(); res.innerHTML = r.length ? `<div class="ilist">${r.map((x, k) => `<button type="button" class="ipick" data-k="${k}"${W.some(w => w.s === x.symbol) ? ' disabled' : ''}><b>${esc(x.symbol)}</b> <span>${esc(x.name)}</span><small>${esc(x.type)} · ${esc(x.exch)}${W.some(w => w.s === x.symbol) ? ' · already watched' : ''}</small></button>`).join('')}</div>` : '<p class="sub">Nothing found. Try the symbol.</p>';
+      res.querySelectorAll('.ipick').forEach(bn => bn.onclick = async () => { const x = r[+bn.dataset.k]; closeSheet(); await watchPut(x.symbol, x.name, x.type); }); };
+    const fi = box.querySelector('[name=find]'); fi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } }); setTimeout(() => fi.focus(), 50);
+    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') closeSheet(); else if (f === 'find') find(); };
+  });
+}
+async function watchPut(sym, name, type) {
+  const W = watchList(); if (W.some(w => w.s === sym)) return; W.push({ s: sym, n: name, t: type }); setWatch(W); render();
+  toast(`Watching ${name || sym}`); if (await refreshStock(sym)) { save('auto'); if (state.tab === 'markets' || state.tab === 'prices') render(); }
+}
+function watchSheet(sym) {
+  const w = watchList().find(x => x.s === sym); if (!w) return; const p = q('SELECT price, currency, prev, updated FROM prices WHERE symbol=?', ['S:' + sym])[0];
+  openSheet(`<h2>${esc(w.n || sym)}</h2><p class="sub" style="margin-top:-6px">${esc(sym)}${w.t ? ' · ' + esc(w.t) : ''}${p && p.updated ? ' · price of ' + fmtDate(p.updated.slice(0, 10)) : ''}</p><div class="plook"></div>
+    <div class="btns">${playOn() && !sym.startsWith('^') ? '<button class="btn" data-f="play">🎮 Buy with play money</button>' : ''}<button class="btn light" data-f="del">Stop watching</button></div>
+    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    playLook(box, sym);
+    box.onclick = e => { if (e.target.dataset.plook) return playLook(box, sym, e.target.dataset.plook); const f = e.target.dataset.f; if (!f) return;
+      if (f === 'cancel') return closeSheet();
+      if (f === 'del') { setWatch(watchList().filter(x => x.s !== sym)); closeSheet(); render(); return; }
+      if (f === 'play') { closeSheet(); state.tab = 'play'; render(); playBuy(sym); } };
+  });
+}
 function renderMore() {
   setTitle('Settings');
   const H = home(), fxRows = q('SELECT * FROM fx ORDER BY currency');
@@ -2318,6 +2363,11 @@ function goBack() {
 window.__onBack = () => goBack();
 window.addEventListener('resize', () => { for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
+  { const wr = e.target.closest('[data-watch]'); if (wr) return watchSheet(wr.dataset.watch);
+    const wq = e.target.closest('[data-watchq]'); if (wq) { const [sy, nm] = wq.dataset.watchq.split('|'); return watchPut(sy, nm, 'Index'); } }
+  { const gh = e.target.closest('h2.gh[data-agrp]'); if (gh) {   /* 1.49: each kind of account folds on its own (Chequing, Savings, Cards…) */
+    const F = folded(), key = 'accounts:grp:' + gh.dataset.agrp; if (F.has(key)) F.delete(key); else F.add(key);
+    setSetting('folded', JSON.stringify(Array.from(F))); save('auto'); gh.closest('.acard').classList.toggle('folded', F.has(key)); return; } }
   const el = e.target.closest('[data-act],[data-go],[data-fc],[data-irange],[data-inv],[data-itr],[data-metal],[data-prop],[data-item],[data-pval],[data-cfy],[data-cfp],[data-rent],[data-price],[data-fx],[data-chart],[data-range],[data-acct],[data-iecat],[data-bal],[data-asset],[data-aval],[data-hpage],[data-prange],[data-unfav],[data-favmv],[data-ie],[data-asec],[data-msec],[data-txm],[data-tx],[data-rec],[data-cat],[data-addsub],[data-addcat],[data-rp],[data-remdo],[data-remskip],[data-loan],[data-lpay],[data-txper],[data-rule],[data-cfold],[data-payee],[data-ptick],[data-punit]'); if (!el) return;
   const d = el.dataset;
   if (d.chart) { state.chart = d.chart; const st = view().scrollTop; render(); view().scrollTop = st; }
@@ -2428,6 +2478,7 @@ view().addEventListener('click', e => {
     case 'play': state.tab = 'play'; render(); break;
     case 'play-setup': playSetup(); break;
     case 'play-buy': playBuy(); break;
+    case 'watch-add': watchAdd(); break;
     case 'play-exit': state.tab = 'invest'; render(); break;
     case 'play-sound': setSetting('psound', soundOn() ? '0' : '1'); save('auto'); if (soundOn()) musicStart(); else musicStop(); render(); break;
     case 'inv-edit': { const k = (q('SELECT kind FROM investments WHERE id=?', [state.invId])[0] || {}).kind; k === 'gic' || k === 'bond' ? fixedForm(k, state.invId) : invForm(state.invId); break; }
@@ -4691,7 +4742,7 @@ const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', '
   'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades'];
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
-const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|play_.*|csvmap:.*)$/;
+const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|auto_prices|play_.*|watchlist|csvmap:.*)$/;
 function syncMeta() {
   run('CREATE TABLE IF NOT EXISTS sync_tomb (tbl TEXT NOT NULL, uid TEXT NOT NULL, mod INTEGER, PRIMARY KEY(tbl, uid))');
   run('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); run('DELETE FROM sync_busy');
@@ -5649,6 +5700,7 @@ async function stockHistory1(sym, rg, iv) {
 }
 async function updateStocks(now) {
   const syms = q("SELECT DISTINCT symbol FROM investments WHERE symbol IS NOT NULL AND symbol<>''").map(r => r.symbol); let n = 0;
+  for (const w of watchList()) if (!syms.includes(w.s)) syms.push(w.s);   /* 1.49: the watchlist on the Prices page */
   if (playOn()) for (const x of [playCfg().bench, ...q('SELECT DISTINCT symbol FROM play_trades').map(r => r.symbol)]) if (!syms.includes(x) && !isMetal(x)) syms.push(x);   /* 1.45: practice */
   for (const s2 of syms) { if (await refreshStock(s2, now)) n++;
     if (q('SELECT COUNT(*) n FROM price_history WHERE symbol=? AND date>=?', ['S:' + s2, dstr(dnum(today()) - 40)])[0].n < 10) await stockHistory(s2); }   /* 1.44: daily closes too */
@@ -5657,8 +5709,8 @@ async function updateStocks(now) {
 async function stockSearch(text) {
   const path = `/v1/finance/search?q=${encodeURIComponent(text)}&quotesCount=10&newsCount=0&listsCount=0`;
   const b = await getText(YQ(path), YQ(path, 2), 'Mozilla/5.0'); if (!b) return null;
-  try { return (JSON.parse(b).quotes || []).filter(x => ['EQUITY', 'ETF', 'MUTUALFUND'].includes(x.quoteType))
-    .map(x => ({ symbol: x.symbol, name: x.longname || x.shortname || x.symbol, exch: x.exchDisp || x.exchange || '', type: { EQUITY: 'Stock', ETF: 'ETF', MUTUALFUND: 'Fund' }[x.quoteType] })); } catch (e) { return []; }
+  try { return (JSON.parse(b).quotes || []).filter(x => ['EQUITY', 'ETF', 'MUTUALFUND', 'INDEX'].includes(x.quoteType))
+    .map(x => ({ symbol: x.symbol, name: x.longname || x.shortname || x.symbol, exch: x.exchDisp || x.exchange || '', type: { EQUITY: 'Stock', ETF: 'ETF', MUTUALFUND: 'Fund', INDEX: 'Index' }[x.quoteType] })); } catch (e) { return []; }
 }
 /* what you hold of one investment, on a day (or today): average cost, sales, dividends */
 function invPos(inv, upTo) {
@@ -6125,7 +6177,7 @@ function playSetup() {
 }
 /* buy: find it, how much to spend, and (optional) an earlier day */
 function playBuy(sym0) {
-  const c = playCfg(), H = home(); let pick = sym0 ? { symbol: sym0, name: (q('SELECT name FROM play_trades WHERE symbol=? LIMIT 1', [sym0])[0] || {}).name || sym0 } : null, plan = null;
+  const c = playCfg(), H = home(); let pick = sym0 ? { symbol: sym0, name: (q('SELECT name FROM play_trades WHERE symbol=? LIMIT 1', [sym0])[0] || {}).name || (watchList().find(w => w.s === sym0) || {}).n || sym0 } : null, plan = null;
   if (sym0 && isMetal(sym0)) pick.name = METALS.find(m => m.sym === sym0).name;
   const cashNow = playSim(playTrades()).cash, noTrades = !q('SELECT 1 FROM play_trades LIMIT 1').length; let by = 'amt';   /* 1.47: buy by an amount or by a number of shares */
   const unit = () => pick && isMetal(pick.symbol) ? 'ounces' : 'shares';
