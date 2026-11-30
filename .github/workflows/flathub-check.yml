@@ -1,0 +1,24 @@
+# Checks the Flathub version of KJT Finance the way Flathub will: builds flathub/today.knowingjesus.Invest.yml
+# and runs Flathub's own checker (flatpak-builder-lint) on the recipe, the listing and the result.
+name: Flathub check
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check
+        run: |
+          set -e
+          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub org.flatpak.Builder
+          lint() { flatpak run --command=flatpak-builder-lint org.flatpak.Builder "$@"; }
+          echo "== recipe"; lint manifest flathub/today.knowingjesus.Invest.yml || echo "RECIPE NEEDS WORK"
+          echo "== listing"; flatpak run --command=appstreamcli org.flatpak.Builder validate --no-net src/today.knowingjesus.Invest.metainfo.xml || echo "LISTING NEEDS WORK"
+          flatpak-builder --disable-rofiles-fuse --force-clean --install-deps-from=flathub --repo=repo build flathub/today.knowingjesus.Invest.yml
+          echo "== built app"; lint repo repo || echo "BUILT APP NEEDS WORK"
+          test -f build/files/share/kjt-invest/flathub && echo "self-updater switched off: yes"

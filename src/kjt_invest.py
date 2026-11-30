@@ -20,11 +20,13 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '1.60'
+VERSION = '1.61'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
 IN_FLATPAK = os.path.exists('/.flatpak-info')
+# the Flathub build adds this file: Flathub (Software) updates the app, so it does not update itself
+FROM_FLATHUB = os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flathub'))
 DB = os.path.join(DATA_DIR, 'portfolio.sqlite')
 PREFS = os.path.join(DATA_DIR, 'prefs.json')
 SECRET = ['app', 'kjt-invest', 'key', 'unlock']   # where the keyring keeps the fingerprint-unlock copy of the data key
@@ -194,7 +196,7 @@ class Tracker:
                     f.write(args.get('json', '{}'))
                 self.reply(msg_id, {'ok': True})
             elif cmd == 'appInfo':
-                self.reply(msg_id, {'platform': 'linux', 'version': VERSION, 'channel': IN_FLATPAK, 'kind': 'flatpak' if IN_FLATPAK else 'zip', 'arch': 'aarch64' if platform.machine() in ('aarch64', 'arm64') else 'x86_64', 'dataDir': DATA_DIR})
+                self.reply(msg_id, {'platform': 'linux', 'version': VERSION, 'channel': IN_FLATPAK, 'kind': 'flatpak' if IN_FLATPAK else 'zip', 'arch': 'aarch64' if platform.machine() in ('aarch64', 'arm64') else 'x86_64', 'dataDir': DATA_DIR, 'flathub': FROM_FLATHUB})
             elif cmd == 'installUpdate':
                 threading.Thread(target=self.install_update, args=(msg_id, args), daemon=True).start()
             elif cmd == 'restartApp':
@@ -440,6 +442,8 @@ class Tracker:
         return result['ok']
 
     def install_update(self, msg_id, args):
+        if FROM_FLATHUB:   # Flathub updates the app itself
+            return self.reply(msg_id, {'error': 'Installed from Flathub: Software keeps it up to date.'})
         try:
             if IN_FLATPAK:
                 if args.get('quiet'):

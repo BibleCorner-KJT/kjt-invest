@@ -31,12 +31,14 @@
   <launchable type="desktop-id">today.knowingjesus.Invest.desktop</launchable>
   <url type="homepage">https://knowingjesus.today/</url>
   <url type="vcs-browser">https://github.com/BibleCorner-KJT/kjt-invest</url>
+  <url type="bugtracker">https://github.com/BibleCorner-KJT/kjt-invest/issues</url>
   <developer id="today.knowingjesus"><name>Knowing Jesus Today (knowingjesus.today)</name></developer>
   <requires><display_length compare="ge">360</display_length></requires>
   <supports><control>pointing</control><control>keyboard</control><control>touch</control></supports>
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.61" date="2026-11-30"><description><p>Ready for Flathub: when installed from Flathub, Software keeps the app up to date instead of the app itself.</p></description></release>
     <release version="1.60" date="2026-11-30"><description><p>Import from GnuCash (XML or SQLite), KMyMoney, HomeBank and YNAB (register CSV or YNAB 4), with the same care as MMEX: nothing replaced, balances kept, only what is new on a second import. Bank files: CAMT.053 and MT940 statements, and Excel or LibreOffice spreadsheets.</p></description></release>
     <release version="1.59" date="2026-11-30"><description><p>Remove what nothing uses: categories, subcategories and remembered payees, ticked one by one before anything goes. A description of the app in Settings › About, and screenshots.</p></description></release>
     <release version="1.58" date="2026-11-30"><description><p>One payment can be split between several properties (or their costs): each part counts for its own property in the reports, while the amount and the balance stay as they are.</p></description></release>

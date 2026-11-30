@@ -1,9 +1,9 @@
-/* KJT Finance 1.60 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.61 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.60';
+const APP_VERSION = '1.61';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2210,7 +2210,8 @@ function renderMore() {
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
   h += `<div class="card"><h3 class="ieh" style="margin-top:0">Start fresh</h3><p class="sub">Erases everything on this device (accounts, transactions, assets, loans…) so you can import again cleanly. Your settings stay. Export a backup first.</p>
     <div class="btns"><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
-  h += `<h2 class="sect">Updates</h2><div class="card">
+  if (appInfo && appInfo.flathub) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION}, installed from Flathub. Software (or <code>flatpak update</code>) keeps it up to date.</p></div>`;
+  else h += `<h2 class="sect">Updates</h2><div class="card">
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
     <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
@@ -6391,6 +6392,7 @@ function newerThan(a, b) { const x = String(a).split('.').map(Number), y = Strin
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; }
 async function checkUpdate(manual) {
   appInfo = appInfo || await native('appInfo', {});
+  if (appInfo.flathub) { if (manual) toast('This copy comes from Flathub: Software keeps it up to date.'); return; }   /* 1.60: Flathub updates its apps itself */
   const plat = appInfo.platform || 'browser';
   const r = await native('httpGet', { url: UPDATE_URL + '?t=' + Math.floor(Date.now() / 600000) });
   let d = null; try { d = JSON.parse(r.body || ''); } catch (e) { d = null; }
