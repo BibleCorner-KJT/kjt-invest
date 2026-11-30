@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.54",
+  "version": "1.55",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "ec1c0c7707767ac0bdd4f8bd7532bd20c189d680fb65780456588be0506c6daa",
-  "notes": "Transactions: the balances bar lines up with the page on wide screens and folds into one line."
+  "sha256": "880b7ec1c75fe7c4f8aa61c6dd0a09504aabbf7c3ebd332ec8854fba0eb05430",
+  "notes": "Safe MMEX merge: confirm your balances first, bring only older history or skip what is already here, balances kept as confirmed, a copy kept before the import and a way back."
  },
  "linux": {
-  "version": "1.54",
+  "version": "1.55",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Transactions: the balances bar lines up with the page on wide screens and folds into one line.",
+  "notes": "Safe MMEX merge: confirm your balances first, bring only older history or skip what is already here, balances kept as confirmed, a copy kept before the import and a way back.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "05327e34ad55a117856290a6892a4eb80f533021fe75d53ee1dd12b828bc666a"
+   "sha256": "7ba3ed9e957712d6699f5ff9f7e53208ca5d7d6aaa78d2b4fc510b2defbac30e"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "62986f7e3c1a5d8a3e0566fa37392921fe51fbf5f02c3753e745ec436a01f413"
+   "sha256": "5f380041454f16cb89f8047c28ec7fd37178a95d018a90f991379c1192924cb3"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "354beb13c1367c2648cc61de42342f6e33c730901ea18a5ebca9090bafff4f3c"
+   "sha256": "a82bf3ae4ec50125f998e4aa9c3468af2df8e694a0a2fe87d8f8fad8d193693d"
   }
  }
 }
