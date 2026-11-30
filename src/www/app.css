@@ -977,3 +977,5 @@ main#view > .balbar { position: sticky; top: -14px; z-index: 6; margin: -14px -1
 main#view > .subnav + .balbar, main#view > .card + .balbar { margin-top: 0; }
 #view[data-page="money"] > h2.sect { top: calc(var(--stk, 0px) - 14px); }
 .balchip.shown { cursor: default; border-left-color: var(--c2); background: color-mix(in srgb, var(--c2) 10%, var(--card)); }
+.playcta.small { min-height: 118px; margin: 6px 0 12px; }
+@media (min-width: 700px) { .playcta.small { min-height: 140px; } }

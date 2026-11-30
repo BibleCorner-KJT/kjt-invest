@@ -1,9 +1,9 @@
-/* KJT Finance 1.52 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.53 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.52';
+const APP_VERSION = '1.53';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1046,7 +1046,7 @@ function renderOverview() {
   setTitle('KJT Finance');
   const t = totals(), H = home();
   const nAll = ['metal_holdings', 'properties', 'accounts', 'other_assets', 'loans'].reduce((n, tb) => n + q(`SELECT COUNT(*) n FROM ${tb}`)[0].n, 0);
-  let h = missingWarn() + dailyCard() + `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">Summary</h2>` + summaryHtml(t);
+  let h = missingWarn() + dailyCard() + `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">Summary</h2>` + summaryHtml(t) + playDoor(true);
   if (!nAll) {
     h += `<div class="card"><h2>Welcome</h2><p class="sub">Add what you own. Everything stays on this device, in one file you can export at any time.</p>
       <div class="btns"><button class="btn" data-act="add-metal">Add precious metal</button><button class="btn" data-act="add-property">Add property</button><button class="btn" data-act="add-account">Add bank account</button><button class="btn" data-act="add-asset">Add other asset</button></div>
@@ -2038,7 +2038,7 @@ function renderCurrency(prefix) {
       <span class="favmv"><button class="mv" data-favmv="${c}|-1" aria-label="Move ${c} up"${f.indexOf(c) === 0 ? ' disabled' : ''}>▲</button><button class="mv" data-favmv="${c}|1" aria-label="Move ${c} down"${f.indexOf(c) === f.length - 1 ? ' disabled' : ''}>▼</button></span>
       <button class="iconbtn star on" data-unfav="${c}" aria-label="Remove ${c} from favourites">★</button></div>`; }).join('') : '<p class="sub">No favourites yet.</p>') +
     `</div><div class="addfav"><select id="fav-add"><option value="">+ Add a favourite currency…</option>${allCurrencies().filter(c => !f.includes(c) && c !== H).map(c => `<option value="${c}">${c} · ${esc(curName(c))}</option>`).join('')}</select></div>`;
-  h += (prefix || '') + watchHtml();
+  h += playDoor(true) + (prefix || '') + watchHtml();
   h += `<h2 class="sect">${secIcon('fx')}Currencies</h2><div class="card conv">${favH}<h3 class="convh" style="margin-top:16px">Currency converter</h3>
     <label class="f"><span>Amount</span><input id="cv-amt" value="${esc(fmtNum(amt))}" inputmode="decimal" autocomplete="off"></label>
     <div class="convrow"><label class="f"><span>${curBadge(from)} From</span>${curSelect('cv-from', from)}</label>
@@ -6081,7 +6081,7 @@ function invTotals() {
 function renderInvestments() {
   setTitle('Assets');
   const H = home(), invs = q('SELECT * FROM investments ORDER BY name'), T = invTotals();
-  let h = missingWarn();
+  let h = missingWarn() + playDoor(true);
   const held = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty > 0), past = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty <= 0);
   if (held.length) { const ch = T.cost ? T.value / T.cost - 1 : null;
     h += secSummary({ label: `Investments (${H})`, big: whole(T.value, H),
@@ -6094,9 +6094,6 @@ function renderInvestments() {
     h += `<h2 class="sect" data-ftot="${esc(whole(tv, H))}">${invAcctName(k)}</h2><div class="card"><div class="txns" style="margin-top:0">${g.sort((a, b) => (b[1].valueH || 0) - (a[1].valueH || 0)).map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`; }
   if (!held.length) h += `<div class="card empty"><b>No investments yet</b><p class="sub">Stocks, ETFs and funds: find one by its symbol or name, say how many and what you paid. Prices come in by themselves.</p>${versesOn() ? verseHtml('Matthew 25:21') : ''}</div>`;
   h += `<button class="btn wide" data-act="add-inv">+ Add an investment</button>`;
-  { let line = 'Try yourself: invest play money at real prices and see how you would do';   /* 1.47: a doorway into the practice world */
-    if (playOn() && q('SELECT 1 FROM play_trades LIMIT 1').length) { const c = playCfg(), v = playValue(playTrades()).v; line = `Your play portfolio: ${money(v, H)} <b class="${signCls(v - c.cash)}">${pct(v / c.cash - 1)}</b>`; }
-    h += `<button class="playcta" data-act="play"><span class="pc-t">🎮 Practice world</span><span class="pc-s">${line}</span><span class="pc-go">${playOn() ? 'Enter the game ›' : 'Try your luck ›'}</span></button>`; }
   if (past.length) h += `<h2 class="sect" data-fdef="1">Sold or cashed <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
   view().innerHTML = h;
 }
@@ -6437,6 +6434,12 @@ function playChart(c, trs) {
   for (let d = dnum(c.began); d <= dnum(today()); d += step) { const ds = dstr(d); pts.push([ds, playValue(trs, ds).v, playBench(c, ds)]); }
   if (pts[pts.length - 1][0] !== today()) pts.push([today(), playValue(trs).v, playBench(c)]);
   return lineChart('play', pts, pts.some(p => p[2] != null), home(), span <= 183, ['Your choices', 'All in ' + c.bench], { dec: 0 });
+}
+/* 1.53: the doorway to the investment game, on Overview, Investments and Prices, so it is easy to find */
+function playDoor(small) {
+  let line = 'Try yourself: invest play money at real prices and see how you would do';
+  if (playOn() && q('SELECT 1 FROM play_trades LIMIT 1').length) { const c = playCfg(), v = playValue(playTrades()).v; line = `Your play portfolio: ${money(v)} <b class="${signCls(v - c.cash)}">${pct(v / c.cash - 1)}</b>`; }
+  return `<button class="playcta${small ? ' small' : ''}" data-act="play"><span class="pc-t">🎮 Investment game</span><span class="pc-s">${line}</span><span class="pc-go">${playOn() ? 'Play ›' : 'Try your luck ›'}</span></button>`;
 }
 /* 1.48: a look at the price before you buy, and on each holding (only the one you look at is loaded) */
 const PLOOK = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827], ['10Y', 3653], ['20Y', 7305], ['Max', 0]];
