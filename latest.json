@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.51",
+  "version": "1.53",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "5c5a92430ec78e65c68e4affea66acb6b88509a362c76e3a831d2204e1612f0c",
-  "notes": "Several databases with tabs; Giving in Cash flow; what you owe on Overview; overdrafts and lines of credit; transaction tools; loan profit; price sources page; calculation fixes."
+  "sha256": "3329223352e2040ccf7cb442061af799f1f25de43d2adfd8bc4f9c1f73558b74",
+  "notes": "The investment game on Overview, Investments and Prices; the balances bar stays at the top of Transactions while you scroll."
  },
  "linux": {
-  "version": "1.51",
+  "version": "1.53",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Several databases with tabs; Giving in Cash flow; what you owe on Overview; overdrafts and lines of credit; transaction tools; loan profit; price sources page; calculation fixes.",
+  "notes": "The investment game on Overview, Investments and Prices; the balances bar stays at the top of Transactions while you scroll.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "d0c44d8bc762b25c63a042d7450d45410c125a3caf932177d4c807c7a61fdeb0"
+   "sha256": "22b301c16027715744aabe273d9189eb64829691a37670dc3829d41324091127"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "8b35e6a9f65cb09e531c14d6b0e948b7797a9e4367f984fc6331a910e679dfc3"
+   "sha256": "3cf4a890529f1248a8955752e8f8ea839428952d491119888d2bd4ed259965d3"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "4712aac2c5b259482b6bf3904d67dccd5761e85a3a17d28911e7ddd8a5bc6a51"
+   "sha256": "1a6041c21dbdd5ff55db8172bf1ae09e96bbb11ba8e694592232d9a1050c22ca"
   }
  }
 }
