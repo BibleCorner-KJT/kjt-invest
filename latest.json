@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.47",
+  "version": "1.48",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "b9222a409ea6b6f333ec11d5a71dec3225b5cc957e28b88d2e406f5c53b4f1a5",
-  "notes": "Practice world: a fun doorway, cartoon spy-and-newsroom music with sound effects (on or off), and buying by number of shares or ounces."
+  "sha256": "92e1633c5d1e45d0c6077248baf0d07b07d6215492f11907d0b44406902c6130",
+  "notes": "Practice world: a price chart before you buy and on each holding; Try your luck."
  },
  "linux": {
-  "version": "1.47",
+  "version": "1.48",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Practice world: a fun doorway, cartoon spy-and-newsroom music with sound effects (on or off), and buying by number of shares or ounces.",
+  "notes": "Practice world: a price chart before you buy and on each holding; Try your luck.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "7817b2b815d47a0d020ffdddb10cf7e61b29fc12311fe8b986b184a825abcbb3"
+   "sha256": "5636ae8e561ae90236bb010971aa3f3d5c6e1fe63f86b4ebfd96c192e0bea744"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "0699588956885a5649efb64e8f162e04e40ca0954ac4acbb7b20bcd93dcd0f52"
+   "sha256": "33a6dc4a300f1a43e268094204513681ea0a3426e8c06b33a3bb2e9ddf54675b"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "e20127404a34c1a41553d872d9c192e9b15cbbb41c1d3173d546b9dd05911bee"
+   "sha256": "76bf2cc972ce61b95f05d6f2232b78764fbf7e2df8356f6738a0f347bbcf2af0"
   }
  }
 }
