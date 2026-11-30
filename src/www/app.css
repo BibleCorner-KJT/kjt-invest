@@ -1073,3 +1073,8 @@ table.artab td.sub { color: var(--muted); }
 #selbar button { padding: 6px 9px; font-size: .85rem; min-width: 34px; }
 #selbar .grip { padding: 4px 2px; font-size: 1.1rem; }
 body.selecting main#view { padding-bottom: 90px; }
+/* 1.57: To check */
+.chkcta { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 720px; margin: 0 auto 12px; padding: 12px 14px; border: 1.5px solid var(--c2, #b8861b); border-radius: 14px; background: var(--warn-bg, #fff7e0); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.chkcta .ck1 { font-size: 1.5rem; } .chkcta span:nth-child(2) { flex: 1; } .chkcta small { display: block; color: var(--muted); }
+.chkit .chkh { display: flex; gap: 10px; align-items: flex-start; } .chkit .ck1 { font-size: 1.4rem; line-height: 1.2; }
+.chkit .btns { margin-top: 8px; }

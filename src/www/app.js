@@ -1012,6 +1012,7 @@ function render() {
   else if (state.tab === 'play') renderPlay();
   else if (state.tab === 'sources') renderSources();
   else if (state.tab === 'tidy') renderTidy();
+  else if (state.tab === 'check') renderCheck();
   else renderMore();
   const inDetail = state.propertyId && state.tab === 'property' || state.accountId && state.tab === 'accounts' || state.assetId && state.tab === 'assets' || state.loanId && state.tab === 'loans' || state.invId && state.tab === 'invest';
   if (isAsset(state.tab) && !inDetail) {
@@ -1073,7 +1074,7 @@ function renderOverview() {
   setTitle('KJT Finance');
   const t = totals(), H = home();
   const nAll = ['metal_holdings', 'properties', 'accounts', 'other_assets', 'loans'].reduce((n, tb) => n + q(`SELECT COUNT(*) n FROM ${tb}`)[0].n, 0);
-  let h = missingWarn() + dailyCard() + `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">Summary</h2>` + summaryHtml(t) + playDoor(true);
+  let h = missingWarn() + checkCard() + dailyCard() + `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">Summary</h2>` + summaryHtml(t) + playDoor(true);
   if (!nAll) {
     h += `<div class="card"><h2>Welcome</h2><p class="sub">Add what you own. Everything stays on this device, in one file you can export at any time.</p>
       <div class="btns"><button class="btn" data-act="add-metal">Add precious metal</button><button class="btn" data-act="add-property">Add property</button><button class="btn" data-act="add-account">Add bank account</button><button class="btn" data-act="add-asset">Add other asset</button></div>
@@ -2654,6 +2655,11 @@ view().addEventListener('click', e => {
     case 'cat-closeall': state.copen = new Set(); render(); break;
     case 'cat-slash': catSlashFix(); break;
     case 'cat-dups': catDupFix(); break;
+    case 'check': navRoot(); state.tab = 'check'; render(); view().scrollTop = 0; break;
+    case 'chk-recon': correctAll(+d.id); break;
+    case 'chk-nocat': navRoot(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txCat: 'none', txSearch: '', txAcct: '' }); render(); break;
+    case 'chk-props': payeeProps(d.name); break;
+    case 'chk-later': { let L = []; try { L = JSON.parse(getSetting('chk_later', '[]')); } catch (e) {} L.push(d.key); setSetting('chk_later', JSON.stringify(L.slice(-500))); save('auto'); render(); break; }
     case 'asset-report': assetReport(el.dataset.which || null); break;
     case 'mmex-import': mmexImport(); break;
     case 'mmex-undo': mmexRestore(); break;
@@ -5928,6 +5934,30 @@ function assetReportHtml(only) {
 function assetReport(only) {
   openSheet(`<h2>📊 ${only ? esc(linkLabel(only).split(' › ')[0]) + ': money report' : 'Properties and assets: money report'}</h2>${assetReportHtml(only)}
     <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => { box.onclick = e => { if (e.target.dataset.f === 'cancel') closeSheet(); }; });
+}
+/* 1.57: "To check": everything the app is not sure about, in one place, to work out together.
+   Nothing here changes a balance by itself: a difference you cannot explain is recorded as an error (under Balance corrections),
+   dated at the bank balance it belongs to, so the current balances stay exactly as the bank shows them. */
+function checkItems() {
+  if (BALC.__chk) return BALC.__chk; const H = home(), out = []; let later = []; try { later = JSON.parse(getSetting('chk_later', '[]')); } catch (e) {} const L = new Set(later);
+  for (const a of q('SELECT * FROM accounts').filter(acctOpen)) { const ps = reconPeriods(a).filter(p => p.diff); if (!ps.length) continue; const tot = ps.reduce((x, p) => x + p.diff, 0), c = a.currency || H;
+    out.push({ key: 'rec:' + a.id + ':' + ps[ps.length - 1].check.date, ico: '⚖️', title: `${esc(a.name)}: the balance does not match ${ps.length > 1 ? 'in ' + ps.length + ' periods' : 'on ' + fmtDate(ps[0].check.date)}`,
+      sub: `${tot > 0 ? 'Missing money in' : 'Missing money out'}: ${money(Math.abs(tot), c)}. Perhaps a transaction is missing, doubled or has the wrong amount.`,
+      btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at it</button><button class="btn light small" data-act="chk-recon" data-id="${a.id}">Record as an error</button>` }); }
+  const dp = dupPairs(); if (dp.length) out.push({ key: 'dup:' + dp.length, ico: '👯', title: `${dp.length} possible duplicate${dp.length > 1 ? 's' : ''}`, sub: 'Same account, same amount, a few days apart.', btns: '<button class="btn light small" data-act="find-dups">Look at them</button>' });
+  const nc = q("SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer'")[0].n;
+  if (nc) out.push({ key: 'nocat:' + nc, ico: '🏷️', title: `${nc} transaction${nc > 1 ? 's' : ''} without a category`, sub: 'They count as spending or income, but not under any heading.', btns: '<button class="btn light small" data-act="chk-nocat">Show them</button><button class="btn light small" data-go="tidy">Tidy up</button>' });
+  for (const r of q("SELECT payee, SUM(link LIKE 'property:%') pl, SUM(link IS NULL OR link='') nl, COUNT(DISTINCT CASE WHEN link LIKE 'property:%' THEN link END) np FROM transactions WHERE payee<>'' AND kind<>'transfer' GROUP BY payee HAVING pl>0 AND nl>0"))
+    out.push({ key: 'props:' + r.payee + ':' + r.nl, ico: '🏠', title: `${esc(r.payee)}: ${r.nl} payment${r.nl > 1 ? 's' : ''} not linked to a property`, sub: `${r.pl} other${r.pl > 1 ? 's are' : ' is'} linked${r.np > 1 ? ' to ' + r.np + ' properties' : ''}. Which property are these for?`, btns: `<button class="btn light small" data-act="chk-props" data-name="${esc(r.payee)}">Choose</button>` });
+  BALC.__chk = { all: out, open: out.filter(x => !L.has(x.key)), later: out.filter(x => L.has(x.key)) }; return BALC.__chk;
+}
+function checkCard() { const n = checkItems().open.length; return n ? `<button class="chkcta" data-act="check"><span class="ck1">🔔</span><span><b>${n} thing${n > 1 ? 's' : ''} to check</b><small>The app is not sure about these: have a look when you can.</small></span><span class="pc-go">›</span></button>` : ''; }
+function renderCheck() {
+  setTitle('To check', true); const C = checkItems();
+  const row = (x, later) => `<div class="card chkit"><div class="chkh"><span class="ck1">${x.ico}</span><div><b>${x.title}</b><div class="sub">${x.sub}</div></div></div><div class="btns">${x.btns}${later ? '' : `<button class="btn light small" data-act="chk-later" data-key="${esc(x.key)}">Later</button>`}</div></div>`;
+  view().innerHTML = `<p class="sub" style="padding:0 4px">What the app is not sure about. Nothing here changes your balances by itself. A difference you cannot explain can be recorded as an error: it goes under “Balance corrections”, dated at the bank balance it belongs to, so today's balances stay as the bank shows them.</p>`
+    + (C.open.length ? C.open.map(x => row(x)).join('') : '<div class="card empty">Nothing to check ✓</div>')
+    + (C.later.length ? `<details class="fold"><summary><h2>Put aside for later (${C.later.length})</h2></summary>${C.later.map(x => row(x, true)).join('')}</details>` : '');
 }
 /* ---- this month, at a glance (like MMEX) ---- */
 /* 1.24: what "This month" is made of, line by line, next to the Cash flow figures */
