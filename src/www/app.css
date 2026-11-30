@@ -987,3 +987,14 @@ main#view > .subnav + .balbar, main#view > .card + .balbar { margin-top: 0; }
 .balbar.mini { padding-top: 8px; padding-bottom: 6px; }
 .balbar.mini .balchip { flex-direction: row; align-items: baseline; gap: 6px; min-width: 0; padding: 4px 10px; border-radius: 999px; box-shadow: none; }
 .balbar.mini .balchip .bn { font-size: .78rem; max-width: 110px; } .balbar.mini .balchip b { font-size: .88rem; } .balbar.mini .balchip .bl { display: none; }
+/* 1.56: overdue: a soft amber, noticeable without alarm */
+.txn.od { background: color-mix(in srgb, #e0a100 9%, var(--card)); border-left-color: #d89a00 !important; }
+.txn.od .txn-date, .txn.od .warn-t { color: color-mix(in srgb, #b07a00 85%, var(--ink)); font-weight: 700; }
+:root[data-mode="dark"] .txn.od { background: color-mix(in srgb, #e0a100 13%, var(--card)); }
+:root[data-mode="dark"] .txn.od .txn-date, :root[data-mode="dark"] .txn.od .warn-t { color: #f0c048; }
+/* 1.56: bottom menu: centred, comfortable spacing on wide screens */
+@media (min-width: 760px) { nav#tabs { justify-content: center; gap: 6px; } nav#tabs > button { flex: 0 1 120px; max-width: 120px; } }
+/* 1.56: tidy up */
+.tidyrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.tidyrow:last-child { border-bottom: 0; } .tidyrow > div { min-width: 0; flex: 1; } .tidyrow .btn { flex: none; }
+.tidyrow.tprop select { margin-top: 6px; width: 100%; max-width: 420px; }

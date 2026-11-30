@@ -1,9 +1,9 @@
-/* KJT Finance 1.55 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.56 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.55';
+const APP_VERSION = '1.56';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -549,9 +549,11 @@ function propertyStats(p) {
   for (const it of items) if (it.start_date) y0 = Math.min(y0, +it.start_date.slice(0, 4));
   /* what you paid or received through your accounts for this property. The property's figures are for the whole
      property and get multiplied by your share, so your own payments are divided by it first. */
-  const lk = {}, lkK = {}, kFirst = {};   /* 1.39: a payment linked to the property and to one of its costs ("Condo › Condo fees") */
+  const lk = {}, lkK = {}, kFirst = {}, lkR = {};   /* 1.56: rent received through your accounts (property:ID:rent) */   /* 1.39: a payment linked to the property and to one of its costs ("Condo › Condo fees") */
   for (const t of q("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE (t.link=? OR t.link LIKE ?) AND t.kind<>'transfer' AND (t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE kind='save'))", ['property:' + p.id, 'property:' + p.id + ':%'])) {
     const v = (conv(t.amount, t.acur || home(), p.currency || home()) || 0) / (share || 1), key = t.date.slice(0, 7), kind = t.link.split(':')[2];
+    if (p.purchase_date && t.date < p.purchase_date) continue;   /* 1.56: nothing before you bought it belongs to it */
+    if (kind === 'rent') { lkR[key] = (lkR[key] || 0) + (t.kind === 'in' ? v : -v); y0 = Math.min(y0, +t.date.slice(0, 4)); continue; }
     if (kind && PITEMS[kind]) { const o = (lkK[kind] = lkK[kind] || {}); o[key] = (o[key] || 0) + (t.kind === 'in' ? -v : v) * (PITEMS[kind][1] === 'income' ? -1 : 1); if (!kFirst[kind] || key < kFirst[kind]) kFirst[kind] = key; }
     else (lk[key] = lk[key] || { in: 0, out: 0 })[t.kind === 'in' ? 'in' : 'out'] += v;
     y0 = Math.min(y0, +t.date.slice(0, 4));
@@ -560,6 +562,7 @@ function propertyStats(p) {
   for (let y = y0; y <= nowY; y++) {
     const months = MONTHS.map((_, m) => { const f = monthFlow(p, periods, items, y, m), L = lk[`${y}-${String(m + 1).padStart(2, '0')}`];
       if (L) { f.costs += L.out; f.income += L.in; if (L.out) f.byKind.linked_out = L.out; if (L.in) f.byKind.linked_in = L.in; f.net = f.rent + f.income - f.costs; }
+      const R = lkR[`${y}-${String(m + 1).padStart(2, '0')}`]; if (R != null) { f.rentPlan = f.rent; f.rent = R; f.rentActual = true; f.net = f.rent + f.income - f.costs; }   /* 1.56: rent actually received replaces the planned rent */
       return f; });
     const pa = planActual(months, y, lkK, kFirst, items);
     const done = months.filter(f => !f.future);
@@ -989,6 +992,7 @@ function render() {
   else if (state.tab === 'stewardship') renderStewardship();
   else if (state.tab === 'play') renderPlay();
   else if (state.tab === 'sources') renderSources();
+  else if (state.tab === 'tidy') renderTidy();
   else renderMore();
   const inDetail = state.propertyId && state.tab === 'property' || state.accountId && state.tab === 'accounts' || state.assetId && state.tab === 'assets' || state.loanId && state.tab === 'loans' || state.invId && state.tab === 'invest';
   if (isAsset(state.tab) && !inDetail) {
@@ -2509,12 +2513,14 @@ function goBack() {
   if (state.tab === 'invest' && state.invId) { state.invId = null; render(); return true; }
   if (state.tab === 'play') { state.tab = 'invest'; render(); return true; }
   if (state.tab === 'sources') { state.tab = 'more'; render(); return true; }
+  if (state.tab === 'tidy') { state.tab = 'money'; render(); return true; }
   if (state.tab !== 'overview') { navRoot(); state.tab = 'overview'; render(); return true; }
   return false;
 }
 window.__onBack = () => goBack();
 window.addEventListener('resize', () => { for (const [id, k] of [['heroS', 'hpage'], ['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
+  { const td = e.target.closest('[data-tidy]'); if (td) { const [a, x] = td.dataset.tidy.split('|'); tidyDo(a, x); return; } }
   { const gy = e.target.closest('[data-gy]'); if (gy) { state.gYear = gy.dataset.gy; render(); return; } }
   if (e.target.closest('[data-balfold]')) { const F = folded(); if (F.has('tx:balbar')) F.delete('tx:balbar'); else F.add('tx:balbar'); setSetting('folded', JSON.stringify(Array.from(F))); save('auto'); const st = view().scrollTop; render(); view().scrollTop = st; return; }
   { const bc = e.target.closest('[data-balacct]'); if (bc) { state.txAcct = String(state.txAcct) === bc.dataset.balacct ? '' : bc.dataset.balacct; render(); return; } }
@@ -2795,7 +2801,8 @@ async function unlockLoop(opening) {
     if (v == null) continue;
     if (wrongCount >= 5) { msg = 'Too many tries: wait 30 seconds'; await new Promise(r => setTimeout(r, 30000)); wrongCount = 3; }
     const ok = opening ? await decryptWith(opening, v) : (await checkPasscode(v) ? true : null);
-    if (ok) { wrongCount = 0; hideLock(); return ok; }
+    if (ok) { wrongCount = 0; hideLock(); if (PREFS.pinLength !== v.length) { PREFS.pinLength = v.length; savePrefs(); }   /* 1.56: this device now opens as soon as the last digit is typed */
+      return ok; }
     wrongCount++; msg = 'Wrong passcode';
   }
 }
@@ -3114,11 +3121,11 @@ function remindersCard() {
   const cardRows = cards.map(([a, e]) => `<div class="txn cost" data-acct="${a.id}"><div class="txn-top"><span class="txn-date warn-t">${e.gone ? 'expired · ' : 'expires · '}${e.label}</span><span class="txn-desc">${esc(a.name)}</span></div>
       <div class="txn-body"><div class="sub">${e.gone ? 'This card has expired. ' : `In ${e.days} day${e.days === 1 ? '' : 's'}. `}Activate the new card, update payments that use it, then change the date here.</div></div></div>`).join('');
   const loanRows = ls.map(l => { const s = loanStats(l); if (s.owed <= 0.005) return ''; const late = l.due_date < now;
-    return `<div class="txn ${late ? 'cost' : 'inc'}" data-go="loans" data-loanid="${l.id}"><div class="txn-top"><span class="txn-date${late ? ' warn-t' : ''}">${late ? 'overdue · ' : ''}${fmtDate(l.due_date)}</span><span class="txn-desc">${esc(l.person)} repays you</span></div>
+    return `<div class="txn ${late ? 'cost od' : 'inc'}" data-go="loans" data-loanid="${l.id}"><div class="txn-top"><span class="txn-date${late ? ' warn-t' : ''}">${late ? 'overdue · ' : ''}${fmtDate(l.due_date)}</span><span class="txn-desc">${esc(l.person)} repays you</span></div>
       <div class="txn-body"><div class="sub">loan of ${money(l.amount, l.currency || home(), { dec: 0 })}</div><div class="r"><div class="strongv">${money(s.owed, l.currency || home())}</div></div></div></div>`; }).join('');
   return `<h2 class="sect" data-ftot="${rs.length + ls.length + cards.length + mats.length} coming">Coming up <span class="sub">next 14 days</span></h2><div class="card"><div class="txns" style="margin-top:0">` + cardRows + matRows + loanRows + rs.map(r => {
     const a = q('SELECT * FROM accounts WHERE id=?', [r.account_id])[0], c = (a && a.currency) || home(), due = r.next_date <= now;
-    return `<div class="txn tap ${r.kind === 'in' ? 'inc' : 'cost'}" data-rec="${r.id}"><div class="txn-top"><span class="txn-date${due ? ' warn-t' : ''}">${due ? (r.next_date < now ? 'overdue · ' : 'today · ') : ''}${fmtDate(r.next_date)}</span><span class="txn-desc">${esc(r.payee || cats().label(r.category_id))}</span></div>
+    return `<div class="txn tap ${r.kind === 'in' ? 'inc' : 'cost'}${due && r.next_date < now ? ' od' : ''}" data-rec="${r.id}"><div class="txn-top"><span class="txn-date${due ? ' warn-t' : ''}">${due ? (r.next_date < now ? 'overdue · ' : 'today · ') : ''}${fmtDate(r.next_date)}</span><span class="txn-desc">${esc(r.payee || cats().label(r.category_id))}</span></div>
       <div class="txn-body"><div class="sub">${esc(FREQS[r.freq] || '')} · ${esc(a ? a.name : '')}${r.auto ? ' · added by itself' : ''}</div><div class="r"><div class="strongv">${r.kind === 'in' ? '+' : '−'}${money(r.amount, c)}</div></div></div>
       ${!r.auto && due ? `<div class="btns" style="margin-top:6px"><button class="btn" data-remdo="${r.id}">Add it</button><button class="btn light" data-remskip="${r.id}">Skip this time</button></div>` : ''}</div>`; }).join('') + `</div></div>`;
 }
@@ -3276,13 +3283,14 @@ function txRow(t, A, withDate) {
 function linkOptions(sel) {
   const o = [`<option value="">Not linked</option>`];
   const ps = q('SELECT id, name FROM properties ORDER BY name'), ms = q('SELECT id, description, metal FROM metal_holdings ORDER BY description'), os = q('SELECT id, name FROM other_assets ORDER BY name');
-  for (const p of ps) o.push(`<optgroup label="${esc(p.name)}"><option value="property:${p.id}"${sel === 'property:' + p.id ? ' selected' : ''}>${esc(p.name)}: general</option>${Object.entries(PITEMS).map(([k, [l]]) => `<option value="property:${p.id}:${k}"${sel === `property:${p.id}:${k}` ? ' selected' : ''}>${esc(p.name)} › ${esc(l)}</option>`).join('')}</optgroup>`);   /* 1.39: and what it is for */
+  for (const p of ps) o.push(`<optgroup label="${esc(p.name)}"><option value="property:${p.id}"${sel === 'property:' + p.id ? ' selected' : ''}>${esc(p.name)}: general</option><option value="property:${p.id}:rent"${sel === 'property:' + p.id + ':rent' ? ' selected' : ''}>${esc(p.name)}: rent received</option>${Object.entries(PITEMS).map(([k, [l]]) => `<option value="property:${p.id}:${k}"${sel === `property:${p.id}:${k}` ? ' selected' : ''}>${esc(p.name)} › ${esc(l)}</option>`).join('')}</optgroup>`);   /* 1.39: and what it is for */
   if (ms.length) o.push(`<optgroup label="Precious metals">${ms.map(m => `<option value="metal:${m.id}"${sel === 'metal:' + m.id ? ' selected' : ''}>${esc(m.description || METAL[m.metal].name)}</option>`).join('')}</optgroup>`);
   if (os.length) o.push(`<optgroup label="Other assets">${os.map(x => `<option value="asset:${x.id}"${sel === 'asset:' + x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`);
   return o.join('');
 }
 function linkLabel(link) {
   const [k, id, sub] = String(link).split(':');
+  if (k === 'property' && sub === 'rent') { const r0 = q('SELECT name n FROM properties WHERE id=?', [+id])[0]; return (r0 ? r0.n : 'property') + ' › Rent received'; }
   if (k === 'property' && sub && PITEMS[sub]) { const r0 = q('SELECT name n FROM properties WHERE id=?', [+id])[0]; return (r0 ? r0.n : 'property') + ' › ' + PITEMS[sub][0]; }
   const r = k === 'property' ? q('SELECT name n FROM properties WHERE id=?', [+id])[0] : k === 'metal' ? q('SELECT description n FROM metal_holdings WHERE id=?', [+id])[0] : q('SELECT name n FROM other_assets WHERE id=?', [+id])[0];
   return r ? r.n || 'linked' : 'linked';
@@ -3349,6 +3357,9 @@ function txForm(id, copyOf, preset) {
       if (!(amt > 0)) return bad('Enter the amount.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
       if (kind === 'transfer' && d.to_account_id === d.account_id) return bad('Choose two different accounts.');
+      { const [lk0, lid] = String(d.link || '').split(':'), tb = { property: 'properties', asset: 'other_assets', metal: 'metal_holdings' }[lk0];   /* 1.56: not before it was bought */
+        const pd = tb && lid ? (q(`SELECT purchase_date d FROM ${tb} WHERE id=?`, [+lid])[0] || {}).d : null;
+        if (pd && d.date < pd) return bad(`This is dated ${fmtDate(d.date)}, before you bought ${linkLabel(d.link).split(' › ')[0]} (${fmtDate(pd)}): it cannot belong to it. Change the date or the link.`); }
       const vals = [+d.account_id, d.date, kind, amt, kind === 'transfer' ? null : (+d.category_id || null), kind === 'transfer' ? (t.payee || null) : (d.payee || '').trim(), (d.note || '').trim(), kind === 'transfer' ? +d.to_account_id : null, d.link || null];
       /* remember this payee for next time: its category, or (an ATM withdrawal made into a transfer) the account it goes to */
       if (vals[5]) { if (kind === 'transfer') { if (t.kind !== 'transfer' && t.payee) learnRule(t.payee, null, vals[7]); } else if (vals[4] && vals[4] !== t.category_id) learnRule(vals[5], vals[4], null); }
@@ -3428,7 +3439,7 @@ function categoriesHtml() {
       <div class="btns"><button class="btn light" data-addcat="${kind}">+ ${title.replace(/s$/, '')} category</button></div></div>`; };
   return `<div class="card"><label class="f" style="margin:0"><span>Sort</span><select id="c-sort">${[['own', 'Your order'], ['name', 'Name A–Z'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>` +
 block('out', 'Expenses') + block('in', 'Income') + block('save', 'Savings & investments') +
-    `<div class="btns" style="padding:0 2px"><button class="btn light" data-act="cat-merge-many">Merge several categories…</button><button class="btn light" data-act="cat-clean">Remove categories nothing uses</button></div>` + rulesHtml() +
+    `<div class="btns" style="padding:0 2px"><button class="btn" data-go="tidy">🧹 Tidy up</button><button class="btn light" data-act="cat-merge-many">Merge several categories…</button><button class="btn light" data-act="cat-clean">Remove categories nothing uses</button></div>` + rulesHtml() +
     `<p class="sub" style="padding:0 6px">Tap a name to rename, merge or move it. Subcategories go one level deep only, to keep things simple. Savings & investments (like buying metals) are not counted as spending.</p>`;
 }
 function rulesHtml() {
@@ -3455,7 +3466,7 @@ function ruleForm(id) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'delete') { run('DELETE FROM payee_rules WHERE id=?', [id]); save(); closeSheet(); render(); return; }
-      const d = formData(box), pat = normPayee(d.pattern);
+      const d = formData(box), pat = /^\s*=/.test(d.pattern) ? "=" + exactKey(d.pattern) : normPayee(d.pattern);   /* 1.56: "=" keeps the exact name with its numbers */
       if (!pat) return bad('Type a word from the description.');
       const cat = d.what === 'cat' ? +d.category_id || null : null, acc = d.what === 'acct' ? +d.to_account_id || null : null;
       const nm = (d.name || '').trim() || null;
@@ -3786,7 +3797,7 @@ function renderLoans() {
   const H = home(), ls = q('SELECT * FROM loans ORDER BY closed, COALESCE(due_date, "9999"), person');
   let h = missingWarn(), open = 0, n = 0;
   const rows = ls.map(l => { const s = loanStats(l), c = l.currency || H; if (!l.closed) { open += conv(s.owed, c, H) || 0; n++; }
-    return `<div class="txn${l.closed ? ' off' : s.overdue ? ' cost' : ' inc'}${l.color ? ' icol' : ''}" data-loan="${l.id}"${l.color ? ` style="--ic:${l.color}"` : ''}><div class="txn-top"><span class="txn-date${s.overdue ? ' warn-t' : ''}">${l.written_off ? 'written off ' + fmtDate(l.written_off) : l.closed ? 'repaid' : l.due_date ? (s.overdue ? 'overdue since ' : 'due ') + fmtDate(l.due_date) : 'lent ' + fmtDate(l.date)}</span><span class="txn-desc">${esc(l.person)}</span></div>
+    return `<div class="txn${l.closed ? ' off' : s.overdue ? ' cost od' : ' inc'}${l.color ? ' icol' : ''}" data-loan="${l.id}"${l.color ? ` style="--ic:${l.color}"` : ''}><div class="txn-top"><span class="txn-date${s.overdue ? ' warn-t' : ''}">${l.written_off ? 'written off ' + fmtDate(l.written_off) : l.closed ? 'repaid' : l.due_date ? (s.overdue ? 'overdue since ' : 'due ') + fmtDate(l.due_date) : 'lent ' + fmtDate(l.date)}</span><span class="txn-desc">${esc(l.person)}</span></div>
       <div class="txn-body"><div class="sub">lent ${money(l.amount, c, { dec: 0 })}${l.rate ? ' · ' + l.rate + '% a year' : ''}${l.profit ? ' · profit ' + money(l.profit, c) : ''}${s.repaid ? ' · repaid ' + money(s.repaid, c, { dec: 0 }) : ''}</div>
       <div class="r">${s.off ? `<div class="strongv down">−${money(s.lost, c)}</div><div class="sub">written off</div>` : `<div class="strongv">${money(s.owed, c)}</div><div class="sub">still owed</div>`}</div></div>${limitBar(s.paidPct).replace('limitbar', 'limitbar paid')}</div>`; });
   { /* 1.30: summary */
@@ -4017,6 +4028,7 @@ function csvToTxs(rows, map) {
 }
 /* ---- matching and guessing ---- */
 const normPayee = s => String(s || '').toLowerCase().replace(/[#*]\s*\d+|\d{3,}|\s+/g, ' ').replace(/[^a-z& ]/g, '').trim();
+const exactKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');   /* 1.56: the name with its numbers, without spaces or dashes: "Maple 1 - 112" = "Maple 1-112" ≠ "Maple 1-314" */
 const firstWord = s => (normPayee(s).split(' ').find(w => w.length >= 4) || '');
 function payeeMemory() {   /* the category you chose most recently for each payee (or, failing that, its first word: "METRO #456" like "METRO #123") */
   const full = {}, first = {};
@@ -4094,7 +4106,7 @@ function prepareImport(parsed, accountId, opts) {
       if (pair) pairUsed.add(pair.id);
     }
     const xc = transferCat(), likely = !!pair && (xlike(x) || xlike(pair) || (xc && (pair.category_id === xc || cat === xc)) || !pair.category_id);
-    const lr = transferTo ? null : [x.payee, nr ? x.memo : null].filter(Boolean).map(normPayee).map(n0 => rules.find(r0 => r0.link && (n0 === r0.pattern || (r0.pattern.length >= 4 && n0.includes(r0.pattern))))).find(Boolean);   /* 1.39: a remembered link (a property's condo fees, its taxes…) */
+    const lr = transferTo ? null : [x.payee, nr ? x.memo : null].filter(Boolean).map(raw => { const n0 = normPayee(raw); return rules.find(r0 => r0.link && (r0.pattern[0] === '=' ? exactKey(raw) === r0.pattern.slice(1) : (n0 === r0.pattern || (r0.pattern.length >= 4 && n0.includes(r0.pattern))))); }).find(Boolean);   /* 1.56: "=" rules match the exact name, numbers included (unit 112 is not unit 314) */   /* 1.39: a remembered link (a property's condo fees, its taxes…) */
     rows.push(Object.assign({}, x, { iid, dup, kind: transferTo ? 'transfer' : kind, cat: transferTo ? null : cat, transferTo, pair, linkPair: likely, xlike: !pair && !transferTo && xlike(x), link: lr ? lr.link : null }));
   }
   return { rows, account: a };
@@ -4398,6 +4410,75 @@ function mergeCat(id, into) {   /* everything in one category (and its subcatego
     run('DELETE FROM categories WHERE id=?', [id]); db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   clearCats();
+}
+/* ---- 1.56: Tidy up: one page that finds what makes the reports hard to read, and fixes it in a tap.
+   Categories first (they make the reports), then payees, then money that belongs to a property. ---- */
+function tidyFinds() {
+  const C = cats(), out = {};
+  /* categories with the same name (in different places, or written with different capitals) */
+  const byName = {}; for (const c of C.rows) { const k = c.name.trim().toLowerCase().replace(/\s+/g, ' ').replace(/&/g, 'and'); (byName[k + '|' + c.kind] = byName[k + '|' + c.kind] || []).push(c); }
+  out.sameCats = Object.values(byName).filter(g => g.length > 1).map(g => g.map(c => Object.assign({ n: catUse(c.id).n }, c)).sort((a, b) => b.n - a.n));
+  /* categories nothing uses */
+  const used = new Set([...q('SELECT DISTINCT category_id c FROM transactions WHERE category_id IS NOT NULL'), ...q('SELECT DISTINCT category_id c FROM recurring WHERE category_id IS NOT NULL'), ...q('SELECT DISTINCT category_id c FROM payee_rules WHERE category_id IS NOT NULL')].map(r => r.c));
+  const live = id => used.has(id) || C.rows.some(c => c.parent_id === id && live(c.id));
+  const keepNames = /^(giving|church & giving|balance corrections?|transfers?)$/i;
+  out.unused = C.rows.filter(c => !live(c.id) && !keepNames.test(c.name) && !(c.parent_id && keepNames.test((C.byId[c.parent_id] || {}).name || '')));
+  /* categories used only once or twice */
+  out.rare = C.rows.filter(c => used.has(c.id) && !C.rows.some(x => x.parent_id === c.id)).map(c => Object.assign({ n: catUse(c.id).n }, c)).filter(c => c.n > 0 && c.n <= 2);
+  /* payees written differently */
+  { const g = {}; for (const r of payeeList()) { const k = exactKey(r.payee); if (k.length < 2) continue; (g[k] = g[k] || []).push(r); } out.samePayees = Object.values(g).filter(x => x.length > 1).sort((a, b) => b.length - a.length); }   /* only the same letters and numbers: safe to merge */
+  /* payees filed under several categories */
+  out.mixed = q(`SELECT payee, COUNT(DISTINCT category_id) k, COUNT(*) n FROM transactions WHERE kind<>'transfer' AND payee IS NOT NULL AND payee<>'' AND category_id IS NOT NULL GROUP BY payee HAVING k>1 ORDER BY n DESC LIMIT 40`)
+    .map(r => Object.assign(r, { cats: q('SELECT category_id c, COUNT(*) n FROM transactions WHERE payee=? AND category_id IS NOT NULL GROUP BY category_id ORDER BY n DESC', [r.payee]) }));
+  /* money that looks like it belongs to a property but is not linked to it */
+  out.prop = [];
+  const props = q('SELECT id, name, purchase_date FROM properties'); if (props.length) {
+    const toks = s => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w && (w.length >= 3 || /^\d+$/.test(w)));
+    for (const r of q(`SELECT payee, kind, COUNT(*) n, MIN(date) d0 FROM transactions WHERE kind IN ('in','out') AND payee IS NOT NULL AND payee<>'' AND (link IS NULL OR link='') GROUP BY payee, kind ORDER BY n DESC`)) {
+      const pt = new Set(toks(r.payee)); let best = null, bs = 0;
+      for (const p of props) { const w = toks(p.name), hit = w.filter(x => pt.has(x)).length, nums = w.filter(x => /^\d+$/.test(x));
+        if (!hit || nums.some(x => !pt.has(x)) || hit < Math.min(2, w.length)) continue;   /* every number in the property's name must be there: unit 112 is not unit 314 */
+        if (hit > bs) { best = p; bs = hit; } }
+      if (best) { const n2 = q("SELECT COUNT(*) n FROM transactions WHERE payee=? AND kind=? AND (link IS NULL OR link='') AND date>=?", [r.payee, r.kind, best.purchase_date || '0000'])[0].n; if (!n2) best = null; else r.n = n2; }   /* what came before you bought it is left alone */
+      if (best) out.prop.push(Object.assign(r, { prop: best, sug: r.kind === 'in' ? 'property:' + best.id + ':rent' : 'property:' + best.id + ':' + (/condo|syndic|copro/i.test(r.payee) ? 'condo_fees' : /tax|taxe/i.test(r.payee) ? 'municipal_tax' : /manag|gestion/i.test(r.payee) ? 'management' : 'other_cost') }));
+    }
+  }
+  return out;
+}
+function renderTidy() {
+  setTitle('Tidy up', true); const C = cats(), F = tidyFinds(), H = home();
+  const sec = (title, n, body, intro) => `<h2 class="sect">${title} <span class="sub">${n ? n : '✓'}</span></h2><div class="card">${intro ? `<p class="sub" style="margin-top:0">${intro}</p>` : ''}${n ? body : '<p class="up" style="margin:0">✓ Nothing to tidy here.</p>'}</div>`;
+  let h = `<div class="card note"><b>Clean names make clear reports.</b> Reports add up by <b>category</b>, so categories come first. Then payees (who you paid), then the money that belongs to a property. Every fix here can be undone with ↶.</div>`;
+  h += sec('Categories with the same name', F.sameCats.length, F.sameCats.map((g, i) => `<div class="tidyrow"><div><b>${esc(g[0].name)}</b><div class="sub">${g.map(c => esc(C.label(c.id)) + ' (' + c.n + ')').join(' · ')}</div></div>
+    <button class="btn small" data-tidy="samecat|${i}">Merge into ${esc(C.label(g[0].id))}</button></div>`).join(''), 'The same category kept in two places splits your reports in two.');
+  h += sec('Payees written differently', F.samePayees.length, F.samePayees.slice(0, 40).map((g, i) => `<div class="tidyrow"><div><b>${esc(g.slice().sort((a, b) => b.n - a.n)[0].payee)}</b><div class="sub">${g.map(r => esc(r.payee) + ' (' + r.n + ')').join(' · ')}</div></div>
+    <button class="btn small" data-tidy="samepay|${i}">Merge…</button></div>`).join(''), 'The same name with different spaces, dashes or capitals, for example "Maple 1 - 112" and "Maple 1-112". Numbers must match, so different units are never mixed. Shops with branch numbers can be merged on the Payees page.');
+  h += sec('Payees in more than one category', F.mixed.length, F.mixed.map((r, i) => `<div class="tidyrow"><div><b>${esc(r.payee)}</b><div class="sub">${r.cats.map(c => esc(C.label(c.c)) + ' (' + c.n + ')').join(' · ')}</div></div>
+    <button class="btn small light" data-tidy="mixed|${i}">All in ${esc(C.label(r.cats[0].c))}</button></div>`).join(''), 'Sometimes right (a shop where you buy food and tools), often a slip. One tap files them all under the category used most.');
+  h += sec('Money for a property, not linked to it', F.prop.length, F.prop.map((r, i) => `<div class="tidyrow tprop"><div><b>${esc(r.payee)}</b> <span class="sub">${r.n} ${r.kind === 'in' ? 'received' : 'paid'}</span>
+      <select data-tlink="${i}">${linkOptions(r.sug)}</select></div><button class="btn small" data-tidy="prop|${i}">Link</button></div>`).join(''),
+    'Rent from tenants and costs like condo fees come through your accounts. Linked to the property, they show on its page and in its yearly return, and they replace the rent and costs you planned there for those months, so nothing is counted twice. Payments dated before you bought the property are never linked. The payee is remembered, so new ones link by themselves.');
+  h += sec('Categories nothing uses', F.unused.length, `<div class="sub" style="margin-bottom:8px">${F.unused.map(c => esc(C.label(c.id))).join(' · ')}</div><button class="btn small light" data-tidy="unused|0">Remove these ${F.unused.length}</button>`, 'No transaction, repeat or payee uses them.');
+  h += sec('Categories used once or twice', F.rare.length, F.rare.map(c => `<div class="tidyrow"><div><b>${esc(C.label(c.id))}</b> <span class="sub">${c.n}</span></div><button class="btn small light" data-tidy="rare|${c.id}">Move into…</button></div>`).join(''), 'Often better inside a bigger category.');
+  view().innerHTML = h; TIDY = F;
+}
+let TIDY = null;
+async function tidyDo(act, arg) {
+  const F = TIDY || tidyFinds(), C = cats();
+  if (act === 'samecat') { const g = F.sameCats[+arg]; if (!g) return; for (const c of g.slice(1)) if (cats().byId[c.id]) mergeCat(c.id, g[0].id); clearCats(); save(); toast('Merged'); return render(); }
+  if (act === 'samepay') { const g = F.samePayees[+arg]; if (g) payeeMergeForm(g.map(r => r.payee)); return; }
+  if (act === 'mixed') { const r = F.mixed[+arg]; if (!r) return; const cat = r.cats[0].c; run("UPDATE transactions SET category_id=? WHERE payee=? AND kind<>'transfer'", [cat, r.payee]); learnRule(r.payee, cat, null); save(); toast('Filed under ' + C.label(cat)); return render(); }
+  if (act === 'prop') { const r = F.prop[+arg], sel = view().querySelector(`[data-tlink="${arg}"]`), link = sel && sel.value; if (!r || !link) return bad('Choose what it is.');
+    const [k, pid] = link.split(':'), pd = k === 'property' ? (q('SELECT purchase_date d FROM properties WHERE id=?', [+pid])[0] || {}).d : null;
+    run(`UPDATE transactions SET link=? WHERE payee=? AND kind=? AND (link IS NULL OR link='')${pd ? ' AND date>=?' : ''}`, [link, r.payee, r.kind].concat(pd ? [pd] : []));
+    const pat = '=' + exactKey(r.payee), ex = q('SELECT id FROM payee_rules WHERE pattern=?', [pat])[0];
+    if (ex) run('UPDATE payee_rules SET link=? WHERE id=?', [link, ex.id]); else run('INSERT INTO payee_rules(pattern,link,created) VALUES(?,?,?)', [pat, link, Date.now()]);
+    save(); toast('Linked to ' + linkLabel(link)); return render(); }
+  if (act === 'unused') { if (!await ask(`Remove ${F.unused.length} categories nothing uses?`, 'Remove')) return; db.exec('BEGIN'); for (const c of F.unused.filter(c => c.parent_id)) run('DELETE FROM categories WHERE id=?', [c.id]); for (const c of F.unused.filter(c => !c.parent_id)) if (!q('SELECT 1 FROM categories WHERE parent_id=?', [c.id]).length) run('DELETE FROM categories WHERE id=?', [c.id]); db.exec('COMMIT'); clearCats(); save(); toast('Removed'); return render(); }
+  if (act === 'rare') { const id = +arg; openSheet(`<h2>Move ${esc(C.label(id))}</h2><p class="sub">Its transactions, repeats and remembered payees move into the category you choose, and it is removed.</p>
+      <label class="f"><span>Into</span><select name="into">${catOptions((C.byId[id] || {}).kind || 'any', null)}</select></label><div class="btns"><button class="btn" data-f="go">Move</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+      box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); const into = +formData(box).into; if (!into || into === id) return bad('Choose another category.');
+        mergeCat(id, into); clearCats(); save(); closeSheet(); toast('Moved'); render(); }; }); }
 }
 function catMergeMany() {
   const C = cats(), rows = C.rows.slice().sort((a, b) => C.label(a.id).localeCompare(C.label(b.id)));
@@ -5520,6 +5601,7 @@ function payeesHtml() {
   rows.sort(srt === 'n' ? (a, b) => b.n - a.n : srt === 'amt' ? (a, b) => (b.outv + b.inv) - (a.outv + a.inv) : srt === 'last' ? (a, b) => (b.last < a.last ? -1 : 1) : (a, b) => a.payee.localeCompare(b.payee, 'en', { sensitivity: 'base' }));
   const sel = state.psel || new Set();
   let h = `<h2 class="sect">Payees <span class="sub">who you pay and who pays you</span></h2><div class="card">
+    <div class="btns" style="margin-top:0"><button class="btn" data-go="tidy">🧹 Tidy up categories and payees</button></div>
     <div class="f2"><label class="f"><span>Sort</span><select id="p-sort">${[['name', 'Name A–Z'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Search</span><input id="p-search" value="${esc(state.psearch || '')}" autocomplete="off" placeholder="name…"></label></div>
     <div class="btns"><button class="btn light" data-act="p-similar">Find similar payees</button>${rows.length && rows.length <= 300 && srch ? `<button class="btn light" data-act="p-tickall">Tick all ${rows.length} shown</button>` : ''}</div>
