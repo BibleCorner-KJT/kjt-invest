@@ -1,9 +1,9 @@
-/* KJT Finance 1.59 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.60 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.59';
+const APP_VERSION = '1.60';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2198,8 +2198,10 @@ function renderMore() {
     <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button></div>
     <p class="sub" style="margin-top:4px">Import asks first: merge the file into your data, or replace everything with it.</p>
     <h3 class="ieh">From MMEX (Money Manager Ex)</h3><p class="sub">Brings your accounts, categories, payees, every transaction (cash too), scheduled bills and assets from an MMEX database (.mmb). Import the same file again later and only what is new is added.</p>
-    <div class="btns"><button class="btn" data-act="mmex-import">Import MMEX file</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the MMEX import</button>' : ''}</div>
-    <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF or CSV), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
+    <div class="btns"><button class="btn" data-act="mmex-import">Import MMEX file</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the last import</button>' : ''}</div>
+    <h3 class="ieh">From another money program</h3><p class="sub">GnuCash (.gnucash, XML or SQLite), KMyMoney (.kmy), HomeBank (.xhb) or YNAB (the register CSV, or Budget.yfull of YNAB 4): accounts, categories, payees and every transaction, with the same care as MMEX.</p>
+    <div class="btns"><button class="btn" data-act="app-import">Import from another program</button></div>
+    <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF, CSV, CAMT.053 or MT940), or use a spreadsheet (Excel or LibreOffice), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
     <div class="btns"><button class="btn" data-act="bank-import">Import bank file</button></div>
     ${importsHtml()}
     <h3 class="ieh">Printable report</h3><p class="sub">A clean summary on paper: net worth, every holding, income & expenses, bills coming. Print it, or choose "Save as PDF" (Android) / "Print to File" (Linux) to keep a PDF.</p>
@@ -2657,6 +2659,7 @@ view().addEventListener('click', e => {
     case 'cat-closeall': state.copen = new Set(); render(); break;
     case 'cat-slash': catSlashFix(); break;
     case 'cat-dups': catDupFix(); break;
+    case 'app-import': appImport(); break;
     case 'check': navRoot(); state.tab = 'check'; render(); view().scrollTop = 0; break;
     case 'chk-recon': correctAll(+d.id); break;
     case 'chk-nocat': navRoot(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txCat: 'none', txSearch: '', txAcct: '' }); render(); break;
@@ -4325,15 +4328,21 @@ async function bankImport(accountId) {
   if (!q('SELECT COUNT(*) n FROM accounts')[0].n) return toast('First add the account (Assets › Accounts), then import its bank file.');
   const r = await native('importDb', { title: 'Choose the file from your bank', filter: 'bank' });
   if (!r.b64) { if (r.error) toast('Could not open the file: ' + r.error); return; }
-  const t = bankText(b64ToBytes(r.b64));
+  const bytes = b64ToBytes(r.b64);
+  if (isZip(bytes)) { let rows; try { rows = await sheetRows(bytes); } catch (e) { return bad('Could not read this spreadsheet: ' + e.message); }   /* 1.60: Excel (.xlsx) and LibreOffice (.ods) */
+    if (rows.length < 2) return toast('No rows found in this spreadsheet.'); return csvMapForm(rows.map(r => r.map(x => String(x == null ? '' : x))), accountId, bytes[30] === 0x6d && new TextDecoder().decode(bytes.slice(30, 38)) === 'mimetype' ? 'LibreOffice' : 'Excel'); }
+  const t = bankText(bytes);
   let parsed;
-  if (/<OFX>|OFXHEADER/i.test(t)) { const parts = parseOfxAll(t).filter(p => p.txs.length || p.balance != null); if (parts.length > 1) return multiReview(parts); parsed = parts[0] || parseOfx(t); }
+  if (/camt\.05[234]|<BkToCstmrStmt|<BkToCstmrAcctRpt/i.test(t)) { let parts; try { parts = parseCamt(t); } catch (e) { return bad('Could not read this CAMT file: ' + e.message); }   /* 1.60: CAMT.053 */
+    parts = parts.filter(p => p.txs.length || p.balance != null); if (!parts.length) return toast('No transactions found in this file.'); if (parts.length > 1) return multiReview(parts); parsed = parts[0]; }
+  else if (/^:20:/m.test(t) && /^:61:/m.test(t)) { const parts = parseMt940(t); if (!parts.length) return toast('No transactions found in this file.'); if (parts.length > 1) return multiReview(parts); parsed = parts[0]; }   /* 1.60: MT940 */
+  else if (/<OFX>|OFXHEADER/i.test(t)) { const parts = parseOfxAll(t).filter(p => p.txs.length || p.balance != null); if (parts.length > 1) return multiReview(parts); parsed = parts[0] || parseOfx(t); }
   else if (/^\s*!Type:/i.test(t)) parsed = parseQif(t);
   else { const rows = csvRows(t); if (rows.length < 1) return toast('This file has no transactions in it.'); return csvMapForm(rows, accountId); }
   if (!parsed.txs.length) return toast('No transactions found in this file.');
   importReview(parsed, accountId);
 }
-function csvMapForm(rows, accountId) {
+function csvMapForm(rows, accountId, fmt) {
   const g0 = guessCsv(rows), sig = 'csvmap:' + (g0.hasHeader ? rows[0].join('|').toLowerCase() : 'cols' + Math.max(...rows.map(r => r.length)));
   let saved = null; try { saved = JSON.parse(getSetting(sig, 'null')); } catch (e) { saved = null; }
   const g = Object.assign(g0, saved || {}), head = g.hasHeader ? rows[0] : rows[0].map((_, i) => 'Column ' + (i + 1));
@@ -4359,7 +4368,7 @@ function csvMapForm(rows, accountId) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       const mp = read(), p = csvToTxs(rows, mp); if (!p.txs.length) return bad('No transactions with these columns.');
-      setSetting(sig, JSON.stringify(mp));
+      setSetting(sig, JSON.stringify(mp)); if (fmt) p.format = fmt;
       importReview(p, accountId); };
   });
 }
@@ -5443,9 +5452,14 @@ async function mmexImport() {
   if (!r.b64) { if (r.error) toast('Could not open the file: ' + r.error); return; }
   let m; try { m = new SQL.Database(b64ToBytes(r.b64)); qd(m, 'SELECT 1 FROM ACCOUNTLIST_V1 LIMIT 1'); }
   catch (e) { return toast('This is not an MMEX database (.mmb). If it ends in .emb, save it as .mmb in MMEX first.'); }
+  mmexSheet(m, {});
+}
+/* 1.60: the import sheet, for MMEX and for the files of other programs turned into the same shape (src: { label, prefix, note }) */
+function mmexSheet(m, src) {
+  const SRC = src.label || 'MMEX', PFX = src.prefix || 'mmex';
   const info = mmexRead(m), accts = q('SELECT * FROM accounts ORDER BY abc(name)');
   const nowBal = id => { const b = acctBalance(id); return b ? b.balance : 0; }, firstHere = id => (q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0] || {}).d;
-  openSheet(`<h2>Import from MMEX</h2><p class="sub">${info.accts.length} accounts. Choose where each one goes; "New" makes the account here with its opening balance. <b>Nothing you have is deleted or replaced.</b></p>
+  openSheet(`<h2>Import from ${esc(SRC)}</h2>${src.note ? `<p class="hint">${src.note}</p>` : ''}<p class="sub">${info.accts.length} accounts. Choose where each one goes; "New" makes the account here with its opening balance. <b>Nothing you have is deleted or replaced.</b></p>
     ${info.accts.map((a, i) => `<div class="mpart"><div class="mph"><b>${esc(a.name)}</b> <span class="sub">${esc(a.mtype)} · ${esc(a.cur)} · ${a.n} transaction${a.n === 1 ? '' : 's'}${a.from ? ' · ' + fmtDate(a.from) + ' – ' + fmtDate(a.to) : ''}${a.closed ? ' · closed' : ''}</span></div>
       <select name="to${i}">${MMEX_ASSET(a.mtype) ? `<option value="asset">Not money: its payments become purchases of ${esc(a.name)}</option>` : ''}<option value="new">New account: ${esc(a.name)}</option><option value="skip">Skip it</option>${accts.map(x => `<option value="${x.id}"${low(x.name) === low(a.name) ? ' selected' : ''}>Into ${esc(x.name)}</option>`).join('')}</select></div>`).join('')}
     <div class="mkeep" hidden><h3 class="ieh" style="margin-top:14px">Your balances today</h3><p class="sub" style="margin-top:0">For the accounts you already have here. Are these right today? Correct any that are not. After the import every balance stays exactly as written here: if the older history does not add up to it, the app records the difference at the start, and tells you.</p><div class="mkeepl"></div></div>
@@ -5455,7 +5469,7 @@ async function mmexImport() {
     <label class="switch"><span>Payees: remember their categories</span><input type="checkbox" name="payees" checked></label>
     <label class="switch"><span>Scheduled bills: as repeating transactions</span><input type="checkbox" name="bills" checked></label>
     <label class="switch"><span>Assets</span><input type="checkbox" name="assets" checked></label>
-    <p class="hint">Importing the same MMEX file again later adds only what is new. A copy of your database is kept just before the import, and the whole import can be undone in one step.</p>
+    <p class="hint">Importing the same ${esc(SRC)} file again later adds only what is new. A copy of your database is kept just before the import, and the whole import can be undone in one step.</p>
     <div class="btns"><button class="btn" data-f="go">Import</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     info.accts.forEach((a, i) => { const s = box.querySelector(`[name=to${i}]`); if (MMEX_ASSET(a.mtype)) s.value = 'asset'; else if (!accts.some(x => low(x.name) === low(a.name))) s.value = a.n || !a.closed ? 'new' : 'skip'; });
     /* 1.55: the balances of the accounts already here, to confirm */
@@ -5470,19 +5484,19 @@ async function mmexImport() {
       if (f === 'cancel') { m.close(); return closeSheet(); }
       const map = {}; info.accts.forEach((a, i) => { map[a.id] = box.querySelector(`[name=to${i}]`).value; });
       const keep = {}; for (const el of box.querySelectorAll('.mkeepl input')) { const v = num(el.value); if (Number.isNaN(v)) return bad('Check the balance of ' + el.closest('label').querySelector('span').textContent.split(' · ')[0] + '.'); keep[el.dataset.kid] = v; }
-      const opt = { payees: box.querySelector('[name=payees]').checked, bills: box.querySelector('[name=bills]').checked, assets: box.querySelector('[name=assets]').checked, mode: box.querySelector('[name=mode]').value, keep };
+      const opt = { prefix: PFX, label: SRC, payees: box.querySelector('[name=payees]').checked, bills: box.querySelector('[name=bills]').checked, assets: box.querySelector('[name=assets]').checked, mode: box.querySelector('[name=mode]').value, keep };
       /* a copy of everything just before the import */
       if (saveTimer) await saveNow();
       const bk = await native('fileWrite', { name: 'before-mmex-import.kjtdb', b64: bytesToB64(await fileBytes(db.export())) });
       if (bk && bk.error && !await ask('The copy before the import could not be saved (' + bk.error + '). Import anyway? Undo still works.', 'Import anyway')) return;
-      if (!(bk && bk.error)) { setSetting('mmex_backup', new Date().toISOString()); }
+      if (!(bk && bk.error)) { setSetting('mmex_backup', new Date().toISOString()); setSetting('mmex_backup_src', SRC); }
       let st;
       db.exec('BEGIN');
       try { st = mmexDo(m, info, map, opt); db.exec('COMMIT'); } catch (err) { db.exec('ROLLBACK'); m.close(); return bad('Import failed: ' + err.message); }
       m.close(); clearCats(); BALC = {}; save(); closeSheet();
       state.tab = 'accounts'; state.accountId = null; render(); view().scrollTop = 0;
       const A = Object.fromEntries(q('SELECT id, name, currency FROM accounts').map(a => [a.id, a]));
-      openSheet(`<h2>MMEX import done</h2><div class="rows">
+      openSheet(`<h2>${esc(SRC)} import done</h2><div class="rows">
         <div class="row"><span class="k">Transactions brought in</span><span class="v">${st.tx}</span></div>
         ${st.older ? `<div class="row"><span class="k">Left out: you already have those dates here</span><span class="v">${st.older}</span></div>` : ''}
         ${st.matched ? `<div class="row"><span class="k">Left out: already here (same amount, within 7 days)</span><span class="v">${st.matched}</span></div>` : ''}
@@ -5491,15 +5505,313 @@ async function mmexImport() {
         ${st.rules || st.bills || st.assets ? `<div class="row"><span class="k">Payees · repeating · assets</span><span class="v">${st.rules} · ${st.bills} · ${st.assets}</span></div>` : ''}</div>
         ${Object.keys(opt.keep).length ? `<h3 class="ieh" style="margin-top:14px">Balances kept as you confirmed</h3><div class="rows">${Object.entries(opt.keep).map(([id, v]) => { const a = A[id] || {}, c = a.currency || home(), adj = st.adj[id];
           return `<div class="row"><span class="k">${esc(a.name || '')}<br><small class="sub">${adj ? `the history was ${adj > 0 ? 'short' : 'over'} by ${money(Math.abs(adj), c)}: recorded at the start as an opening difference` : 'the history adds up: nothing to correct'}</small></span><span class="v">${money(v, c)} ✓</span></div>`; }).join('')}</div>` : ''}
-        <p class="sub">${getSetting('mmex_backup') ? 'A copy from just before the import is kept: Settings › Import and export › “Go back to before the MMEX import”. ' : ''}Undo (↶) takes back the whole import.</p>
+        <p class="sub">${getSetting('mmex_backup') ? 'A copy from just before the import is kept: Settings › Import and export › “Go back to before the last import”. ' : ''}Undo (↶) takes back the whole import.</p>
         <div class="btns"><button class="btn" data-f="x">Done</button></div>`, b2 => { b2.onclick = e2 => { if (e2.target.dataset.f) closeSheet(); }; });
     };
   });
 }
+/* ================= 1.60: more imports =================
+   Files from other money programs (GnuCash, KMyMoney, HomeBank, YNAB) are turned into the shape of an MMEX file,
+   so they go through the same careful import: you choose where each account goes, nothing here is replaced,
+   your confirmed balances are kept, a copy is kept before, and importing the same file again adds only what is new.
+   Bank statements (CAMT.053, MT940) and spreadsheets (Excel .xlsx, LibreOffice .ods) go through the bank-file import. */
+async function inflateBytes(bytes, kind) {   /* kind: 'gzip' or 'deflate-raw' */
+  if (typeof DecompressionStream === 'undefined') throw new Error('this device cannot open compressed files');
+  const ds = new DecompressionStream(kind), out = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(out).arrayBuffer());
+}
+const isGzip = b => b[0] === 0x1f && b[1] === 0x8b, isZip = b => b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4, isSqlite = b => new TextDecoder().decode(b.slice(0, 15)) === 'SQLite format 3';
+async function unzipFiles(bytes, want) {   /* the files of a .zip (xlsx, ods) whose names pass want(name) */
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), out = {};
+  let e = bytes.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new Error('not a valid file');
+  let p = dv.getUint32(e + 16, true); const n = dv.getUint16(e + 10, true);
+  for (let i = 0; i < n; i++) {
+    const meth = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(bytes.slice(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+    if (!want(name)) continue;
+    const ds = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true), raw = bytes.slice(ds, ds + csize);
+    out[name] = meth === 0 ? raw : await inflateBytes(raw, 'deflate-raw');
+  }
+  return out;
+}
+const xmlDoc = t => { const d = new DOMParser().parseFromString(t, 'application/xml'); if (d.getElementsByTagName('parsererror').length) throw new Error('the file could not be read'); return d; };
+const kids = (el, tag) => el ? [...el.children].filter(c => c.localName === tag || c.tagName === tag) : [];
+const kid = (el, tag) => kids(el, tag)[0] || null;
+const ktext = (el, tag) => { const k = kid(el, tag); return k ? k.textContent.trim() : ''; };
+const frac = s => { const m = /^(-?\d+)\/(\d+)$/.exec(String(s || '').trim()); return m ? +m[1] / +m[2] : +s || 0; };
+
+/* ---- spreadsheets: Excel (.xlsx) and LibreOffice (.ods) to rows, then the same column chooser as CSV ---- */
+async function sheetRows(bytes) {
+  const files = await unzipFiles(bytes, n => /^(xl\/(workbook\.xml|sharedStrings\.xml|styles\.xml|worksheets\/sheet\d+\.xml|_rels\/workbook\.xml\.rels)|content\.xml|mimetype)$/.test(n));
+  const T = k => files[k] ? new TextDecoder().decode(files[k]) : '';
+  const iso = d => d.toISOString().slice(0, 10);
+  if (files['content.xml']) {   /* ODS */
+    const d = xmlDoc(T('content.xml')), tables = [...d.getElementsByTagName('table:table')];
+    for (const tb of tables) { const rows = [];
+      for (const r of tb.getElementsByTagName('table:table-row')) { const rr = Math.min(+r.getAttribute('table:number-rows-repeated') || 1, 5); const row = [];
+        for (const c of r.children) { if (!/table-cell$/.test(c.tagName)) continue; const rep = Math.min(+c.getAttribute('table:number-columns-repeated') || 1, 60), vt = c.getAttribute('office:value-type');
+          const v = vt === 'date' ? (c.getAttribute('office:date-value') || '').slice(0, 10) : vt === 'float' || vt === 'currency' || vt === 'percentage' ? c.getAttribute('office:value') : [...c.getElementsByTagName('text:p')].map(x => x.textContent).join(' ');
+          for (let k = 0; k < rep; k++) row.push(v || ''); }
+        while (row.length && row[row.length - 1] === '') row.pop(); if (row.length) for (let k = 0; k < rr; k++) rows.push(row.slice()); }
+      if (rows.length > 1) return rows; }
+    return [];
+  }
+  const ss = T('xl/sharedStrings.xml') ? [...xmlDoc(T('xl/sharedStrings.xml')).getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join('')) : [];
+  /* which cell styles are dates */
+  const dateStyle = new Set(); if (T('xl/styles.xml')) { const st = xmlDoc(T('xl/styles.xml')), custom = {};
+    for (const f of st.getElementsByTagName('numFmt')) custom[f.getAttribute('numFmtId')] = f.getAttribute('formatCode') || '';
+    const xfs = st.getElementsByTagName('cellXfs')[0]; [...(xfs ? xfs.getElementsByTagName('xf') : [])].forEach((x, i) => { const id = +x.getAttribute('numFmtId');
+      if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (custom[id] && /[dmy]/i.test(custom[id].replace(/"[^"]*"|\[[^\]]*\]/g, '')) && !/^[#0.,\s]+$/.test(custom[id]))) dateStyle.add(i); }); }
+  const sheets = Object.keys(files).filter(n => /worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => +a.match(/(\d+)\.xml/)[1] - +b.match(/(\d+)\.xml/)[1]);
+  for (const sn of sheets) { const d = xmlDoc(T(sn)), rows = [];
+    for (const r of d.getElementsByTagName('row')) { const row = [];
+      for (const c of r.getElementsByTagName('c')) { const ref = c.getAttribute('r') || '', col = ref.replace(/\d+/g, '').split('').reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+        const t = c.getAttribute('t'), vEl = c.getElementsByTagName('v')[0], v = vEl ? vEl.textContent : '', s0 = +c.getAttribute('s');
+        let val = t === 's' ? ss[+v] || '' : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : t === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : v;
+        if (t === 'd') val = v.slice(0, 10); else if ((!t || t === 'n') && v !== '' && dateStyle.has(s0) && +v > 0 && +v < 2958466) val = iso(new Date(Math.round((+v - 25569) * 864e5)));
+        while (row.length < col) row.push(''); row[col >= 0 ? col : row.length] = val; }
+      if (row.some(x => x !== '')) rows.push(row); }
+    if (rows.length > 1) return rows; }
+  return [];
+}
+
+/* ---- bank statements: CAMT.053 (ISO 20022 XML) and MT940 (SWIFT) ---- */
+function parseCamt(t) {
+  const d = xmlDoc(t), parts = [];
+  for (const s of [...d.getElementsByTagName('*')].filter(e => e.localName === 'Stmt' || e.localName === 'Rpt')) {
+    const acct = kid(s, 'Acct'), id = acct ? (acct.querySelector('*|IBAN') || acct.querySelector('*|Othr') || {}).textContent || '' : '', cur = acct ? ktext(acct, 'Ccy') : '';
+    const out = { format: 'CAMT.053', credit: false, txs: [], acctId: String(id).trim().replace(/\s+/g, ' '), currency: cur };
+    for (const b of kids(s, 'Bal')) { const tp = (b.querySelector('*|Cd') || {}).textContent; if (tp !== 'CLBD' && tp !== 'CLAV') continue; if (out.balance != null && tp === 'CLAV') continue;
+      const amt = +ktext(b, 'Amt') * (ktext(b, 'CdtDbtInd') === 'DBIT' ? -1 : 1), dt = kid(b, 'Dt'); out.balance = amt; out.balDate = dt ? (ktext(dt, 'Dt') || ktext(dt, 'DtTm')).slice(0, 10) : null; }
+    for (const n of kids(s, 'Ntry')) {
+      if (ktext(n, 'RvslInd') === 'true') { /* a reversal is a normal entry the other way */ }
+      const sign = ktext(n, 'CdtDbtInd') === 'DBIT' ? -1 : 1, bd = kid(n, 'BookgDt') || kid(n, 'ValDt'), date = bd ? (ktext(bd, 'Dt') || ktext(bd, 'DtTm')).slice(0, 10) : null;
+      if (!date) continue; const details = [...n.getElementsByTagName('*')].filter(e => e.localName === 'TxDtls');
+      const one = (amt, scope) => { const pty = scope ? [...scope.getElementsByTagName('*')].find(e => e.localName === (sign < 0 ? 'Cdtr' : 'Dbtr')) : null;
+        const name = pty ? (([...pty.getElementsByTagName('*')].find(e => e.localName === 'Nm') || {}).textContent || '').trim() : '';
+        const ustr = scope ? [...scope.getElementsByTagName('*')].filter(e => e.localName === 'Ustrd').map(e => e.textContent.trim()).join(' ') : '';
+        const info = ktext(n, 'AddtlNtryInf'), ref = (scope && ([...scope.getElementsByTagName('*')].find(e => e.localName === 'AcctSvcrRef' || e.localName === 'EndToEndId') || {}).textContent) || ktext(n, 'AcctSvcrRef') || ktext(n, 'NtryRef');
+        out.txs.push({ date, amount: Math.round(amt * sign * 100) / 100, payee: name || ustr || info || 'Bank entry', memo: [name ? ustr : '', info && info !== ustr ? info : ''].filter(Boolean).join(' · '), ref: ref && ref !== 'NOTPROVIDED' ? ref : null }); };
+      if (details.length > 1) { for (const x of details) { const a = +((x.querySelector('*|Amt') || {}).textContent || 0); one(a || 0, x); } }
+      else one(+ktext(n, 'Amt'), details[0] || n);
+    }
+    parts.push(out);
+  }
+  return parts;
+}
+function parseMt940(t) {
+  const parts = [], lines = t.replace(/\r/g, '').split('\n'), tags = []; let cur = null;
+  for (const l of lines) { const m = /^:(\d{2}[A-Z]?):(.*)$/.exec(l); if (m) { cur = { tag: m[1], v: m[2] }; tags.push(cur); } else if (cur && l.trim() && !/^-}?$/.test(l.trim())) cur.v += '\n' + l; }
+  let out = null; const yy = y => (+y > 69 ? 1900 : 2000) + +y, amt = s => +String(s).replace(',', '.');
+  for (const x of tags) {
+    if (x.tag === '20' || (x.tag === '25' && !out)) { if (x.tag === '20') { out = { format: 'MT940', credit: false, txs: [] }; parts.push(out); } else { out = { format: 'MT940', credit: false, txs: [] }; parts.push(out); } }
+    if (!out) continue;
+    if (x.tag === '25') out.acctId = x.v.trim();
+    else if (/^6[02][FM]$/.test(x.tag) || x.tag === '64') { const m = /^([CD])(\d{2})(\d{2})(\d{2})([A-Z]{3})([\d,\.]+)/.exec(x.v.trim()); if (!m) continue; out.currency = m[5];
+      if (x.tag[0] === '6' && x.tag[1] === '2' || (x.tag === '64' && out.balance == null)) { out.balance = amt(m[6]) * (m[1] === 'D' ? -1 : 1); out.balDate = `${yy(m[2])}-${m[3]}-${m[4]}`; } }
+    else if (x.tag === '61') { const m = /^(\d{2})(\d{2})(\d{2})(\d{4})?(R?[CD])([A-Z])?([\d,]+)(.*)$/s.exec(x.v.replace(/\n/g, ' ').trim()); if (!m) continue;
+      const sign = m[5] === 'D' || m[5] === 'RC' ? -1 : 1; out.txs.push({ date: `${yy(m[1])}-${m[2]}-${m[3]}`, amount: Math.round(amt(m[7]) * sign * 100) / 100, payee: '', memo: '', ref: (m[8].split('//')[1] || '').trim().split(/\s/)[0] || null, raw: m[8] }); }
+    else if (x.tag === '86' && out.txs.length) { const tx = out.txs[out.txs.length - 1], v = x.v.replace(/\n/g, '');
+      if (/^\d{3}[?\/]/.test(v) || /\?\d{2}/.test(v)) { /* structured (German style): ?20-?29 purpose, ?32-?33 name */
+        const f = {}; for (const m of v.matchAll(/\?(\d{2})([^?]*)/g)) (f[m[1]] = f[m[1]] || []).push(m[2]);
+        const purpose = Object.keys(f).filter(k => +k >= 20 && +k <= 29).sort().map(k => f[k].join('')).join(' ').trim(), name = ((f['32'] || []).join('') + (f['33'] || []).join('')).trim();
+        tx.payee = name || purpose || (f['00'] || []).join(''); tx.memo = name ? purpose : ''; }
+      else if (/\/(NAME|REMI)\//.test(v)) { const g = k => (new RegExp('/' + k + '/([^/]*)').exec(v) || [])[1] || ''; tx.payee = g('NAME') || g('REMI'); tx.memo = g('NAME') ? g('REMI') : ''; }
+      else { tx.payee = v.trim().slice(0, 120); } }
+  }
+  for (const p of parts) for (const tx of p.txs) { if (!tx.payee) tx.payee = (tx.raw || '').replace(/\/\/.*/, '').replace(/^N[A-Z]{3}/, '').trim() || 'Bank entry'; delete tx.raw; }
+  return parts.filter(p => p.txs.length || p.balance != null);
+}
+
+/* ---- other programs to one ledger model, then to an MMEX-shaped database ---- */
+/* model: { label, prefix, accounts: [{ id, name, type: 'checking'|'savings'|'cash'|'credit'|'asset'|'investment'|'loan', cur, closed, notes }],
+            txs: [{ id, date, acct, amount (signed, in the account's currency), payee, memo, num, rec, cat: [path…] | null,
+                    splits: [{ cat: [path…], amount (signed) , memo }] | null, to: accountId, toAmount (positive, in the other account's currency) }],
+            opening: { accountId: { amount, date } } } */
+function ledgerToMmex(L) {
+  const m = new SQL.Database();
+  m.exec(`CREATE TABLE CURRENCYFORMATS_V1 (CURRENCYID INTEGER PRIMARY KEY, CURRENCY_SYMBOL TEXT, CURRENCYNAME TEXT);
+    CREATE TABLE ACCOUNTLIST_V1 (ACCOUNTID INTEGER PRIMARY KEY, ACCOUNTNAME TEXT, ACCOUNTTYPE TEXT, CURRENCYID INTEGER, INITIALBAL REAL, INITIALDATE TEXT, STATUS TEXT, HELDAT TEXT, NOTES TEXT, CREDITLIMIT REAL, INTERESTRATE REAL);
+    CREATE TABLE CATEGORY_V1 (CATEGID INTEGER PRIMARY KEY, CATEGNAME TEXT, PARENTID INTEGER);
+    CREATE TABLE PAYEE_V1 (PAYEEID INTEGER PRIMARY KEY, PAYEENAME TEXT, CATEGID INTEGER);
+    CREATE TABLE CHECKINGACCOUNT_V1 (TRANSID INTEGER PRIMARY KEY, ACCOUNTID INTEGER, TOACCOUNTID INTEGER, PAYEEID INTEGER, TRANSCODE TEXT, TRANSAMOUNT REAL, STATUS TEXT, TRANSACTIONNUMBER TEXT, NOTES TEXT, CATEGID INTEGER, TRANSDATE TEXT, TOTRANSAMOUNT REAL, DELETEDTIME TEXT);
+    CREATE TABLE SPLITTRANSACTIONS_V1 (SPLITTRANSID INTEGER PRIMARY KEY, TRANSID INTEGER, CATEGID INTEGER, SPLITTRANSAMOUNT REAL, NOTES TEXT);`);
+  const curId = {}, cur = c => { c = c || home(); if (!curId[c]) { curId[c] = Object.keys(curId).length + 1; m.run('INSERT INTO CURRENCYFORMATS_V1 VALUES(?,?,?)', [curId[c], c, c]); } return curId[c]; };
+  const TY = { checking: 'Checking', savings: 'Checking', cash: 'Cash', credit: 'Credit Card', asset: 'Asset', investment: 'Investment', loan: 'Loan' };
+  const aid = {}; let n = 0;
+  const used = new Set(); for (const t of L.txs) { used.add(t.acct); if (t.to) used.add(t.to); }
+  for (const a of L.accounts) { if (!used.has(a.id) && !(L.opening[a.id] && L.opening[a.id].amount)) continue; aid[a.id] = ++n; const o = L.opening[a.id] || {};
+    m.run('INSERT INTO ACCOUNTLIST_V1 VALUES(?,?,?,?,?,?,?,?,?,?,?)', [n, a.name, TY[a.type] || 'Checking', cur(a.cur), Math.round((o.amount || 0) * 100) / 100, o.date || null, a.closed ? 'Closed' : 'Open', '', a.notes || '', null, null]); }
+  const catId = {}; let cn = 0; const cat = path => { if (!path || !path.length) return -1; let parent = -1, key = '';
+    for (const nm of path) { key += '\u0001' + low(nm); if (!catId[key]) { catId[key] = ++cn; m.run('INSERT INTO CATEGORY_V1 VALUES(?,?,?)', [cn, nm, parent]); } parent = catId[key]; } return parent; };
+  const payId = {}; let pn = 0; const pay = nm => { nm = String(nm || '').trim(); if (!nm) return -1; const k = low(nm); if (!payId[k]) { payId[k] = ++pn; m.run('INSERT INTO PAYEE_V1 VALUES(?,?,?)', [pn, nm, -1]); } return payId[k]; };
+  let tn = 0, sn = 0; const idMap = {};
+  const ins = m.prepare('INSERT INTO CHECKINGACCOUNT_V1 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)');
+  for (const t of L.txs.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)) {
+    if (!aid[t.acct] || !/^\d{4}-\d{2}-\d{2}$/.test(t.date)) continue;
+    const id = ++tn; idMap[id] = t.id; const isX = t.to && aid[t.to];
+    const code = isX ? 'Transfer' : t.amount < 0 ? 'Withdrawal' : 'Deposit', amt = Math.abs(t.amount);
+    if (!amt && !(t.splits && t.splits.length)) { tn--; continue; }
+    ins.run([id, aid[t.acct], isX ? aid[t.to] : -1, isX ? -1 : pay(t.payee), code, Math.round(amt * 100) / 100, t.rec ? 'R' : '', t.num || '', (t.memo || '').slice(0, 4000), isX || (t.splits && t.splits.length > 1) ? -1 : cat(t.cat || (t.splits && t.splits[0] && t.splits[0].cat)), t.date, isX ? Math.round((t.toAmount || amt) * 100) / 100 : amt]);
+    if (!isX && t.splits && t.splits.length > 1) for (const s of t.splits) m.run('INSERT INTO SPLITTRANSACTIONS_V1 VALUES(?,?,?,?,?)', [++sn, id, cat(s.cat), Math.round((t.amount < 0 ? -s.amount : s.amount) * 100) / 100, s.memo || '']);
+  }
+  ins.free();
+  return m;
+}
+/* double-entry programs (GnuCash, KMyMoney): every transaction is a set of splits between accounts */
+function ledgerFromSplits(G) {   /* G: { accounts: [{ id, name, kind: 'money'|'income'|'expense'|'equity'|'skip', type, parent, cur, closed }], txs: [{ id, date, payee, memo, num, splits: [{ acct, qty, value, memo, rec }] }], label, prefix } */
+  const A = {}; for (const a of G.accounts) A[a.id] = a;
+  const path = id => { const out = []; let a = A[id], g = 0; while (a && g++ < 30) { if (!a.parent || !A[a.parent] || A[a.parent].kind !== a.kind || A[a.parent].top) { if (!a.top) out.unshift(a.name); break; } out.unshift(a.name); a = A[a.parent]; } return out.length ? out : [A[id] ? A[id].name : '?']; };
+  /* names of money accounts: their own name, or "Parent: name" when two share a name */
+  const money = G.accounts.filter(a => a.kind === 'money'), cnt = {}; for (const a of money) cnt[low(a.name)] = (cnt[low(a.name)] || 0) + 1;
+  const accounts = money.map(a => ({ id: a.id, name: cnt[low(a.name)] > 1 && A[a.parent] && !A[a.parent].top ? A[a.parent].name + ': ' + a.name : a.name, type: a.type, cur: a.cur, closed: a.closed, notes: a.notes }));
+  const txs = [], opening = {}; let k = 0;
+  for (const t of G.txs) {
+    const M = t.splits.filter(s => A[s.acct] && A[s.acct].kind === 'money' && Math.abs(s.qty) > 1e-9), K = t.splits.filter(s => A[s.acct] && (A[s.acct].kind === 'income' || A[s.acct].kind === 'expense') && Math.abs(s.value) > 1e-9);
+    const E = t.splits.filter(s => A[s.acct] && A[s.acct].kind === 'equity' && Math.abs(s.value) > 1e-9);
+    if (!M.length) continue;
+    const memo = [t.memo, ...M.map(s => s.memo)].filter((x, i, arr) => x && arr.indexOf(x) === i).join(' · '), rec = M.every(s => s.rec);
+    if (!K.length && E.length && M.length === 1) { const o = opening[M[0].acct] = opening[M[0].acct] || { amount: 0, date: t.date }; o.amount += M[0].qty; if (t.date < o.date) o.date = t.date; continue; }
+    if (!K.length && !E.length && M.length === 2) { const [a, b] = M[0].qty < 0 ? M : [M[1], M[0]];
+      txs.push({ id: t.id, date: t.date, acct: a.acct, amount: a.qty, to: b.acct, toAmount: Math.abs(b.qty), payee: t.payee, memo, num: t.num, rec }); continue; }
+    /* the main money split carries the categories; any other money split is a transfer with it */
+    const main = M.slice().sort((x, y) => Math.abs(y.value) - Math.abs(x.value))[0], ratio = Math.abs(main.value) > 1e-9 ? main.qty / main.value : 1;
+    let rest = main.qty;
+    for (const o of M) { if (o === main) continue; const inMain = -o.value * ratio;   /* what this part takes from (or brings to) the main account */
+      const [from, fq, to, tq] = o.qty > 0 ? [main.acct, -Math.abs(inMain), o.acct, Math.abs(o.qty)] : [o.acct, o.qty, main.acct, Math.abs(inMain)];
+      txs.push({ id: t.id + ':' + (++k), date: t.date, acct: from, amount: fq, to, toAmount: tq, payee: t.payee, memo, num: t.num, rec }); rest += o.value * ratio; }
+    const C = K.concat(E.map(s => Object.assign({}, s, { eq: true })));
+    if (Math.abs(rest) < 0.005 && !C.length) continue;
+    const parts = C.map(s => ({ cat: s.eq ? ['Opening balances'] : path(s.acct), amount: Math.round(-s.value * ratio * 100) / 100, memo: s.memo }));
+    txs.push({ id: t.id, date: t.date, acct: main.acct, amount: rest, payee: t.payee, memo, num: t.num, rec, cat: parts.length === 1 ? parts[0].cat : null, splits: parts.length > 1 ? parts : null });
+  }
+  return { label: G.label, prefix: G.prefix, accounts, txs, opening };
+}
+const GNC_KIND = { BANK: ['money', 'checking'], CASH: ['money', 'cash'], CREDIT: ['money', 'credit'], ASSET: ['money', 'asset'], LIABILITY: ['money', 'loan'], RECEIVABLE: ['money', 'asset'], PAYABLE: ['money', 'loan'],
+  STOCK: ['money', 'investment'], MUTUAL: ['money', 'investment'], INCOME: ['income'], EXPENSE: ['expense'], EQUITY: ['equity'], TRADING: ['skip'], ROOT: ['skip'] };
+function gnucashXml(t) {
+  const d = xmlDoc(t), accounts = [], txs = [];
+  const all = tag => [...d.getElementsByTagName('*')].filter(e => e.tagName === tag);
+  for (const a of all('gnc:account')) { const ty = ktext(a, 'act:type'), k = GNC_KIND[ty] || ['skip'], cm = kid(a, 'act:commodity');
+    const slots = [...a.getElementsByTagName('slot')], ph = slots.some(s => ktext(s, 'slot:key') === 'placeholder' && ktext(s, 'slot:value') === 'true'), hid = slots.some(s => ktext(s, 'slot:key') === 'hidden' && ktext(s, 'slot:value') === 'true');
+    accounts.push({ id: ktext(a, 'act:id'), name: ktext(a, 'act:name'), kind: k[0], type: k[1], parent: ktext(a, 'act:parent'), cur: cm ? ktext(cm, 'cmdty:id') : '', closed: hid, placeholder: ph, gtype: ty }); }
+  for (const x of all('gnc:transaction')) { const dp = kid(x, 'trn:date-posted'), date = dp ? ktext(dp, 'ts:date').slice(0, 10) : '';
+    const notes = [...x.getElementsByTagName('slot')].filter(s => ktext(s, 'slot:key') === 'notes').map(s => ktext(s, 'slot:value')).join(' ');
+    const sp = kids(kid(x, 'trn:splits'), 'trn:split').map(s => ({ acct: ktext(s, 'split:account'), value: frac(ktext(s, 'split:value')), qty: frac(ktext(s, 'split:quantity')), memo: ktext(s, 'split:memo'), rec: ktext(s, 'split:reconciled-state') === 'y' }));
+    txs.push({ id: ktext(x, 'trn:id'), date, payee: ktext(x, 'trn:description'), memo: notes, num: ktext(x, 'trn:num'), splits: sp }); }
+  return gncFinish(accounts, txs);
+}
+function gnucashSqlite(g) {
+  const cm = {}; for (const c of qd(g, 'SELECT guid, mnemonic FROM commodities')) cm[c.guid] = c.mnemonic;
+  const slot = (obj, name) => (qd(g, 'SELECT string_val v FROM slots WHERE obj_guid=? AND name=?', [obj, name])[0] || {}).v;
+  const accounts = qd(g, 'SELECT * FROM accounts').map(a => { const k = GNC_KIND[a.account_type] || ['skip']; return { id: a.guid, name: a.name, kind: k[0], type: k[1], parent: a.parent_guid, cur: cm[a.commodity_guid] || '', closed: !!a.hidden, placeholder: !!a.placeholder, gtype: a.account_type }; });
+  const sp = {}; for (const s of qd(g, 'SELECT * FROM splits')) (sp[s.tx_guid] = sp[s.tx_guid] || []).push({ acct: s.account_guid, value: s.value_num / (s.value_denom || 1), qty: s.quantity_num / (s.quantity_denom || 1), memo: s.memo || '', rec: s.reconcile_state === 'y' });
+  const notes = {}; for (const r of qd(g, "SELECT obj_guid, string_val FROM slots WHERE name='notes'")) notes[r.obj_guid] = r.string_val;
+  const txs = qd(g, 'SELECT * FROM transactions').map(t => ({ id: t.guid, date: String(t.post_date || '').slice(0, 10), payee: t.description || '', memo: notes[t.guid] || '', num: t.num || '', splits: sp[t.guid] || [] }));
+  return gncFinish(accounts, txs);
+}
+function gncFinish(accounts, txs) {
+  /* the top accounts ("Assets", "Expenses"…) are only folders */
+  const A = {}; for (const a of accounts) A[a.id] = a;
+  for (const a of accounts) { const p = A[a.parent]; if (!p || p.gtype === 'ROOT') a.top = a.kind !== 'money' || a.placeholder; }
+  return ledgerFromSplits({ label: 'GnuCash', prefix: 'gnucash', accounts, txs });
+}
+const KMY_TYPE = { 1: ['money', 'checking'], 2: ['money', 'savings'], 3: ['money', 'cash'], 4: ['money', 'credit'], 5: ['money', 'loan'], 6: ['money', 'savings'], 7: ['money', 'investment'], 8: ['money', 'savings'],
+  9: ['money', 'asset'], 10: ['money', 'loan'], 11: ['skip'], 12: ['income'], 13: ['expense'], 14: ['money', 'asset'], 15: ['money', 'investment'], 16: ['equity'] };
+function kmymoneyXml(t) {
+  const d = xmlDoc(t), payees = {};
+  for (const p of d.getElementsByTagName('PAYEE')) payees[p.getAttribute('id')] = p.getAttribute('name');
+  const accounts = [...d.getElementsByTagName('ACCOUNT')].map(a => { const id = a.getAttribute('id'), k = KMY_TYPE[a.getAttribute('type')] || ['skip'];
+    return { id, name: a.getAttribute('name'), kind: k[0], type: k[1], parent: a.getAttribute('parentaccount'), cur: a.getAttribute('currency'), closed: [...a.getElementsByTagName('PAIR')].some(p => p.getAttribute('key') === 'mm-closed' && p.getAttribute('value') === 'yes'), top: /^AStd::/.test(id) }; });
+  const txs = [...d.getElementsByTagName('TRANSACTION')].map(x => { const sp = [...x.getElementsByTagName('SPLIT')];
+    const py = sp.map(s => payees[s.getAttribute('payee')]).find(Boolean) || '';
+    return { id: x.getAttribute('id'), date: (x.getAttribute('postdate') || '').slice(0, 10), payee: py, memo: x.getAttribute('memo') || '', num: sp.map(s => s.getAttribute('number')).find(Boolean) || '',
+      splits: sp.map(s => ({ acct: s.getAttribute('account'), value: frac(s.getAttribute('value')), qty: frac(s.getAttribute('shares')), memo: s.getAttribute('memo') || '', rec: s.getAttribute('reconcileflag') === '2' })) }; });
+  return ledgerFromSplits({ label: 'KMyMoney', prefix: 'kmymoney', accounts, txs });
+}
+/* HomeBank (.xhb): one line per transaction, with categories and splits of its own */
+function homebankXml(t) {
+  const d = xmlDoc(t), cur = {}, cats = {}, pays = {};
+  for (const c of d.getElementsByTagName('cur')) cur[c.getAttribute('key')] = c.getAttribute('iso');
+  const base = (d.getElementsByTagName('properties')[0] || { getAttribute: () => null }).getAttribute('curr');
+  for (const c of d.getElementsByTagName('cat')) cats[c.getAttribute('key')] = { name: c.getAttribute('name'), parent: c.getAttribute('parent') };
+  for (const p of d.getElementsByTagName('pay')) pays[p.getAttribute('key')] = p.getAttribute('name');
+  const cpath = k => { const c = cats[k]; if (!c) return null; return c.parent && cats[c.parent] ? [cats[c.parent].name, c.name] : [c.name]; };
+  const HT = { 1: 'checking', 2: 'cash', 3: 'asset', 4: 'credit', 5: 'loan', 6: 'checking', 7: 'savings' };
+  const accounts = [], opening = {};
+  for (const a of d.getElementsByTagName('account')) { const k = a.getAttribute('key');
+    accounts.push({ id: k, name: a.getAttribute('name'), type: HT[a.getAttribute('type')] || 'checking', cur: cur[a.getAttribute('curr') || base] || home(), closed: (+a.getAttribute('flags') & 2) === 2 });
+    const ini = +a.getAttribute('initial') || 0; if (ini) opening[k] = { amount: ini, date: null }; }
+  const gdate = n => new Date((+n - 719163) * 864e5).toISOString().slice(0, 10);
+  const ops = [...d.getElementsByTagName('ope')], txs = [], byX = {};
+  ops.forEach((o, i) => { const x = o.getAttribute('kxfer'); if (x) (byX[x] = byX[x] || []).push(o); });
+  ops.forEach((o, i) => { const st = +o.getAttribute('st') || 0; if (st === 4) return;   /* void */
+    const amt = +o.getAttribute('amount') || 0, date = gdate(o.getAttribute('date')), acct = o.getAttribute('account'), x = o.getAttribute('kxfer'), dst = o.getAttribute('dst_account');
+    const memo = [o.getAttribute('wording'), o.getAttribute('memo')].filter(Boolean).join(' '), num = o.getAttribute('info') || '';
+    if (x && dst) { const pair = (byX[x] || []).find(p => p !== o); if (amt > 0 && pair) return;   /* the other side carries it */
+      txs.push({ id: 'x' + x + ':' + acct, date, acct: amt < 0 ? acct : dst, amount: -Math.abs(amt), to: amt < 0 ? dst : acct, toAmount: pair ? Math.abs(+pair.getAttribute('amount')) : Math.abs(amt), memo, num, rec: st === 2 }); return; }
+    const sc = o.getAttribute('scat'), splits = sc ? sc.split('||').map((c, j) => ({ cat: cpath(c) || ['Other'], amount: +(o.getAttribute('samt') || '').split('||')[j] || 0, memo: (o.getAttribute('smem') || '').split('||')[j] || '' })) : null;
+    txs.push({ id: 'o' + i, date, acct, amount: amt, payee: pays[o.getAttribute('payee')] || '', memo, num, rec: st === 2, cat: splits ? null : cpath(o.getAttribute('category')), splits: splits && splits.length > 1 ? splits : null });
+    if (splits && splits.length === 1) txs[txs.length - 1].cat = splits[0].cat; });
+  for (const k of Object.keys(opening)) { const first = txs.filter(t => t.acct === k || t.to === k).map(t => t.date).sort()[0]; opening[k].date = first || today(); }
+  return { label: 'HomeBank', prefix: 'homebank', accounts, txs, opening };
+}
+/* YNAB: the register export (CSV) of today's YNAB, or Budget.yfull of YNAB 4 */
+function ynabCsv(rows) {
+  const h = rows[0].map(x => low(x).replace(/^﻿/, '')), col = n => h.findIndex(x => x === n), acc = {}, accounts = [], txs = [], opening = {};
+  const iA = col('account'), iD = col('date'), iP = col('payee'), iG = col('category group'), iC = col('category'), iGC = col('category group/category'), iM = col('memo'), iO = col('outflow'), iI = col('inflow'), iCl = col('cleared');
+  const dayFirst = guessDayFirst(rows.slice(1).map(r => r[iD])); const money = s => { const v = num(String(s || '').replace(/[^\d.,\-]/g, '')); return Number.isNaN(v) || v == null ? 0 : v; };
+  rows.slice(1).forEach((r, i) => { if (!r[iA]) return; const an = r[iA].trim(); if (!acc[an]) { acc[an] = 'y' + accounts.length; accounts.push({ id: acc[an], name: an, type: /credit|visa|master/i.test(an) ? 'credit' : /cash|wallet/i.test(an) ? 'cash' : /sav/i.test(an) ? 'savings' : 'checking', cur: home() }); }
+    const date = toIso(r[iD], dayFirst), amt = Math.round((money(r[iI]) - money(r[iO])) * 100) / 100, payee = (r[iP] || '').trim(), memo = (r[iM] || '').trim(); if (!date) return;
+    const m = /^Transfer\s*:\s*(.+)$/i.exec(payee);
+    if (m) { if (amt > 0) return; const other = m[1].trim(); if (!acc[other]) { acc[other] = 'y' + accounts.length; accounts.push({ id: acc[other], name: other, type: 'checking', cur: home() }); }
+      txs.push({ id: 'r' + i, date, acct: acc[an], amount: amt, to: acc[other], toAmount: Math.abs(amt), memo, rec: low(r[iCl]) === 'reconciled' }); return; }
+    if (/^starting balance$/i.test(payee)) { const o = opening[acc[an]] = opening[acc[an]] || { amount: 0, date }; o.amount += amt; if (date < o.date) o.date = date; return; }
+    let g = iG >= 0 ? r[iG] : '', c = iC >= 0 ? r[iC] : ''; if ((!g || !c) && iGC >= 0) { const p = String(r[iGC] || '').split(':'); g = g || p[0]; c = c || p.slice(1).join(':'); }
+    const cat = /inflow|ready to assign|to be budgeted/i.test(g + ' ' + c) ? ['Income'] : g && c ? [g.trim(), c.trim()] : c ? [c.trim()] : g ? [g.trim()] : null;
+    txs.push({ id: 'r' + i, date, acct: acc[an], amount: amt, payee, memo, rec: low(r[iCl]) === 'reconciled', cat }); });
+  return { label: 'YNAB', prefix: 'ynab', accounts, txs, opening };
+}
+function ynab4(j) {
+  const P = {}, C = {}; for (const p of j.payees || []) P[p.entityId] = p.name;
+  for (const mc of j.masterCategories || []) for (const sc of mc.subCategories || []) C[sc.entityId] = [mc.name, sc.name];
+  const cat = id => !id ? null : /ImmediateIncome|DeferredIncome/.test(id) ? ['Income'] : C[id] || null;
+  const accounts = (j.accounts || []).filter(a => !a.isTombstone).map(a => ({ id: a.entityId, name: a.accountName, type: /Credit/i.test(a.accountType) ? 'credit' : /Cash/i.test(a.accountType) ? 'cash' : /Saving/i.test(a.accountType) ? 'savings' : /Loan|Mortgage/i.test(a.accountType) ? 'loan' : 'checking', cur: home(), closed: !!a.hidden }));
+  const txs = [], opening = {}, seenX = new Set();
+  for (const t of j.transactions || []) { if (t.isTombstone || !t.date) continue; const date = t.date.slice(0, 10), payee = P[t.payeeId] || '';
+    if (t.transferTransactionId) { if (seenX.has(t.entityId)) continue; seenX.add(t.transferTransactionId); const other = (j.transactions || []).find(x => x.entityId === t.transferTransactionId);
+      if (!other) continue; const [a, b] = t.amount < 0 ? [t, other] : [other, t]; txs.push({ id: a.entityId, date, acct: a.accountId, amount: a.amount, to: b.accountId, toAmount: Math.abs(b.amount), memo: a.memo || '', rec: a.cleared === 'Reconciled' }); continue; }
+    if (/^starting balance$/i.test(payee)) { const o = opening[t.accountId] = opening[t.accountId] || { amount: 0, date }; o.amount += t.amount; if (date < o.date) o.date = date; continue; }
+    const subs = (t.subTransactions || []).filter(s => !s.isTombstone);
+    txs.push({ id: t.entityId, date, acct: t.accountId, amount: t.amount, payee, memo: t.memo || '', rec: t.cleared === 'Reconciled', cat: subs.length ? null : cat(t.categoryId), splits: subs.length > 1 ? subs.map(s => ({ cat: cat(s.categoryId) || ['Other'], amount: s.amount, memo: s.memo || '' })) : null }); }
+  return { label: 'YNAB', prefix: 'ynab', accounts, txs, opening };
+}
+/* one button for all of them: the file says what it is */
+async function appImport() {
+  const r = await native('importDb', { title: 'Choose the file from GnuCash, KMyMoney, HomeBank or YNAB', filter: 'apps' });
+  if (!r.b64) { if (r.error) toast('Could not open the file: ' + r.error); return; }
+  let b = b64ToBytes(r.b64), L = null;
+  try {
+    if (isGzip(b)) b = await inflateBytes(b, 'gzip');
+    if (isSqlite(b)) { const g = new SQL.Database(b); const tabs = qd(g, "SELECT name FROM sqlite_master WHERE type='table'").map(x => x.name);
+      if (tabs.includes('ACCOUNTLIST_V1')) return mmexSheet(g, {});
+      if (tabs.includes('splits') && tabs.includes('accounts')) L = gnucashSqlite(g); g.close(); }
+    else { const t = bankText(b);
+      if (/<gnc-v2|<gnc:book/.test(t)) L = gnucashXml(t);
+      else if (/<KMYMONEY-FILE/i.test(t)) L = kmymoneyXml(t);
+      else if (/<homebank\b/i.test(t)) L = homebankXml(t);
+      else if (/^\s*\{/.test(t) && /"masterCategories"/.test(t)) L = ynab4(JSON.parse(t));
+      else { const rows = csvRows(t); const h = (rows[0] || []).map(x => low(x).replace(/^﻿/, '')); if (h.includes('account') && h.includes('outflow') && h.includes('inflow')) L = ynabCsv(rows); } }
+  } catch (e) { return bad('Could not read this file: ' + e.message); }
+  if (!L) return bad('This file was not recognised. It can be: GnuCash (.gnucash, saved as XML or SQLite), KMyMoney (.kmy), HomeBank (.xhb), YNAB (the register CSV, or Budget.yfull of YNAB 4), or MMEX (.mmb). For a bank file, use “Import bank file”.');
+  if (!L.txs.length && !Object.keys(L.opening).length) return bad('No transactions found in this file.');
+  const m = ledgerToMmex(L);
+  mmexSheet(m, { label: L.label, prefix: L.prefix, note: `${L.txs.length.toLocaleString('en-CA')} transactions found in the ${esc(L.label)} file.${/GnuCash|KMyMoney/.test(L.label) ? ' Investment accounts come in as accounts; buying shares shows as money moved into them.' : ''}` });
+}
 /* 1.55: put the database back as it was just before the last MMEX import (a copy kept on this device) */
 async function mmexRestore() {
   const when = getSetting('mmex_backup'); if (!when) return;
-  if (!await ask(`Go back to your database as it was just before the MMEX import (${fmtDate(when.slice(0, 10))})? Everything since then on this device is replaced by that copy.`, 'Go back')) return;
+  if (!await ask(`Go back to your database as it was just before the ${getSetting('mmex_backup_src', 'MMEX')} import (${fmtDate(when.slice(0, 10))})? Everything since then on this device is replaced by that copy.`, 'Go back')) return;
   const r = await native('fileRead', { name: 'before-mmex-import.kjtdb' }); if (!r || !r.b64) return bad('The copy was not found on this device.');
   let bytes = b64ToBytes(r.b64);
   if (isEncrypted(bytes)) { const o = CRYPT ? await decryptWith(bytes, null, CRYPT.raw) : null; if (!o) return bad('The copy could not be opened.'); bytes = o.plain; }
@@ -5512,6 +5824,7 @@ async function mmexRestore() {
   save(); render(); toast('Back to before the MMEX import');
 }
 function mmexDo(m, info, map, opt) {
+  const PX = (opt.prefix || 'mmex') + ':', SRC = opt.label || 'MMEX';   /* 1.60: the same import for other programs, each with its own numbers */
   const st = { tx: 0, accts: 0, cats: 0, rules: 0, bills: 0, assets: 0, again: 0, skipped: 0, older: 0, matched: 0, adj: {} }, B = Date.now();
   /* 1.55: the accounts already here: their first entry (before this import), and their own entries to match against */
   const pre = {}, used = new Set();
@@ -5554,19 +5867,19 @@ function mmexDo(m, info, map, opt) {
     if (v === 'asset') { assetAcct[a.id] = a.name; continue; }
     if (v === 'new') {
       run('INSERT INTO accounts(name,type,institution,currency,interest_rate,owners,notes,share_pct,credit_limit) VALUES(?,?,?,?,?,1,?,100,?)',
-        [a.name, a.type, a.heldAt, a.cur, a.type === 'credit' ? null : a.rate, (a.notes + (a.closed ? ' (closed in MMEX)' : '')).trim(), a.type === 'credit' ? a.limit : null]);
+        [a.name, a.type, a.heldAt, a.cur, a.type === 'credit' ? null : a.rate, (a.notes + (a.closed ? ` (closed in ${SRC})` : '')).trim(), a.type === 'credit' ? a.limit : null]);
       if (a.closed) run("UPDATE accounts SET status='closed' WHERE id=last_insert_rowid()");
       acc[a.id] = q('SELECT last_insert_rowid() id')[0].id; st.accts++;
       /* the opening balance, on or before the first transaction, so every MMEX transaction counts as it did in MMEX */
       const d = [a.initDate, a.from].filter(Boolean).sort()[0] || today();
-      run('INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(?,?,?,?,?)', [acc[a.id], d, a.type === 'credit' ? Math.max(0, -a.init) : a.init, 'Opening balance (MMEX)', B - 1]);
+      run('INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(?,?,?,?,?)', [acc[a.id], d, a.type === 'credit' ? Math.max(0, -a.init) : a.init, `Opening balance (${SRC})`, B - 1]);
     } else acc[a.id] = +v;
   }
   /* payees */
   const pc = mmexCols(m, 'PAYEE_V1'), payees = {}; for (const p of (pc.length ? qd(m, 'SELECT * FROM PAYEE_V1') : [])) payees[p.PAYEEID] = p;
   /* splits */
   const splits = {}; if (mmexCols(m, 'SPLITTRANSACTIONS_V1').length) for (const s of qd(m, 'SELECT * FROM SPLITTRANSACTIONS_V1')) (splits[s.TRANSID] = splits[s.TRANSID] || []).push(s);
-  const have = new Set(q("SELECT import_id FROM transactions WHERE import_id LIKE 'mmex:%'").map(r => r.import_id));
+  const have = new Set(q("SELECT import_id FROM transactions WHERE import_id LIKE ?", [PX + '%']).map(r => r.import_id));
   const ins = db.prepare('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,import_id,to_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
   try {
     for (const t of qd(m, `SELECT * FROM CHECKINGACCOUNT_V1 WHERE ${info.live} ORDER BY TRANSDATE, TRANSID`)) {
@@ -5583,7 +5896,7 @@ function mmexDo(m, info, map, opt) {
       const toAmt = kind === 'transfer' && +t.TOTRANSAMOUNT > 0 && (Math.abs((+t.TOTRANSAMOUNT || 0) - (+t.TRANSAMOUNT || 0)) > 0.004 || fromCur !== toCur) ? Math.abs(+t.TOTRANSAMOUNT) : null;
       if (!acct) continue;
       const payee = kind === 'transfer' ? null : (payees[t.PAYEEID] || {}).PAYEENAME || null;
-      if (!have.has('mmex:' + t.TRANSID) && !(splits[t.TRANSID] || []).some(s => have.has(`mmex:${t.TRANSID}:${s.SPLITTRANSID}`))) {   /* 1.55: never double what is already here */
+      if (!have.has(PX + t.TRANSID) && !(splits[t.TRANSID] || []).some(s => have.has(`${PX}${t.TRANSID}:${s.SPLITTRANSID}`))) {   /* 1.55: never double what is already here */
         if (opt.mode !== 'all') { if (!older(acct, date) || (toA && !older(toA, date))) { st.older++; continue; } }
         else if (kind !== 'transfer' && already(acct, date, kind, amt, payee)) { st.matched++; continue; }
         else if (kind === 'transfer' && pre[acct] && q("SELECT 1 FROM transactions WHERE kind='transfer' AND account_id=? AND to_account_id IS ? AND abs(amount-?)<0.005 AND abs(julianday(date)-julianday(?))<=7 LIMIT 1", [acct, toA, amt, date]).length) { st.matched++; continue; }
@@ -5591,11 +5904,11 @@ function mmexDo(m, info, map, opt) {
       const note = [t.NOTES, t.TRANSACTIONNUMBER ? '#' + t.TRANSACTIONNUMBER : ''].filter(Boolean).join(' ').slice(0, 4000);
       const parts = splits[t.TRANSID] && kind !== 'transfer' ? splits[t.TRANSID] : null;
       if (parts) {
-        for (const s of parts) { const iid = `mmex:${t.TRANSID}:${s.SPLITTRANSID}`; if (have.has(iid)) { st.again++; continue; }
+        for (const s of parts) { const iid = `${PX}${t.TRANSID}:${s.SPLITTRANSID}`; if (have.has(iid)) { st.again++; continue; }
           const v = +s.SPLITTRANSAMOUNT || 0, k = v < 0 ? (kind === 'in' ? 'out' : 'in') : kind;
           ins.run([acct, date, k, Math.abs(v), ensureCat(s.CATEGID, s.SUBCATEGID), payee, [note, s.NOTES, '(split)'].filter(Boolean).join(' ').slice(0, 4000), null, null, null, B, iid, null]); st.tx++; }
       } else {
-        const iid = 'mmex:' + t.TRANSID; if (have.has(iid)) { st.again++; continue; }
+        const iid = PX + t.TRANSID; if (have.has(iid)) { st.again++; continue; }
         ins.run([acct, date, kind, amt, kind === 'transfer' || assetName ? null : ensureCat(t.CATEGID, t.SUBCATEGID), assetName ? assetName : payee, note, toA, null, null, B, iid, toAmt]); st.tx++;
         if (assetName) toLink.push([iid, assetName]);
       }
@@ -5603,7 +5916,7 @@ function mmexDo(m, info, map, opt) {
   } finally { ins.free(); }
   /* 1.18: what you marked as reconciled in MMEX counts as confirmed by the bank */
   if (tc.includes('STATUS')) for (const t of qd(m, `SELECT TRANSID FROM CHECKINGACCOUNT_V1 WHERE STATUS='R' AND ${info.live}`))
-    run("UPDATE transactions SET bank_ok=COALESCE(bank_ok,1) WHERE import_id=? OR import_id LIKE ?", ['mmex:' + t.TRANSID, 'mmex:' + t.TRANSID + ':%']);
+    run("UPDATE transactions SET bank_ok=COALESCE(bank_ok,1) WHERE import_id=? OR import_id LIKE ?", [PX + t.TRANSID, PX + t.TRANSID + ':%']);
   /* payees remember their category */
   if (opt.payees) for (const p of Object.values(payees)) { if (!(p.CATEGID > 0) || !p.PAYEENAME) continue; const c = ensureCat(p.CATEGID, p.SUBCATEGID); const pat = normPayee(p.PAYEENAME);
     if (c && pat && !q('SELECT id FROM payee_rules WHERE pattern=?', [pat]).length) { run('INSERT INTO payee_rules(pattern,category_id,created) VALUES(?,?,?)', [pat, c, B]); st.rules++; } }
@@ -5634,9 +5947,9 @@ function mmexDo(m, info, map, opt) {
   /* 1.55: every balance you confirmed stays as it is: a difference is recorded at the start of what was brought in */
   BALC = {};
   for (const [id, want] of Object.entries(opt.keep || {})) { const b = acctBalance(+id), now = b ? b.balance : 0, diff = +(want - now).toFixed(2); if (Math.abs(diff) < 0.005) continue;
-    const firstNew = (q("SELECT MIN(date) d FROM transactions WHERE (account_id=? OR to_account_id=?) AND created=? AND import_id LIKE 'mmex:%'", [+id, +id, B])[0] || {}).d || today();
+    const firstNew = (q("SELECT MIN(date) d FROM transactions WHERE (account_id=? OR to_account_id=?) AND created=? AND import_id LIKE ?", [+id, +id, B, PX + '%'])[0] || {}).d || today();
     const chk = (q('SELECT MAX(date) d FROM account_balances WHERE account_id=?', [+id])[0] || {}).d, d = chk && chk > firstNew ? chk : firstNew;
-    addCorrection(+id, d, diff, 'Opening difference from the MMEX import', B + 1); st.adj[id] = diff; BALC = {}; }
+    addCorrection(+id, d, diff, `Opening difference from the ${SRC} import`, B + 1); st.adj[id] = diff; BALC = {}; }
   return st;
 }
 /* a payment for something you own: Savings & investments (Property, Precious metals or Big purchases), linked to it */

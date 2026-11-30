@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '1.59'
+VERSION = '1.60'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -541,8 +541,12 @@ class Tracker:
                 f.set_name('MMEX database (.mmb)')
                 pats = ('*.mmb', '*.MMB')
             elif filt == 'bank':   # files downloaded from online banking
-                f.set_name('Bank files (OFX, QFX, QIF, CSV)')
-                pats = ('*.ofx', '*.qfx', '*.qbo', '*.qif', '*.csv', '*.OFX', '*.QFX', '*.QBO', '*.QIF', '*.CSV', '*.txt')
+                f.set_name('Bank files (OFX, QFX, QIF, CSV, CAMT.053, MT940, Excel, LibreOffice)')
+                pats = ('*.ofx', '*.qfx', '*.qbo', '*.qif', '*.csv', '*.OFX', '*.QFX', '*.QBO', '*.QIF', '*.CSV', '*.txt', '*.TXT',
+                        '*.xml', '*.XML', '*.sta', '*.STA', '*.mt940', '*.940', '*.xlsx', '*.XLSX', '*.ods', '*.ODS')
+            elif filt == 'apps':   # files from other money programs
+                f.set_name('GnuCash, KMyMoney, HomeBank, YNAB')
+                pats = ('*.gnucash', '*.kmy', '*.xhb', '*.csv', '*.CSV', '*.yfull', '*.json', '*.xml', '*.sqlite', '*.gnucash.sqlite')
             else:
                 f.set_name('KJT Finance database')
                 pats = ('*.sqlite', '*.db', '*.sqlite3', '*.itdb')
