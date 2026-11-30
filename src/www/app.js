@@ -1,9 +1,9 @@
-/* KJT Finance 1.47 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.48 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.47';
+const APP_VERSION = '1.48';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1235,8 +1235,8 @@ function lineChart(cid, pts, two, M, shortDates, names, opts) {
       <line class="xh" x1="0" x2="0" y1="${T}" y2="${Hh - B}" visibility="hidden"/><circle class="dot1" r="4" visibility="hidden"/>${two ? '<circle class="dot2" r="4" visibility="hidden"/>' : ''}
       <rect class="hit" x="0" y="0" width="${W}" height="${Hh}" fill="transparent"/></svg><div class="tip" hidden></div></div>`;
 }
-function bindChart() {
-  view().querySelectorAll('svg.chart').forEach(svg => {
+function bindChart(rootEl) {
+  (rootEl || view()).querySelectorAll('svg.chart').forEach(svg => {
     const c = window.__charts[svg.dataset.cid]; if (!c) return;
     const wrap = svg.parentNode, tip = wrap.querySelector('.tip');
     const show = e => {
@@ -5738,9 +5738,9 @@ function renderInvestments() {
     h += `<h2 class="sect" data-ftot="${esc(whole(tv, H))}">${invAcctName(k)}</h2><div class="card"><div class="txns" style="margin-top:0">${g.sort((a, b) => (b[1].valueH || 0) - (a[1].valueH || 0)).map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`; }
   if (!held.length) h += `<div class="card empty"><b>No investments yet</b><p class="sub">Stocks, ETFs and funds: find one by its symbol or name, say how many and what you paid. Prices come in by themselves.</p>${versesOn() ? verseHtml('Matthew 25:21') : ''}</div>`;
   h += `<button class="btn wide" data-act="add-inv">+ Add an investment</button>`;
-  { let line = 'Try investing with play money: real prices, real fees, no risk';   /* 1.47: a doorway into the practice world */
+  { let line = 'Try yourself: invest play money at real prices and see how you would do';   /* 1.47: a doorway into the practice world */
     if (playOn() && q('SELECT 1 FROM play_trades LIMIT 1').length) { const c = playCfg(), v = playValue(playTrades()).v; line = `Your play portfolio: ${money(v, H)} <b class="${signCls(v - c.cash)}">${pct(v / c.cash - 1)}</b>`; }
-    h += `<button class="playcta" data-act="play"><span class="pc-t">🎮 Practice world</span><span class="pc-s">${line}</span><span class="pc-go">Enter the game ›</span></button>`; }
+    h += `<button class="playcta" data-act="play"><span class="pc-t">🎮 Practice world</span><span class="pc-s">${line}</span><span class="pc-go">${playOn() ? 'Enter the game ›' : 'Try your luck ›'}</span></button>`; }
   if (past.length) h += `<h2 class="sect" data-fdef="1">Sold or cashed <span class="sub">${past.length}</span></h2><div class="card"><div class="txns" style="margin-top:0">${past.map(([i, s2]) => invRow(i, s2)).join('')}</div></div>`;
   view().innerHTML = h;
 }
@@ -6038,7 +6038,7 @@ function renderPlay() {
     view().innerHTML = banner + `<div class="card"><h3 style="margin-top:0">🎯 Practice with play money</h3>
       <p>See how you would do with real money, without risking any. Buy and sell real stocks, ETFs and funds, and gold and silver, at their real prices, pay realistic fees, and watch how your choices do over the weeks and months.</p>
       <ul class="plist"><li>Real prices, updated with ↻</li><li>Real costs: a fee per trade, and a charge to change currency</li><li>Try an earlier start date to see how you would have done</li><li>Compared with simply holding one broad index fund</li><li>Never mixed with your real money, totals or reports</li></ul>
-      <button class="btn wide" data-act="play-setup">Start with play money</button></div>`;
+      <button class="btn wide" data-act="play-setup">🎲 Try your luck</button></div>`;
     return; }
   const c = playCfg(), trs = playTrades(), now = playValue(trs), s = now.s, gain = now.v - c.cash, days = Math.max(0, dnum(today()) - dnum(c.began));
   const bv = playBench(c), held = Object.values(s.pos).filter(p => p.qty > 0).sort((a, b) => (b.value || 0) - (a.value || 0));
@@ -6081,6 +6081,21 @@ function playChart(c, trs) {
   if (pts[pts.length - 1][0] !== today()) pts.push([today(), playValue(trs).v, playBench(c)]);
   return lineChart('play', pts, pts.some(p => p[2] != null), home(), span <= 183, ['Your choices', 'All in ' + c.bench], { dec: 0 });
 }
+/* 1.48: a look at the price before you buy, and on each holding (only the one you look at is loaded) */
+const PLOOK = [['1M', 31], ['6M', 183], ['1Y', 366], ['5Y', 1827]];
+async function playLook(box, sym, rg) {
+  const w = box.querySelector('.plook'); if (!w) return; rg = rg || w.dataset.rg || '1Y'; w.dataset.rg = rg; w.dataset.sym = sym;
+  const key = pkey(sym), from = dstr(dnum(today()) - PLOOK.find(x => x[0] === rg)[1]);
+  if (!isMetal(sym) && q('SELECT COUNT(*) n FROM price_history WHERE symbol=? AND date<?', [key, dstr(dnum(today()) - 300)])[0].n < 5) {
+    w.innerHTML = '<p class="sub">Getting the price history…</p>'; await stockHistory(sym); if (w.dataset.sym !== sym) return; }
+  const h = q('SELECT date, price FROM price_history WHERE symbol=? AND date>=? AND date<? ORDER BY date', [key, from, today()]), live = playPx(sym); if (live) h.push({ date: today(), price: live.price });
+  const chips = `<div class="segs fcsegs small">${PLOOK.map(x => `<button type="button" class="seg${x[0] === rg ? ' on' : ''}" data-plook="${x[0]}">${x[0]}</button>`).join('')}</div>`;
+  if (h.length < 2) { w.innerHTML = chips + '<p class="sub">No price history to show yet (needs a connection).</p>'; return; }
+  const cur = isMetal(sym) ? 'USD' : ((q('SELECT currency FROM prices WHERE symbol=?', [key])[0] || {}).currency || home()), v = h.map(r => r.price), ch = v[v.length - 1] / v[0] - 1;
+  w.innerHTML = `<div class="plookh"><b>Its price: ${money(v[v.length - 1], cur)}${isMetal(sym) ? ' /oz' : ''}</b><span class="${signCls(ch)}">${pct(ch)} over this time</span></div>${chips}
+    ${lineChart('plook', h.map(r => [r.date, r.price]), false, cur, rg !== '5Y', ['Price'])}<p class="sub" style="margin:2px 0 0">High ${money(Math.max(...v), cur)} · low ${money(Math.min(...v), cur)}</p>`;
+  bindChart(w);
+}
 function playSetup() {
   const on = playOn(), c = playCfg(), H = home();
   openSheet(`<h2>${on ? 'Practice settings' : 'Practice with play money'}</h2>
@@ -6092,7 +6107,7 @@ function playSetup() {
     <p class="hint">Dealers sell coins and bars a few percent above the spot price and buy them back a little below it.</p>
     ${field('bench', 'Compare with this index fund (symbol)', c.bench, 'autocomplete="off"')}
     <p class="hint">${H === 'USD' ? 'VT holds the whole world\'s stock market; VOO or SPY the 500 largest US companies.' : 'XEQT.TO holds the whole world\'s stock market; VFV.TO the 500 largest US companies; XIC.TO the Canadian market.'}</p>
-    <div class="btns"><button class="btn" data-f="save">${on ? 'Save' : 'Start'}</button><button class="btn light" data-f="cancel">Cancel</button></div>
+    <div class="btns"><button class="btn" data-f="save">${on ? 'Save' : '🎲 Try your luck'}</button><button class="btn light" data-f="cancel">Cancel</button></div>
     ${on ? '<div class="btns"><button class="btn danger" data-f="reset">Start over</button><button class="btn light" data-f="stop">Stop practising</button></div>' : ''}`, box => {
     box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       if (f === 'reset' || f === 'stop') { if (!await ask(f === 'reset' ? 'Start over? All practice trades are removed. Your real money is not touched.' : 'Stop practising? All practice trades and settings are removed. Your real money is not touched.', f === 'reset' ? 'Remove and start over' : 'Remove')) return;
@@ -6118,6 +6133,7 @@ function playBuy(sym0) {
     ${sym0 ? '' : `<label class="f"><span>Find it: symbol or name</span><div class="srow"><input name="find" autocomplete="off" placeholder="e.g. XEQT, VFV, Apple, Shopify"><button class="btn light" data-f="find" type="button">Search</button></div></label><div class="ires"></div>
     <p class="hint" style="margin-bottom:4px">Or precious metals, at today's price:</p><div class="segs fcsegs small">${METALS.map(m => `<button type="button" class="seg" data-metal-pick="${m.sym}">${m.name}</button>`).join('')}</div>`}
     <div class="ipicked"${sym0 ? '' : ' hidden'}>
+      <div class="plook"></div>
       <div class="segs fcsegs small pby"><button type="button" class="seg on" data-by="amt">An amount to spend</button><button type="button" class="seg" data-by="qty">A number of ${unit()}</button></div>
       <div class="f2">${field('amt', `How much to spend (${H})`, '', 'inputmode="decimal"')}${field('date', 'Day', noTrades && c.began < today() ? c.began : today(), `type="date" max="${today()}" min="${c.began}"`)}</div>
       <p class="hint">Cash you have: ${money(cashNow, H)}${c.began < today() ? '. An earlier day buys at that day\'s closing price.' : ''}</p>
@@ -6144,7 +6160,7 @@ function playBuy(sym0) {
         <p class="sub" style="margin:4px 0 0">+ fee ${money(c.fee, H)}${fxc ? ` + currency ${money(fxc, H)}` : ''} = <b>${money(tot, H)}</b>${tot > cashNow + 0.005 ? ' <span class="warn-t">· more than your cash</span>' : ''}</p>`; };
     const showPicked = p => { pick = p; box.querySelector('.ipicked').hidden = false; const ic = box.querySelector('.iclose'); if (ic) ic.hidden = true;
       const dl = box.querySelector('[name=date]').closest('label'); if (isMetal(p.symbol)) { box.querySelector('[name=date]').value = today(); dl.hidden = true; } else dl.hidden = false;
-      setBy(by); box.querySelector('[name=amt]').focus(); calc(); };
+      setBy(by); playLook(box, p.symbol); box.querySelector('[name=amt]').focus(); calc(); };
     const setBy = m => { by = m; box.querySelectorAll('[data-by]').forEach(x => x.classList.toggle('on', x.dataset.by === m)); box.querySelector('[data-by=qty]').textContent = 'A number of ' + unit();
       box.querySelector('[name=amt]').closest('label').querySelector('span').textContent = m === 'amt' ? `How much to spend (${H})` : 'How many ' + unit(); };
     const find = async () => { const v = (box.querySelector('[name=find]').value || '').trim(); if (!v) return; const res = box.querySelector('.ires'); res.innerHTML = '<p class="sub">Searching…</p>';
@@ -6153,8 +6169,10 @@ function playBuy(sym0) {
       res.querySelectorAll('.ipick').forEach(bn => bn.onclick = () => { const x = r[+bn.dataset.k]; res.innerHTML = `<p class="sub">Chosen: <b>${esc(x.symbol)}</b> · ${esc(x.name)}</p>`; showPicked(x); }); };
     const fi = box.querySelector('[name=find]'); if (fi) { fi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } }); setTimeout(() => fi.focus(), 50); }
     let tmr; box.addEventListener('input', e => { if (e.target.name === 'amt' || e.target.name === 'date') { clearTimeout(tmr); tmr = setTimeout(calc, 300); } });
+    if (sym0) playLook(box, sym0);
     if (sym0) { if (isMetal(sym0)) { box.querySelector('[name=date]').value = today(); box.querySelector('[name=date]').closest('label').hidden = true; } setTimeout(() => box.querySelector('[name=amt]').focus(), 50); }
-    box.onclick = async e => { if (e.target.dataset.by) { setBy(e.target.dataset.by); box.querySelector('[name=amt]').value = ''; box.querySelector('[name=amt]').focus(); return calc(); }
+    box.onclick = async e => { if (e.target.dataset.plook) return playLook(box, pick.symbol, e.target.dataset.plook);
+      if (e.target.dataset.by) { setBy(e.target.dataset.by); box.querySelector('[name=amt]').value = ''; box.querySelector('[name=amt]').focus(); return calc(); }
       const mp = e.target.dataset.metalPick; if (mp) { box.querySelectorAll('[data-metal-pick]').forEach(x => x.classList.toggle('on', x === e.target)); return showPicked({ symbol: mp, name: METALS.find(m => m.sym === mp).name }); }
       const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); if (f === 'find') return find();
       if (f === 'save') { await calc(); if (!plan) return bad('Check the amount and the day.'); playAdd(Object.assign({ kind: 'buy' }, plan)); } };
@@ -6199,7 +6217,7 @@ async function playDelTrade(id) {
 function playHolding(sym) {
   const H = home(), s = playValue(playTrades()).s, p = s.pos[sym]; if (!p) return;
   const g = p.value != null ? p.value - p.cost : null;
-  openSheet(`<h2>${esc(isMetal(sym) ? p.name : sym)} <span class="sub">play money</span></h2><p class="sub" style="margin-top:-6px">${esc(p.name || '')}</p>
+  openSheet(`<h2>${esc(isMetal(sym) ? p.name : sym)} <span class="sub">play money</span></h2><p class="sub" style="margin-top:-6px">${esc(p.name || '')}</p><div class="plook"></div>
     <div class="rows"><div class="row"><span class="k">You hold</span><span class="v">${fmtNum(p.qty)}${isMetal(sym) ? ' oz' : ''}</span></div>
       <div class="row"><span class="k">Price now${isMetal(sym) ? ' (spot, per oz)' : ''}</span><span class="v">${p.price != null ? money(p.price, p.cur || H) : '—'}</span></div>
       <div class="row"><span class="k">Value</span><span class="v">${p.value != null ? money(p.value, H) : '—'}</span></div>
@@ -6208,7 +6226,8 @@ function playHolding(sym) {
       ${p.real ? `<div class="row"><span class="k">From sales</span><span class="v ${signCls(p.real)}">${sgnW(p.real, H)}</span></div>` : ''}</div>
     <div class="btns"><button class="btn" data-f="buy">+ Buy more</button><button class="btn light" data-f="sell">Sell</button></div>
     <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
-    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'buy') playBuy(sym); else if (f === 'sell') playSell(sym); };
+    playLook(box, sym);
+    box.onclick = e => { if (e.target.dataset.plook) return playLook(box, sym, e.target.dataset.plook); const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'buy') playBuy(sym); else if (f === 'sell') playSell(sym); };
   });
 }
 

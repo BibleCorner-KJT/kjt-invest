@@ -878,3 +878,4 @@ body.playmode nav#tabs { background: #120f42; }
 @keyframes pcpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 201, 92, .6); } 50% { box-shadow: 0 0 0 8px rgba(255, 201, 92, 0); } }
 @media (prefers-reduced-motion: reduce) { .playcta .pc-go { animation: none; } }
 .pmus { margin-left: auto; align-self: flex-start; background: rgba(10, 8, 40, .6); color: #ffd889; border: 1px solid #ffc95c88; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: .85rem; cursor: pointer; }
+.plook { margin: 6px 0 10px; } .plookh { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .92rem; }
