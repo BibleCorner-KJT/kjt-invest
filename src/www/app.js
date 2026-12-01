@@ -1,9 +1,9 @@
-/* KJT Finance 1.62 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.63 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.62';
+const APP_VERSION = '1.63';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1489,7 +1489,7 @@ function summaryHtml(t) {
       <div class="arow tot"><span class="sw"></span><span class="al"><b>Net worth</b></span><span class="ap"></span><span class="av"><b>${whole(t.total, H)}</b></span><span class="go"></span></div></div>
     <div class="sumcf"><div class="row" style="padding:0"><b>Cash flow, last ${n === 1 ? 'month (this month so far)' : n + ' months'}</b><span class="sub">${fmtDate(a)} – ${fmtDate(b)}</span></div>
       <div class="segs" style="margin:8px 0">${CF_TABS.map(([k]) => `<button class="seg${n === k ? ' on' : ''}" data-act="cf-n" data-v="${k}">${k} mo</button>`).join('')}</div>
-      <div class="ie3"><div class="stat tap" data-drill="MIN" data-da="${a}" data-db="${b}" data-dt="Money in"><div class="k">Money in</div><div class="v up">${whole(S.moneyIn, H)}</div></div><div class="stat tap" data-drill="MOUT" data-da="${a}" data-db="${b}" data-dt="Money out"><div class="k">Money out</div><div class="v down">${whole(S.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(net)}">${(net >= 0 ? '+' : '−') + whole(Math.abs(net), H)}</div></div></div>
+      <div class="ie3"><div class="stat tap" data-drill="MIN" data-d1="${a}" data-d2="${b}" data-dt="Money in"><div class="k">Money in</div><div class="v up">${whole(S.moneyIn, H)}</div></div><div class="stat tap" data-drill="MOUT" data-d1="${a}" data-d2="${b}" data-dt="Money out"><div class="k">Money out</div><div class="v down">${whole(S.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(net)}">${(net >= 0 ? '+' : '−') + whole(Math.abs(net), H)}</div></div></div>
       ${n > 1 ? `<div class="sub" style="margin-top:6px">${whole(S.moneyIn / n, H)} in and ${whole(S.moneyOut / n, H)} out a month on average</div>
         <div class="iebars" style="grid-template-columns:repeat(${n},1fr)">${mlist.map(x => `<div class="ieb" title="${x.ym}: in ${whole(x.inn, H)}, out ${whole(x.out, H)}"><div class="iebp"><i class="in" style="height:${(x.inn / mx * 100).toFixed(1)}%"></i><i class="out" style="height:${(x.out / mx * 100).toFixed(1)}%"></i></div><span>${MONTHS[+x.ym.slice(5, 7) - 1][0]}</span></div>`).join('')}</div>
         <div class="legend"><span><i class="lin"></i>Money in</span><span><i class="lout"></i>Money out</span></div>` : ''}
@@ -2665,6 +2665,8 @@ view().addEventListener('click', e => {
     case 'cat-closeall': state.copen = new Set(); render(); break;
     case 'cat-slash': catSlashFix(); break;
     case 'cat-dups': catDupFix(); break;
+    case 'tx-out': outMenu(txOutSpec); break;
+    case 'rep-out': outMenu(() => reportSpec(el.dataset.d1, el.dataset.d2)); break;
     case 'rent-auto': rentAutoForm(+d.id); break;
     case 'rent-got': rentGot(+d.id, true); break;
     case 'rent-none': rentGot(+d.id, false); break;
@@ -3235,6 +3237,7 @@ function txListHtml() {
   const tops = C.rows.filter(c => !c.parent_id);
   const lookAt = [state.txLink ? '🔗 ' + linkLabel(state.txLink) : '', state.txCat ? (state.txCat === 'none' ? 'No category' : cats().label(+state.txCat)) : '', state.txAcct ? (q('SELECT name FROM accounts WHERE id=?', [+state.txAcct])[0] || {}).name : '', state.txSearch ? '“' + state.txSearch + '”' : ''].filter(Boolean).join(' · ');
   TXSHOWN = { n: txs.length, inn, out, H };
+  TXOUT = { txs, A, H, inn, out, period: label, what: lookAt };
   let h = `<h2 class="sect" data-ftot="${esc(sgnW(inn - out, home()))}">Transactions${lookAt ? ` <span class="sub">${state.txCat && state.txCat !== 'none' ? catIco(+state.txCat) : ''}${esc(lookAt)}</span>` : ''}${state.txLink || state.txCat || state.txSearch ? ' <button class="linkbtn" data-act="tx-clear" style="font-size:.8rem">✕ show all</button>' : ''}</h2><div class="card">
     <div class="segs">${[['m', 'Month'], ['y', 'Year'], ['all', 'All']].map(([k, l]) => `<button class="seg${per === k ? ' on' : ''}" data-txper="${k}">${l}</button>`).join('')}</div>
     <div class="ysel">${prev ? `<button data-txm="${prev}" aria-label="Before">‹</button>` : '<span></span>'}<b>${label}</b>${next ? `<button data-txm="${next}" aria-label="After">›</button>` : '<span></span>'}</div>
@@ -3245,7 +3248,7 @@ function txListHtml() {
     <div class="ie3"><div class="stat"><div class="k">In</div><div class="v up">${money(inn, H)}</div></div><div class="stat"><div class="k">Out</div><div class="v down">${money(out, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(inn - out)}">${money(inn - out, H)}</div></div></div>
     ${unsorted && state.txCat !== 'none' ? `<button class="btn wide light sortcta" data-act="sort-uncat"><b>${unsorted}</b> without a category: choose one for them</button>` : ''}
     <div class="btns"><button class="btn" data-act="add-tx">+ New transaction</button><button class="btn light" data-act="bank-import"${state.txAcct ? ` data-id="${state.txAcct}"` : ''}>Import bank file</button></div>
-    ${txs.length ? `<div class="btns"><button class="btn light" data-act="select-tx">Select several…</button><button class="btn light" data-act="find-dups">Find duplicates</button></div>` : ''}</div>`;
+    ${txs.length ? `<div class="btns"><button class="btn light" data-act="select-tx">Select several…</button><button class="btn light" data-act="find-dups">Find duplicates</button><button class="btn light" data-act="tx-out">🖨 Print, PDF or copy</button></div>` : ''}</div>`;
   if (!txs.length) return h + `<div class="card empty">${state.txCat === 'none' ? 'Every transaction here has a category ✓' : 'No transactions here' + (srch || state.txCat ? ' with these filters' : '') + '.'}${state.txCat || srch ? '<div class="btns"><button class="btn light" data-act="tx-clear">Show all transactions</button></div>' : ''}</div>`;
   /* headings: the day when sorted by date, the category when sorted by category, none otherwise (each row then shows its date) */
   const byDate = sort === 'new' || sort === 'old', head = t => byDate ? t.date : sort === 'cat' ? C.label(t.category_id) : null;
@@ -3688,20 +3691,20 @@ function drillSheet(S, key, title) {
     <div class="txlist drl">${L.slice(0, 600).map(x => x.t ? `<div class="txrow" data-dtx="${x.t.id}"><div class="txl"><div class="txt">${esc(x.t.payee || C.label(x.t.category_id) || '—')}</div><div class="sub">${fmtDate(x.t.date)} · ${esc(C.label(x.t.category_id) || 'No category')} · ${esc(A[x.t.account_id] || '')}</div></div><div class="txa">${whole(x.v, H)}</div></div>`
       : `<div class="txrow" data-go="property"><div class="txl"><div class="txt">${esc(x.label)}</div><div class="sub">${esc(x.note || '')}</div></div><div class="txa">${whole(x.v, H)}</div></div>`).join('') || '<p class="sub">Nothing in this period.</p>'}</div>
     ${L.length > 600 ? '<p class="sub">The first 600 are shown.</p>' : ''}
-    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
-    box.onclick = e => { const r = e.target.closest('[data-dtx]'); if (r) { closeSheet(); return txForm(+r.dataset.dtx); } if (e.target.closest('[data-go]')) return closeSheet(); if (e.target.dataset.f === 'cancel') closeSheet(); };
+    <div class="btns"><button class="btn light" data-f="out">🖨 Print, PDF or copy</button><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    box.onclick = e => { if (e.target.dataset.f === 'out') { const spec = drillSpec(S, L, title); closeSheet(); return outMenu(() => spec); } const r = e.target.closest('[data-dtx]'); if (r) { closeSheet(); return txForm(+r.dataset.dtx); } if (e.target.closest('[data-go]')) return closeSheet(); if (e.target.dataset.f === 'cancel') closeSheet(); };
   });
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-drill]'); if (!t || !APP_READY) return; e.preventDefault(); e.stopPropagation();
-  drillSheet(spendBy(t.dataset.da, t.dataset.db), t.dataset.drill, t.dataset.dt || 'What it is made of');
+  drillSheet(spendBy(t.dataset.d1, t.dataset.d2), t.dataset.drill, t.dataset.dt || 'What it is made of');
 }, true);
 function reportsHtml() {
   const H = home(); state.rp = state.rp || 'm';
   const [a, b, months] = periodRange(state.rp), len = dnum(b) - dnum(a) + 1;
   const pa = dstr(dnum(a) - len), pb = dstr(dnum(a) - 1);
   const cur = spendBy(a, b), prev = spendBy(pa, pb);
-  const D = (k, t) => ` data-drill="${esc(k)}" data-da="${a}" data-db="${b}" data-dt="${esc(t)}"`;
+  const D = (k, t) => ` data-drill="${esc(k)}" data-d1="${a}" data-d2="${b}" data-dt="${esc(t)}"`;
   const segs = RPERIODS.map(([k, l]) => `<button class="seg${state.rp === k ? ' on' : ''}" data-rp="${k}">${l}</button>`).join('');
   /* smart notes */
   const notes = [];
@@ -3721,7 +3724,7 @@ function reportsHtml() {
   for (const l of q('SELECT * FROM loans WHERE closed=0 AND due_date<?', [today()])) { const s = loanStats(l); if (s.owed > 0.005) notes.push(`<span class="down">${esc(l.person)} is late repaying ${money(s.owed, l.currency || H)} (due ${fmtDate(l.due_date)}).</span>`); }
   for (const c of q("SELECT * FROM accounts WHERE type='credit' AND credit_limit>0")) { const bl = acctBalance(c.id); if (bl && -bl.balance / c.credit_limit > 0.7) notes.push(`<span class="down">${esc(c.name)} is at ${Math.round(-bl.balance / c.credit_limit * 100)}% of its limit.</span>`); }
   const max = sorted.length ? sorted[0][1] : 1;
-  let h = `<h2 class="sect" data-ftot="${esc(sgnW(cur.totalIn - cur.total, H))} left">Reports</h2><div class="btns" style="margin:0 0 8px"><button class="btn light" data-act="asset-report">📊 Properties and assets: money report</button></div><div class="card"><div class="segs">${segs}</div>
+  let h = `<h2 class="sect" data-ftot="${esc(sgnW(cur.totalIn - cur.total, H))} left">Reports</h2><div class="btns" style="margin:0 0 8px"><button class="btn light" data-act="rep-out" data-d1="${a}" data-d2="${b}">🖨 Print, PDF or copy</button><button class="btn light" data-act="asset-report">📊 Properties and assets: money report</button></div><div class="card"><div class="segs">${segs}</div>
     <div class="ie3"><div class="stat tap"${D('IN', 'Income')}><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat tap"${D('OUT', 'Spending')}><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over <small class="sub">(property rent and costs included)</small></div><div class="v ${signCls(cur.totalIn - cur.total)}">${whole(cur.totalIn - cur.total, H)}</div></div></div>
     <div class="flowbox"><div class="flowh">Money in and out <small class="sub">every deposit and payment, except moves between your own accounts</small></div>
       <div class="ie3"><div class="stat tap"${D('MIN', 'Money in')}><div class="k">Money in</div><div class="v up">${whole(cur.moneyIn, H)}</div></div><div class="stat tap"${D('MOUT', 'Money out')}><div class="k">Money out</div><div class="v down">${whole(cur.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(cur.moneyIn - cur.moneyOut)}">${whole(cur.moneyIn - cur.moneyOut, H)}</div></div></div>
@@ -3828,6 +3831,79 @@ function printSummary() {
   h += `<footer class="pf">Made with KJT Finance ${APP_VERSION} · printed from your own device; nothing was sent anywhere.</footer></div>`;
   document.getElementById('print').innerHTML = h;
   native('print', { title: 'KJT Finance summary ' + now }).then(r => { if (r && r.error === 'unknown command') window.print(); else if (r && r.error) toast('Could not print: ' + r.error); });
+}
+/* ================= 1.63: print, save as PDF, spreadsheet or copy any list or report =================
+   spec: { title, sub, name (file name without extension), tables: [{ h, cols: [...], rows: [[...]], num: [column indexes with amounts], tot: [...] }], note } */
+function outPrint(spec) {
+  const now = today(), esc2 = v => esc(v == null ? '' : String(v));
+  let h = `<div class="ph"><div><h1>${esc2(spec.title)}</h1><div class="pmeta">${esc2(spec.sub || '')}</div></div><div class="plogo">KJT Finance</div></div>`;
+  for (const t of spec.tables) {
+    if (t.h) h += `<h2>${esc2(t.h)}${t.small ? ` <small>${esc2(t.small)}</small>` : ''}</h2>`;
+    h += `<table><thead><tr>${t.cols.map((c, i) => `<th${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map((v, i) => `<td${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(v)}</td>`).join('')}</tr>`).join('')}
+      ${t.tot ? `<tr class="tot">${t.tot.map((v, i) => `<td${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(v)}</td>`).join('')}</tr>` : ''}</tbody></table>`;
+  }
+  if (spec.note) h += `<p class="pnote">${esc2(spec.note)}</p>`;
+  h += `<footer class="pf">Made with KJT Finance ${APP_VERSION} on ${fmtDate(now)} · printed from your own device; nothing was sent anywhere.</footer>`;
+  printHtml(spec.title, h);
+}
+function printHtml(title, inner) {
+  document.getElementById('print').innerHTML = inner;
+  native('print', { title: 'KJT Finance - ' + title }).then(r => { if (r && r.error === 'unknown command') window.print(); else if (r && r.error) toast('Could not print: ' + r.error); });
+}
+const outText = (spec, sep) => spec.tables.map(t => [t.h ? [t.h] : null, t.cols, ...t.rows, t.tot || null].filter(Boolean).map(r => r.map(v => sep === '\t' ? String(v == null ? '' : v).replace(/[\t\n]/g, ' ') : v))).flat();
+async function outCopy(spec) {
+  const txt = [spec.title, spec.sub || ''].concat(outText(spec, '\t').map(r => r.join('\t'))).join('\n');
+  let ok = false; try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) {}
+  if (!ok) { try { const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.append(ta); ta.select(); ok = document.execCommand('copy'); ta.remove(); } catch (e) {} }
+  if (ok) return toast('Copied: paste it into an email, a document or a spreadsheet');
+  openSheet(`<h2>Copy</h2><p class="sub">Select all of it and copy:</p><textarea style="width:100%;height:50vh;font:12px monospace" readonly>${esc(txt)}</textarea><div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => { const ta = box.querySelector('textarea'); ta.focus(); ta.select(); box.onclick = e => { if (e.target.dataset.f === 'cancel') closeSheet(); }; });
+}
+async function outCsv(spec) {
+  const rows = outText(spec, ',').reduce((acc, r, i, all) => acc.concat([r]), []);
+  const bytes = new TextEncoder().encode('﻿' + toCsv([[spec.title], [spec.sub || '']].concat(rows)));
+  const r = await native('exportDb', { b64: bytesToB64(bytes), name: (spec.name || 'kjt-finance') + '-' + today() + '.csv' });
+  if (r.ok) toast('Saved' + (r.where ? ' to ' + r.where : '')); else if (r.error) toast('Not saved: ' + r.error);
+}
+function outMenu(make) {   /* make(): builds the spec when asked, so it is always what is on the screen now */
+  const spec = make(); const n = spec.tables.reduce((x, t) => x + t.rows.length, 0);
+  openSheet(`<h2>🖨 Print, save or copy</h2><p class="sub" style="margin-top:-4px"><b>${esc(spec.title)}</b>${spec.sub ? ' · ' + esc(spec.sub) : ''} · ${n} line${n === 1 ? '' : 's'}</p>
+    <div class="btns" style="flex-direction:column">
+      <button class="btn" data-f="print">🖨 Print, or save as PDF</button>
+      <button class="btn light" data-f="csv">📊 Save for a spreadsheet (CSV: LibreOffice, Excel)</button>
+      <button class="btn light" data-f="copy">📋 Copy (paste into an email, a document or a spreadsheet)</button>
+      <button class="btn light" data-f="cancel">Cancel</button></div>
+    <p class="hint">To save a PDF, choose “Save as PDF” (or “Print to file”) as the printer.</p>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'print') outPrint(spec); if (f === 'csv') outCsv(spec); if (f === 'copy') outCopy(spec); };
+  });
+}
+/* the Reports page for a period, as tables */
+function reportSpec(a, b) {
+  const S = spendBy(a, b), H = home(), m = v => (Math.round(v * 100) / 100).toFixed(2), pc = (v, t) => t ? Math.round(v / t * 100) + '%' : '';
+  const srt = o => Object.entries(o).sort((x, y) => y[1] - x[1]);
+  const T = [{ h: 'Summary', small: 'in ' + H + ', your share', cols: ['', 'Amount'], num: [1], rows: [['Income', m(S.totalIn)], ['Spending', m(S.total)], ['Left over', m(S.totalIn - S.total)], ['Money in (all of it)', m(S.moneyIn)], ['Money out (all of it)', m(S.moneyOut)]] }];
+  const out = srt(S.out); if (out.length) T.push({ h: 'Where the money goes', cols: ['Category', 'Amount', 'Share'], num: [1, 2], rows: out.map(([k, v]) => [k, m(v), pc(v, S.total)]), tot: ['Spending', m(S.total), '100%'] });
+  const inc = srt(S.inc); if (inc.length) T.push({ h: 'Where the money comes from', cols: ['Category', 'Amount', 'Share'], num: [1, 2], rows: inc.map(([k, v]) => [k, m(v), pc(v, S.totalIn)]), tot: ['Income', m(S.totalIn), '100%'] });
+  const fi = srt(S.flowIn), fo = srt(S.flowOut);
+  if (fi.length || fo.length) T.push({ h: 'Other money in and out', small: 'not income or spending: loans, assets bought or sold, savings', cols: ['', 'Amount'], num: [1], rows: fi.map(([k, v]) => ['In: ' + k, m(v)]).concat(fo.map(([k, v]) => ['Out: ' + k, m(v)])) });
+  const pay = srt(S.payees).slice(0, 25); if (pay.length) T.push({ h: 'Paid to most', cols: ['Paid to', 'Amount'], num: [1], rows: pay.map(([k, v]) => [k, m(v)]) });
+  return { title: 'Report', sub: `${fmtDate(a)} – ${fmtDate(b)} · amounts in ${H}, your share`, name: 'kjt-finance-report', tables: T,
+    note: 'Income and spending include the rent and costs set on your properties for months without linked transactions, as on the Reports page.' };
+}
+/* a "what it is made of" list, as a table */
+function drillSpec(S, L, title) {
+  const C = cats(), A = Object.fromEntries(q('SELECT id, name FROM accounts').map(x => [x.id, x.name])), tot = L.reduce((x, y) => x + y.v, 0);
+  return { title, sub: `${fmtDate(S.a)} – ${fmtDate(S.b)} · in ${home()}, your share`, name: 'kjt-finance-detail',
+    tables: [{ cols: ['Date', 'Paid to / from', 'Category', 'Account', 'Amount'], num: [4], rows: L.map(x => x.t ? [x.t.date, x.t.payee || '', C.label(x.t.category_id) || 'No category', A[x.t.account_id] || '', x.v.toFixed(2)] : [x.ym || '', x.label, x.note || '', '', x.v.toFixed(2)]), tot: ['', '', '', 'Total', tot.toFixed(2)] }] };
+}
+/* the transactions list exactly as filtered and sorted on the screen (all of it, not only what is scrolled into view) */
+let TXOUT = null;
+function txOutSpec() {
+  const o = TXOUT; if (!o) return { title: 'Transactions', tables: [] }; const C = cats(), H = o.H;
+  const rows = o.txs.map(t => { const a = o.A[t.account_id] || {}, cur = a.currency || H, sg = t.kind === 'in' ? 1 : t.kind === 'out' ? -1 : -1;
+    return [t.date, a.name || '', t.kind === 'transfer' ? '→ ' + ((o.A[t.to_account_id] || {}).name || '') : t.payee || '', t.kind === 'transfer' ? 'Transfer' : C.label(t.category_id) || 'No category', t.note || '', (sg * t.amount).toFixed(2), cur, t.nobal ? (isExpRent(t) ? 'expected' : 'detail only') : ''];
+  });
+  return { title: 'Transactions' + (o.what ? ': ' + o.what : ''), sub: o.period + ` · ${o.txs.length} transactions · in ${money(o.inn, H)}, out ${money(o.out, H)}, net ${money(o.inn - o.out, H)} (${H})`, name: 'kjt-finance-transactions',
+    tables: [{ cols: ['Date', 'Account', 'Paid to / from', 'Category', 'Note', 'Amount', 'Currency', ''], rows, num: [5] }] };
 }
 function printMenu() {
   openSheet(`<h2>Print or save as PDF</h2>
@@ -6404,8 +6480,10 @@ function assetReportHtml(only) {
   return h + `<p class="sub" style="margin-top:10px">Money in and out come from what is set on each property (rent, taxes, fees) and from the transactions linked to it; rent actually received replaces the planned rent. Value today is your latest estimate.</p>`;
 }
 function assetReport(only) {
-  openSheet(`<h2>📊 ${only ? esc(linkLabel(only).split(' › ')[0]) + ': money report' : 'Properties and assets: money report'}</h2>${assetReportHtml(only)}
-    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => { box.onclick = e => { if (e.target.dataset.f === 'cancel') closeSheet(); }; });
+  const ttl = only ? linkLabel(only).split(' › ')[0] + ': money report' : 'Properties and assets: money report';
+  openSheet(`<h2>📊 ${esc(ttl)}</h2>${assetReportHtml(only)}
+    <div class="btns"><button class="btn light" data-f="print">🖨 Print or save as PDF</button><button class="btn light" data-f="cancel">Close</button></div>`, box => { box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') closeSheet();
+      if (f === 'print') { closeSheet(); printHtml(ttl, `<div class="ph"><div><h1>${esc(ttl)}</h1><div class="pmeta">${fmtDate(today())} · your share</div></div><div class="plogo">KJT Finance</div></div>` + assetReportHtml(only).replace(/<button[^>]*>[^<]*<\/button>/g, '').replace(/<details class="fold"><summary><h2>/g, '<div><h2>').replace(/<\/h2><\/summary>/g, '</h2>').replace(/<\/details>/g, '</div>') + `<footer class="pf">Made with KJT Finance ${APP_VERSION} · printed from your own device; nothing was sent anywhere.</footer>`); } }; });
 }
 /* 1.57: "To check": everything the app is not sure about, in one place, to work out together.
    Nothing here changes a balance by itself: a difference you cannot explain is recorded as an error (under Balance corrections),

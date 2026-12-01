@@ -1107,3 +1107,8 @@ body.selecting main#view { padding-bottom: 90px; }
 .drl { max-height: 60vh; overflow-y: auto; }
 .drl .txrow { cursor: pointer; }
 .nbtag.exptag { color: #1864ab; border-color: #74c0fc; background: #e7f5ff; } :root[data-mode="dark"] .nbtag.exptag { color: #a5d8ff; background: transparent; } .rentexp { margin: 0 0 10px; }
+@media print {
+  #print .ie3 { display: flex; gap: 14pt; margin: 6pt 0; } #print .stat .k { font-size: 8.5pt; color: #555; } #print .stat .v { font-size: 13pt; font-weight: 700; }
+  #print h3 { font-size: 11.5pt; color: #3e093f; margin: 12pt 0 3pt; break-after: avoid; } #print .sub { color: #666; font-size: 8.5pt; }
+  #print .btns { display: none; }
+}
