@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.62",
+  "version": "1.63",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "608ffbfdc83a81c1bf1c1894cc722afd41ac9c4a3b02b90c014e406f1986bafb",
-  "notes": "Rent goes into Cash flow by itself (expected until the bank confirms it); tap any figure to see what it is made of; every category in the filter; merging asks where things go; find similar transactions."
+  "sha256": "81fb0c84ca88b27ead6d5b35347edd9cd0e10472f2616ad8b55a23b50dd60a62",
+  "notes": "Print, save as PDF, save for a spreadsheet or copy: transactions as filtered, Reports, the lists behind any figure, and the property money report."
  },
  "linux": {
-  "version": "1.62",
+  "version": "1.63",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Rent goes into Cash flow by itself (expected until the bank confirms it); tap any figure to see what it is made of; every category in the filter; merging asks where things go; find similar transactions.",
+  "notes": "Print, save as PDF, save for a spreadsheet or copy: transactions as filtered, Reports, the lists behind any figure, and the property money report.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "9c213e53b19fc1cfd26863cfed215a653c2c359e5f0d5795f11244b275fbe85d"
+   "sha256": "bba35898c24c8c98b90a6445a96ddf41490b3984a0c09e9f86f69d69c80a0d6e"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "70cbaebc08353bba5fe994714e6c1da6bb383bcaef3170960e1fe3a8fc2f9127"
+   "sha256": "a1385d8d749ae2b8c65d522c766705bff6c8e0583a043a8266f1a04ba9ccb06a"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "1d4604809be6654256a205254614d8b241eff512a11f1979b74374c25da13ac5"
+   "sha256": "a4d9d745aef9f882f9c656662602c2bb1690f8cf3651a48d642d6a7e7026e7e8"
   }
  }
 }
