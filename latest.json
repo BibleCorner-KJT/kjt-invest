@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.61",
+  "version": "1.62",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "a3c1827daebec462cbde3716b8f898f570182d2d5608fec44657d408c859bfc8",
-  "notes": "Ready for Flathub. Nothing changes for this copy: it keeps updating itself."
+  "sha256": "608ffbfdc83a81c1bf1c1894cc722afd41ac9c4a3b02b90c014e406f1986bafb",
+  "notes": "Rent goes into Cash flow by itself (expected until the bank confirms it); tap any figure to see what it is made of; every category in the filter; merging asks where things go; find similar transactions."
  },
  "linux": {
-  "version": "1.61",
+  "version": "1.62",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Ready for Flathub. Nothing changes for this copy: it keeps updating itself.",
+  "notes": "Rent goes into Cash flow by itself (expected until the bank confirms it); tap any figure to see what it is made of; every category in the filter; merging asks where things go; find similar transactions.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "3cb5259a776cd57aa903de892b439cd6a5e08416ab165c55385f7ef8cbae9b8e"
+   "sha256": "9c213e53b19fc1cfd26863cfed215a653c2c359e5f0d5795f11244b275fbe85d"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "370634bebb96d338740c592deb83a5d72af28f85618bba3dca059c32287399c4"
+   "sha256": "70cbaebc08353bba5fe994714e6c1da6bb383bcaef3170960e1fe3a8fc2f9127"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "7b70357f903602eb68d4b26aaca5a6fdbdb1d4c849473b1f1e80ec631ae2e6cb"
+   "sha256": "1d4604809be6654256a205254614d8b241eff512a11f1979b74374c25da13ac5"
   }
  }
 }
