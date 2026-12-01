@@ -1,9 +1,9 @@
-/* KJT Finance 1.61 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.62 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.61';
+const APP_VERSION = '1.62';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -183,6 +183,8 @@ function prepareDb() { BALC = {};
   const pcols = q('PRAGMA table_info(properties)').map(r => r.name);
   if (!pcols.includes('owners')) run('ALTER TABLE properties ADD COLUMN owners INTEGER DEFAULT 1');
   if (!pcols.includes('type')) run("ALTER TABLE properties ADD COLUMN type TEXT DEFAULT 'house'");
+  /* 1.62: rent added to Cash flow by itself: into which account, on which day, from which date; the last month done */
+  for (const [c0, ty] of [['rent_account', 'INTEGER'], ['rent_day', 'INTEGER'], ['rent_from', 'TEXT'], ['rent_last', 'TEXT']]) if (!pcols.includes(c0)) run(`ALTER TABLE properties ADD COLUMN ${c0} ${ty}`);
   /* 1.4: the yearly amounts of earlier versions become yearly items for that year; year-end values become value entries */
   if (!getSetting('items_migrated')) {
     for (const y of q('SELECT * FROM property_years')) {
@@ -794,7 +796,7 @@ async function switchDb(id) {
   const old = db; db = nd; try { old.close(); } catch (e) {}
   DBCUR = id; UNDO = []; REDO = []; BASE = null; USERCH = false; undoBtn(); FOLDED = null; BALC = {}; clearHist(); clearCats();
   prepareDb(); loadFx(); processRecurring();
-  Object.assign(state, { tab: 'overview', propertyId: null, accountId: null, assetId: null, loanId: null, invId: null, txAcct: '', txCat: '', txSearch: '', sel: null });
+  Object.assign(state, { tab: 'overview', propertyId: null, accountId: null, assetId: null, loanId: null, invId: null, txAcct: '', txCat: '', txSearch: '', txLink: '', sel: null });
   NAVH.length = 0; navLast = null;
   await saveNow(true); closeSheet(); dbTabsRender(); render(); toast('Now in: ' + dbName(id));
 }
@@ -1224,7 +1226,7 @@ function assetForm(id, copyOf) {
     ${shareFields(a)}
     <label class="f"><span>Notes</span><textarea name="notes">${esc(a.notes)}</textarea></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
-    ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
+    ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn light" data-f="similar">🔍 Find similar</button><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return assetForm(null, cp); }
@@ -1487,7 +1489,7 @@ function summaryHtml(t) {
       <div class="arow tot"><span class="sw"></span><span class="al"><b>Net worth</b></span><span class="ap"></span><span class="av"><b>${whole(t.total, H)}</b></span><span class="go"></span></div></div>
     <div class="sumcf"><div class="row" style="padding:0"><b>Cash flow, last ${n === 1 ? 'month (this month so far)' : n + ' months'}</b><span class="sub">${fmtDate(a)} – ${fmtDate(b)}</span></div>
       <div class="segs" style="margin:8px 0">${CF_TABS.map(([k]) => `<button class="seg${n === k ? ' on' : ''}" data-act="cf-n" data-v="${k}">${k} mo</button>`).join('')}</div>
-      <div class="ie3"><div class="stat"><div class="k">Money in</div><div class="v up">${whole(S.moneyIn, H)}</div></div><div class="stat"><div class="k">Money out</div><div class="v down">${whole(S.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(net)}">${(net >= 0 ? '+' : '−') + whole(Math.abs(net), H)}</div></div></div>
+      <div class="ie3"><div class="stat tap" data-drill="MIN" data-da="${a}" data-db="${b}" data-dt="Money in"><div class="k">Money in</div><div class="v up">${whole(S.moneyIn, H)}</div></div><div class="stat tap" data-drill="MOUT" data-da="${a}" data-db="${b}" data-dt="Money out"><div class="k">Money out</div><div class="v down">${whole(S.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(net)}">${(net >= 0 ? '+' : '−') + whole(Math.abs(net), H)}</div></div></div>
       ${n > 1 ? `<div class="sub" style="margin-top:6px">${whole(S.moneyIn / n, H)} in and ${whole(S.moneyOut / n, H)} out a month on average</div>
         <div class="iebars" style="grid-template-columns:repeat(${n},1fr)">${mlist.map(x => `<div class="ieb" title="${x.ym}: in ${whole(x.inn, H)}, out ${whole(x.out, H)}"><div class="iebp"><i class="in" style="height:${(x.inn / mx * 100).toFixed(1)}%"></i><i class="out" style="height:${(x.out / mx * 100).toFixed(1)}%"></i></div><span>${MONTHS[+x.ym.slice(5, 7) - 1][0]}</span></div>`).join('')}</div>
         <div class="legend"><span><i class="lin"></i>Money in</span><span><i class="lout"></i>Money out</span></div>` : ''}
@@ -1694,6 +1696,9 @@ function renderProperty(id) {
   else h += `<div class="txns">` + s.periods.slice().reverse().map(r => `<div class="txn" data-rent="${r.id}">
       <div class="txn-top"><span class="txn-date">${fmtDate(r.start_date)} – ${r.end_date ? fmtDate(r.end_date) : 'still rented'}</span><span class="txn-desc">${esc(r.tenant || 'Rental')}</span></div>
       <div class="txn-body"><div class="sub">Rent${s.share < 1 ? ' (whole property)' : ''}</div><div class="r"><div class="strongv">${money(r.monthly_rent, c, { dec: 0 })} <span class="freq">a month</span></div></div></div></div>`).join('') + `</div>`;
+  { const ra = p.rent_account ? (q('SELECT name FROM accounts WHERE id=?', [p.rent_account])[0] || {}).name : null;
+    h += ra && p.rent_from ? `<div class="card note" style="margin:8px 0">🔁 <b>Rent goes into Cash flow by itself</b> on the ${ordinal(p.rent_day || 1)} of each month, into <b>${esc(ra)}</b>, as <i>expected</i>: it changes the balance only when it arrives (your bank file confirms it, or you tap “It arrived”). <button class="linkbtn" data-act="rent-auto" data-id="${p.id}">Change</button></div>`
+      : s.periods.length && !p.main_home ? `<div class="card note" style="margin:8px 0"><b>No need to type the rent twice.</b> Let the app add each month's rent to Cash flow by itself, as expected until the bank confirms it. <div class="btns" style="margin-top:6px"><button class="btn small" data-act="rent-auto" data-id="${p.id}">🔁 Set it up</button></div></div>` : ''; }
   h += `<button class="btn wide light" data-act="add-rent" data-id="${p.id}">+ Add rent period</button></div>`;
   /* costs and other income */
   h += `<div class="card"><h2>Costs & other income</h2>`;
@@ -2660,6 +2665,11 @@ view().addEventListener('click', e => {
     case 'cat-closeall': state.copen = new Set(); render(); break;
     case 'cat-slash': catSlashFix(); break;
     case 'cat-dups': catDupFix(); break;
+    case 'rent-auto': rentAutoForm(+d.id); break;
+    case 'rent-got': rentGot(+d.id, true); break;
+    case 'rent-none': rentGot(+d.id, false); break;
+    case 'link-tx': navTo({ tab: 'money', msec: 'tx', txPer: 'all', txLink: el.dataset.link, txCat: '', txSearch: '', txAcct: '' }); break;
+    case 'cat-tx': navTo({ tab: 'money', msec: 'tx', txPer: 'all', txCat: String(d.id), txSearch: '', txAcct: '' }); break;
     case 'app-import': appImport(); break;
     case 'check': navRoot(); state.tab = 'check'; render(); view().scrollTop = 0; break;
     case 'chk-recon': correctAll(+d.id); break;
@@ -2677,7 +2687,7 @@ view().addEventListener('click', e => {
     case 'merge-file': mergeFile(); break;
     case 'import-ask': importAsk(); break;
     case 'copy-upd': native('copyText', { text: updateInfo && updateInfo.command || '' }).then(() => toast('Copied: open Terminal and paste it (Ctrl+Shift+V), then press Enter')); break;
-    case 'tx-clear': state.txCat = ''; state.txSearch = ''; render(); break;
+    case 'tx-clear': state.txCat = ''; state.txSearch = ''; state.txLink = ''; render(); break;
     case 'select-tx': state.sel = new Set(); render(); selBar(); break;
     case 'sort-uncat': state.txCat = 'none'; render(); state.sel = new Set(Array.from(view().querySelectorAll('[data-tx]')).map(r => +r.dataset.tx)); render(); selBar();
       toast('All of them are ticked: press Edit to choose a category, or untick some first'); break;
@@ -3139,6 +3149,7 @@ function processRecurring() {   /* automatic ones are added by themselves; the o
     if (!r) break; addFromRecurring(r, r.next_date); advance(r); added++;
   }
   if (added) { save('auto'); toast(added + ' recurring transaction' + (added > 1 ? 's' : '') + ' added'); }
+  try { const n = rentAuto(); if (n) toast(n + ' expected rent' + (n > 1 ? 's' : '') + ' added to Cash flow'); } catch (e) { console.log('rent', e); }   /* 1.62 */
 }
 function reminders(days) {   /* due (or overdue) reminders, and what is coming in the next days */
   const until = dstr(dnum(today()) + (days || 14));
@@ -3165,7 +3176,7 @@ function remindersCard() {
       <div class="txn-body"><div class="sub">loan of ${money(l.amount, l.currency || home(), { dec: 0 })}</div><div class="r"><div class="strongv">${money(s.owed, l.currency || home())}</div></div></div></div>`; }).join('');
   return `<h2 class="sect" data-ftot="${rs.length + ls.length + cards.length + mats.length} coming">Coming up <span class="sub">next 14 days</span></h2><div class="card"><div class="txns" style="margin-top:0">` + cardRows + matRows + loanRows + rs.map(r => {
     const a = q('SELECT * FROM accounts WHERE id=?', [r.account_id])[0], c = (a && a.currency) || home(), due = r.next_date <= now;
-    return `<div class="txn tap ${r.kind === 'in' ? 'inc' : 'cost'}${due && r.next_date < now ? ' od' : ''}" data-rec="${r.id}"><div class="txn-top"><span class="txn-date${due ? ' warn-t' : ''}">${due ? (r.next_date < now ? 'overdue · ' : 'today · ') : ''}${fmtDate(r.next_date)}</span><span class="txn-desc">${esc(r.payee || cats().label(r.category_id))}</span></div>
+    return `<div class="txn tap ${r.kind === 'in' ? 'inc' : 'cost'}${due && r.next_date < now ? ' od' : ''}" data-rec="${r.id}"><div class="txn-top"><span class="txn-date${due ? ' warn-t' : ''}">${due ? (r.next_date < now ? '⚠ OVERDUE · ' : 'today · ') : ''}${fmtDate(r.next_date)}</span><span class="txn-desc">${esc(r.payee || cats().label(r.category_id))}</span></div>
       <div class="txn-body"><div class="sub">${esc(FREQS[r.freq] || '')} · ${esc(a ? a.name : '')}${r.auto ? ' · added by itself' : ''}</div><div class="r"><div class="strongv">${r.kind === 'in' ? '+' : '−'}${money(r.amount, c)}</div></div></div>
       ${!r.auto && due ? `<div class="btns" style="margin-top:6px"><button class="btn" data-remdo="${r.id}">Add it</button><button class="btn light" data-remskip="${r.id}">Skip this time</button></div>` : ''}</div>`; }).join('') + `</div></div>`;
 }
@@ -3206,6 +3217,7 @@ function txListHtml() {
   const accAll = q('SELECT * FROM accounts ORDER BY abc(name)'), A = Object.fromEntries(accAll.map(a => [a.id, a])), C = cats(), accts = accAll.filter(a => acctOpen(a) || String(a.id) === String(state.txAcct));
   let sql = 'SELECT * FROM transactions WHERE date>=? AND date<=?', p = [from, to];
   if (state.txAcct) { sql += ' AND (account_id=? OR to_account_id=?)'; p.push(+state.txAcct, +state.txAcct); }
+  if (state.txLink) { sql += " AND (link=? OR link LIKE ? OR (link='split' AND link_split LIKE ?))"; p.push(state.txLink, state.txLink + ':%', '%"' + state.txLink + '%'); }   /* 1.62: linked to a property or asset */
   if (state.txCat === 'none') sql += " AND category_id IS NULL AND kind<>'transfer'";
   else if (state.txCat) { const ids = [+state.txCat].concat(C.rows.filter(c => c.parent_id === +state.txCat).map(c => c.id)); sql += ` AND category_id IN (${ids.map(() => '?').join(',')})`; p.push(...ids); }
   const srch = (state.txSearch || '').trim().toLowerCase();
@@ -3221,13 +3233,13 @@ function txListHtml() {
   for (const t of txs) { if (t.kind === 'transfer') continue; if (t.kind === 'in') inn += hv(t); else out += hv(t); }
   const unsorted = q(`SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND date>=? AND date<=?${state.txAcct ? ' AND account_id=' + (+state.txAcct) : ''}`, [from, to])[0].n;
   const tops = C.rows.filter(c => !c.parent_id);
-  const lookAt = [state.txCat ? (state.txCat === 'none' ? 'No category' : cats().label(+state.txCat)) : '', state.txAcct ? (q('SELECT name FROM accounts WHERE id=?', [+state.txAcct])[0] || {}).name : '', state.txSearch ? '“' + state.txSearch + '”' : ''].filter(Boolean).join(' · ');
+  const lookAt = [state.txLink ? '🔗 ' + linkLabel(state.txLink) : '', state.txCat ? (state.txCat === 'none' ? 'No category' : cats().label(+state.txCat)) : '', state.txAcct ? (q('SELECT name FROM accounts WHERE id=?', [+state.txAcct])[0] || {}).name : '', state.txSearch ? '“' + state.txSearch + '”' : ''].filter(Boolean).join(' · ');
   TXSHOWN = { n: txs.length, inn, out, H };
-  let h = `<h2 class="sect" data-ftot="${esc(sgnW(inn - out, home()))}">Transactions${lookAt ? ` <span class="sub">${state.txCat && state.txCat !== 'none' ? catIco(+state.txCat) : ''}${esc(lookAt)}</span>` : ''}</h2><div class="card">
+  let h = `<h2 class="sect" data-ftot="${esc(sgnW(inn - out, home()))}">Transactions${lookAt ? ` <span class="sub">${state.txCat && state.txCat !== 'none' ? catIco(+state.txCat) : ''}${esc(lookAt)}</span>` : ''}${state.txLink || state.txCat || state.txSearch ? ' <button class="linkbtn" data-act="tx-clear" style="font-size:.8rem">✕ show all</button>' : ''}</h2><div class="card">
     <div class="segs">${[['m', 'Month'], ['y', 'Year'], ['all', 'All']].map(([k, l]) => `<button class="seg${per === k ? ' on' : ''}" data-txper="${k}">${l}</button>`).join('')}</div>
     <div class="ysel">${prev ? `<button data-txm="${prev}" aria-label="Before">‹</button>` : '<span></span>'}<b>${label}</b>${next ? `<button data-txm="${next}" aria-label="After">›</button>` : '<span></span>'}</div>
     <div class="f2"><label class="f"><span>Account</span><select id="tx-acct"><option value="">All accounts</option>${accts.map(a => `<option value="${a.id}"${String(a.id) === String(state.txAcct || '') ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-    <label class="f"><span>Category</span><select id="tx-cat"><option value="">All categories</option><option value="none"${state.txCat === 'none' ? ' selected' : ''}>No category yet</option>${tops.map(c => `<option value="${c.id}"${String(c.id) === String(state.txCat || '') ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>
+    <label class="f"><span>Category</span><select id="tx-cat"><option value="">All categories</option><option value="none"${state.txCat === 'none' ? ' selected' : ''}>No category yet</option>${[['out', 'Expenses'], ['in', 'Income'], ['save', 'Savings & investments']].map(([k, l]) => { const T = tops.filter(c => c.kind === k).sort((a, b) => abc(a.name, b.name)); if (!T.length) return ''; const o = c => `<option value="${c.id}"${String(c.id) === String(state.txCat || '') ? ' selected' : ''}>${c.parent_id ? '\u00a0\u00a0\u00a0\u00a0↳ ' : ''}${esc(c.name)}</option>`; return `<optgroup label="${l}">${T.map(t => o(t) + C.rows.filter(x => x.parent_id === t.id).sort((a, b) => abc(a.name, b.name)).map(o).join('')).join('')}</optgroup>`; }).join('')}</select></label></div>
     <div class="f2"><label class="f"><span>Sort</span><select id="tx-sort">${TXSORTS.map(([k, l]) => `<option value="${k}"${k === sort ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Search</span><input id="tx-search" value="${esc(state.txSearch || '')}" placeholder="payee, note, amount…" autocomplete="off"></label></div>
     <div class="ie3"><div class="stat"><div class="k">In</div><div class="v up">${money(inn, H)}</div></div><div class="stat"><div class="k">Out</div><div class="v down">${money(out, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(inn - out)}">${money(inn - out, H)}</div></div></div>
@@ -3286,6 +3298,27 @@ function dupPairs(onlyId) {
       out.push({ a, b, dd, sim, score: (sim.score || 0) * 2 + (dd === 0 ? 2 : dd <= 1 ? 1 : 0) }); } }
   return out.sort((x, y) => y.score - x.score || (y.a.date < x.a.date ? -1 : 1));
 }
+/* 1.62: transactions like this one: the same payee however it is written, or the same amount in the same account */
+function similarTx(id) {
+  const t0 = q('SELECT * FROM transactions WHERE id=?', [id])[0]; if (!t0) return;
+  const H = home(), C = cats(), A = Object.fromEntries(q('SELECT id, name, currency FROM accounts').map(a => [a.id, a])), k0 = simKey(t0.payee || '');
+  const all = q('SELECT * FROM transactions WHERE id<>? ORDER BY date DESC', [id]);
+  const byPayee = k0.length >= 3 ? all.filter(t => t.payee && simKey(t.payee) === k0) : [];
+  const seen = new Set(byPayee.map(t => t.id));
+  const byAmt = all.filter(t => !seen.has(t.id) && t.account_id === t0.account_id && t.kind === t0.kind && Math.abs(t.amount - t0.amount) <= Math.max(0.01, t0.amount * 0.01));
+  const row = t => `<label class="unrow"><input type="checkbox" data-st="${t.id}" checked><span style="flex:1"><b>${esc(t.payee || C.label(t.category_id) || '—')}</b><span class="sub"> · ${fmtDate(t.date)} · ${esc(C.label(t.category_id) || 'No category')} · ${esc((A[t.account_id] || {}).name || '')}</span></span><b class="${t.kind === 'in' ? 'up' : ''}">${t.kind === 'in' ? '+' : t.kind === 'out' ? '−' : ''}${money(t.amount, (A[t.account_id] || {}).currency || H)}</b><button type="button" class="linkbtn" data-open="${t.id}">open</button></label>`;
+  const sum = L => L.reduce((x, t) => x + (t.kind === 'in' ? 1 : -1) * t.amount, 0);
+  openSheet(`<h2>Similar to this one</h2><p class="sub" style="margin-top:-4px"><b>${esc(t0.payee || C.label(t0.category_id) || '')}</b> · ${fmtDate(t0.date)} · ${money(t0.amount, (A[t0.account_id] || {}).currency || H)}</p>
+    <h3 class="ieh">Same payee <span class="sub">${byPayee.length}${byPayee.length ? ' · ' + money(Math.abs(sum(byPayee)), H) + ' in all' : ''}</span></h3>
+    ${byPayee.length ? `<div class="unlist">${byPayee.slice(0, 400).map(row).join('')}</div>` : `<p class="sub">No other transaction with this payee${t0.payee ? '' : ' (this one has none)'}.</p>`}
+    <h3 class="ieh">Same amount, same account <span class="sub">${byAmt.length}</span></h3>
+    ${byAmt.length ? `<div class="unlist">${byAmt.slice(0, 200).map(row).map(x => x.replace(' checked>', '>')).join('')}</div>` : '<p class="sub">None.</p>'}
+    <div class="btns"><button class="btn" data-f="edit">✎ Edit the ticked ones together</button><button class="btn light" data-f="dups">Possible duplicates</button><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    box.onclick = e => { const o = e.target.closest('[data-open]'); if (o) { e.preventDefault(); closeSheet(); return txForm(+o.dataset.open); }
+      const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); if (f === 'dups') { closeSheet(); return findDups(id); }
+      if (f === 'edit') { const ids = [id].concat([...box.querySelectorAll('[data-st]:checked')].map(x => +x.dataset.st)); closeSheet(); multiEditForm(ids); } };
+  });
+}
 function findDups(onlyId) {
   const P = dupPairs(onlyId), A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
   const src = t => t.import_id ? 'from the bank file' : t.bank_ok ? 'matched to the bank' : 'entered by you';
@@ -3312,7 +3345,7 @@ function txRow(t, A, withDate) {
   A = A || Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
   const a = A[t.account_id] || {}, c = a.currency || home(), to = t.to_account_id ? A[t.to_account_id] : null;
   const title = t.kind === 'transfer' ? `Transfer to ${esc(to ? to.name : '?')}` : esc(t.payee || cats().label(t.category_id));
-  const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`) + (t.nobal ? ' <span class="nbtag" title="Added for the detail: does not change the balance">detail only</span>' : '');
+  const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`) + (isExpRent(t) ? ` <span class="nbtag exptag" title="Not in the balance until it arrives">${t.amount ? 'expected' : 'not paid'}</span>` : t.nobal ? ' <span class="nbtag" title="Added for the detail: does not change the balance">detail only</span>' : '');
   const sign = t.kind === 'in' ? '+' : t.kind === 'out' ? '−' : '';
   const pk = state.sel ? `<span class="tick${state.sel.has(t.id) ? ' on' : ''}" aria-hidden="true"></span>` : '';
   const wait = isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Entered by you, not in a bank file yet">not in bank yet</span>' : (t.import_id || t.bank_ok) ? ' <span class="bankok" title="Confirmed by the bank file">✓ bank</span>' : '';
@@ -3362,6 +3395,8 @@ function txForm(id, copyOf, preset) {
   const rec = t.recurring_id ? q('SELECT * FROM recurring WHERE id=?', [t.recurring_id])[0] : null;
   openSheet(`<h2>${id ? 'Edit' : copyOf ? 'Copy of' : 'New'} transaction</h2>
     <div class="freqs">${Object.entries(KIND_NAME).map(([k, l]) => `<label class="freqo"><input type="radio" name="kind" value="${k}"${k === t.kind ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
+    ${isExpRent(t) ? `<div class="card note rentexp"><b>🔁 Expected rent</b>${t.amount ? '' : ' · marked not paid'}<div class="sub">Added by itself on its due day. It counts for the property, but not in the account's balance until the money is there. Your bank file confirms it by itself; or say so here:</div>
+      <div class="btns" style="margin-top:6px"><button type="button" class="btn small" data-f="rgot">✓ It arrived</button>${t.amount ? '<button type="button" class="btn small light" data-f="rnone">✗ Not paid this month</button>' : ''}</div></div>` : ''}
     <div class="f2">${field('amount', 'Amount', t.amount)}${field('date', 'Date', t.date, 'type="date"')}</div>
     <div id="nobal-wrap" class="nobalq" hidden><p class="nbq"></p>
       <label class="freqo nbo"><input type="radio" name="nobal" value="1"${!id || t.nobal ? ' checked' : ''}><span><b>Only add the detail</b> · the balance stays as it is<small>It is already counted in the balance (you are filling in the history)</small></span></label>
@@ -3392,7 +3427,7 @@ function txForm(id, copyOf, preset) {
     const nobalAsk = () => { const w = box.querySelector('#nobal-wrap'), d = formData(box), k = (box.querySelector('[name=kind]:checked') || {}).value || 'out';
       const ids = [+d.account_id].concat(k === 'transfer' ? [+d.to_account_id] : []), old = d.date && dnum(today()) - dnum(d.date) > 3;
       const after = ids.some(x => { const c = q('SELECT MAX(date) d FROM account_balances WHERE account_id=?', [x])[0].d; return !c || d.date > c; });
-      const show = id ? !!t.nobal || (old && after && d.date !== t.date) : old && after;
+      const show = isExpRent(t) ? false : id ? !!t.nobal || (old && after && d.date !== t.date) : old && after;
       w.hidden = !show; if (show) { const n = dnum(today()) - dnum(d.date); w.querySelector('.nbq').innerHTML = `This is dated <b>${fmtDate(d.date)}</b>, ${n} days ago. Should it change today's balance?`; } };
     box.querySelector('[name=date]').addEventListener('change', nobalAsk); box.querySelector('[name=date]').addEventListener('input', nobalAsk);
     /* 1.58: split between several properties */
@@ -3433,6 +3468,8 @@ function txForm(id, copyOf, preset) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, t); delete cp.id; delete cp.recurring_id; return txForm(null, cp); }
+      if (f === 'rgot' || f === 'rnone') return rentGot(id, f === 'rgot');
+      if (f === 'similar') { closeSheet(); return similarTx(id); }
       if (f === 'delete') { ask('Delete this transaction?').then(y => { if (!y) return; run('DELETE FROM transactions WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
       const d = formData(box), amt = num(d.amount), kind = d.kind || 'out';
       if (!(amt > 0)) return bad('Enter the amount.');
@@ -3447,7 +3484,7 @@ function txForm(id, copyOf, preset) {
       /* 1.27: between two currencies, what arrived (when given) */
       const cuOf = x => ((accts.find(a => a.id === x) || {}).currency || home()), ta0 = num(d.to_amount);
       const toAmount = kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7]) && ta0 > 0 ? ta0 : null;
-      const nbw0 = box.querySelector('#nobal-wrap'), nb0 = nbw0 && !nbw0.hidden && d.nobal === '1' ? 1 : null;
+      const nbw0 = box.querySelector('#nobal-wrap'), nb0 = isExpRent(t) ? 1 : nbw0 && !nbw0.hidden && d.nobal === '1' ? 1 : null;
       let spl = null; if (d.link === 'split') { const P = spRead().filter(x => x.l || x.a);
         if (P.length < 2 || P.some(x => !x.l || !(x.a > 0))) return bad('Choose a place and an amount for each part (at least two), or choose a single link.');
         if (Math.abs(spLeft()) >= 0.005) return bad('The parts must add up to the full amount.');
@@ -3525,7 +3562,7 @@ function categoriesHtml() {
   const row = (c, isSub) => { const subs = isSub ? [] : C.rows.filter(x => x.parent_id === c.id), o = isSub ? st[c.id] || { n: 0 } : sum(c.id), op = open.has(c.id);
     return `<div class="ctr${isSub ? ' csub' : ''}" data-cname="${esc(skey(c.name))}">${isSub ? '<span class="cline"></span>' : `<button class="ctog${subs.length ? '' : ' none'}" data-ctog="${c.id}" aria-label="${op ? 'Close' : 'Open'}" ${subs.length ? '' : 'tabindex="-1"'}>${subs.length ? (op ? '▾' : '▸') : ''}</button>`}
       <button class="cname" ${!isSub && subs.length ? `data-ctog="${c.id}"` : `data-cat="${c.id}"`}>${isSub ? '' : `<span class="cdot" style="background:${catColor(c.id)}"></span>`}${catIco(c.id)}<span class="cnm">${esc(c.name)}</span>${subs.length ? `<span class="ccount">${subs.length}</span>` : ''}<small class="sub">${info(o)}</small></button>
-      <button class="cmore" data-cat="${c.id}" aria-label="Rename, move or merge ${esc(c.name)}">⋯</button></div>` +
+      ${o.n ? `<button class="ctx" data-cattx="${c.id}" title="See its transactions${subs.length ? ' (with its subcategories)' : ''}">${o.n} ›</button>` : ''}<button class="cmore" data-cat="${c.id}" aria-label="Rename, move or merge ${esc(c.name)}">⋯</button></div>` +
       (!isSub && subs.length ? `<div class="csubs"${op ? '' : ' hidden'}>${order(subs, x => st[x.id] || { n: 0, amt: 0, last: '' }).map(x => row(x, true)).join('')}<button class="catadd" data-addsub="${c.id}">+ subcategory of ${esc(c.name)}</button></div>` : ''); };
   const block = (kind, title) => { const tops = order(C.rows.filter(c => !c.parent_id && c.kind === kind), c => sum(c.id));
     return `<h2 class="sect">${title} <span class="sub">${tops.length}</span></h2><div class="card"><div class="ctree">${tops.map(t => row(t)).join('')}</div>
@@ -3609,7 +3646,8 @@ function periodRange(k) {
 }
 function spendBy(a, b) {   /* household spending by top category (in home currency), and income */
   const H = home(), A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x])), C = cats();
-  const out = {}, inc = {}, payees = {}; let total = 0, totalIn = 0, count = 0, big = [];
+  const out = {}, inc = {}, payees = {}, items = {}; let total = 0, totalIn = 0, count = 0, big = [];
+  const keep = (k, it) => (items[k] = items[k] || []).push(it);   /* 1.62: what each figure is made of, to look into it */
   /* 1.51: your share of the account, at the month's exchange rate: the same as Income & expenses */
   const tv = t => { const ac = A[t.account_id] || {}, c = ac.currency || H, amt = t.amount * shareOf(ac); return c === H ? amt : (convOn(amt, c, H, t.date.slice(0, 7) + '-15') || conv(amt, c, H) || 0); };
   for (const t of q("SELECT * FROM transactions WHERE kind<>'transfer' AND date>=? AND date<=?", [a, b])) {
@@ -3617,32 +3655,53 @@ function spendBy(a, b) {   /* household spending by top category (in home curren
     const top = C.top(t.category_id), v = tv(t);
     if (top && top.kind === 'save') continue;
     const name = top ? top.name : 'No category';
-    if (t.kind === 'in') { inc[name] = (inc[name] || 0) + v; totalIn += v; }
-    else { out[name] = (out[name] || 0) + v; total += v; count++; if (t.payee) payees[t.payee] = (payees[t.payee] || 0) + v; big.push([v, t]); }
+    if (t.kind === 'in') { inc[name] = (inc[name] || 0) + v; totalIn += v; keep('in:' + name, { t, v }); }
+    else { out[name] = (out[name] || 0) + v; total += v; count++; if (t.payee) payees[t.payee] = (payees[t.payee] || 0) + v; big.push([v, t]); keep('out:' + name, { t, v }); }
   }
   /* 1.23: money in / money out: every deposit and withdrawal except transfers between your own accounts and balance corrections */
   const flowIn = {}, flowOut = {}, corr = (C.rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id;
-  for (const t of q("SELECT kind, amount, account_id, category_id, link, date FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=?", [a, b])) {
+  for (const t of q("SELECT * FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=?", [a, b])) {
     if (t.link && t.link.startsWith('property:')) continue;   /* in the property's figures below */
     const top = C.top(t.category_id); if (!top || top.kind !== 'save' || (corr && top.id === corr)) continue;   /* income and spending are added below */
     const v = tv(t), nm = C.label(t.category_id);
-    if (t.kind === 'in') flowIn[nm] = (flowIn[nm] || 0) + v; else flowOut[nm] = (flowOut[nm] || 0) + v;
+    if (t.kind === 'in') { flowIn[nm] = (flowIn[nm] || 0) + v; keep('fin:' + nm, { t, v }); } else { flowOut[nm] = (flowOut[nm] || 0) + v; keep('fout:' + nm, { t, v }); }
   }
   /* 1.23: rent, other property income and property costs (your share), and estimated interest: the same figures as Overview */
-  const m = ieModel(), y0 = a.slice(0, 7), y1 = b.slice(0, 7), addIn = (k, v) => { if (v > 0.005) { inc[k] = (inc[k] || 0) + v; totalIn += v; } };
-  for (const [ym, x] of Object.entries(m)) { if (ym < y0 || ym > y1) continue;
+  const m = ieModel(), y0 = a.slice(0, 7), y1 = b.slice(0, 7), mname = ym => new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
+  let curYm = ''; const addIn = (k, v) => { if (v > 0.005) { inc[k] = (inc[k] || 0) + v; totalIn += v; keep('in:' + k, { label: k + ' · ' + mname(curYm), note: 'from your properties (rent received, or the rent set on the property for months without one)', v, ym: curYm }); } };
+  for (const [ym, x] of Object.entries(m)) { if (ym < y0 || ym > y1) continue; curYm = ym;
     addIn('Rent', x.rent); addIn('Other property income', x.other); addIn('Interest (estimated)', x.interest); addIn('Dividends & interest', x.div || 0);
     for (const [kk, v] of Object.entries(x.byKind)) { if (v <= 0.005) continue;
       const name = kk === 'cat:Loans written off' ? 'Loans written off' : kk.startsWith('cat:') ? null : pmeta(kk)[0] + ' (property)';
-      if (name) { out[name] = (out[name] || 0) + v; total += v; count++; } } }
+      if (name) { out[name] = (out[name] || 0) + v; total += v; count++; keep('out:' + name, { label: name + ' · ' + mname(ym), note: kk === 'cat:Loans written off' ? 'loans you wrote off' : 'set on your properties, or the payments linked to them', v, ym }); } } }
   const sum = o => Object.values(o).reduce((x, y) => x + y, 0), moneyIn = totalIn - (inc['Interest (estimated)'] || 0) + sum(flowIn), moneyOut = total + sum(flowOut);
-  return { out, inc, total, totalIn, count, payees, big: big.sort((x, y) => y[0] - x[0]), flowIn, flowOut, moneyIn, moneyOut };
+  return { out, inc, total, totalIn, count, payees, big: big.sort((x, y) => y[0] - x[0]), flowIn, flowOut, moneyIn, moneyOut, items, a, b };
 }
+/* 1.62: look into any figure: the list adds up to exactly the figure shown (same calculation) */
+function drillSheet(S, key, title) {
+  const H = home(), C = cats(), pick = pre => Object.entries(S.items).filter(([k]) => pre.some(p => k.startsWith(p))).flatMap(([, v]) => v);
+  let L = key === 'IN' ? pick(['in:']) : key === 'OUT' ? pick(['out:']) : key === 'MIN' ? pick(['in:', 'fin:']).filter(x => !/^Interest \(estimated\)/.test(x.label || '')) : key === 'MOUT' ? pick(['out:', 'fout:'])
+    : key.startsWith('PAY:') ? pick(['out:']).filter(x => x.t && x.t.payee === key.slice(4)) : (S.items[key] || []).slice();
+  L.sort((x, y) => ((y.t ? y.t.date : y.ym + '-99') > (x.t ? x.t.date : x.ym + '-99') ? 1 : -1));
+  const tot = L.reduce((x, y) => x + y.v, 0), A = Object.fromEntries(q('SELECT id, name FROM accounts').map(x => [x.id, x.name]));
+  openSheet(`<h2>${esc(title)}</h2><p class="sub" style="margin-top:-4px">${fmtDate(S.a)} – ${fmtDate(S.b)} · ${L.length} item${L.length === 1 ? '' : 's'} · <b>${whole(tot, H)}</b> in ${H}, your share</p>
+    <div class="txlist drl">${L.slice(0, 600).map(x => x.t ? `<div class="txrow" data-dtx="${x.t.id}"><div class="txl"><div class="txt">${esc(x.t.payee || C.label(x.t.category_id) || '—')}</div><div class="sub">${fmtDate(x.t.date)} · ${esc(C.label(x.t.category_id) || 'No category')} · ${esc(A[x.t.account_id] || '')}</div></div><div class="txa">${whole(x.v, H)}</div></div>`
+      : `<div class="txrow" data-go="property"><div class="txl"><div class="txt">${esc(x.label)}</div><div class="sub">${esc(x.note || '')}</div></div><div class="txa">${whole(x.v, H)}</div></div>`).join('') || '<p class="sub">Nothing in this period.</p>'}</div>
+    ${L.length > 600 ? '<p class="sub">The first 600 are shown.</p>' : ''}
+    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    box.onclick = e => { const r = e.target.closest('[data-dtx]'); if (r) { closeSheet(); return txForm(+r.dataset.dtx); } if (e.target.closest('[data-go]')) return closeSheet(); if (e.target.dataset.f === 'cancel') closeSheet(); };
+  });
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-drill]'); if (!t || !APP_READY) return; e.preventDefault(); e.stopPropagation();
+  drillSheet(spendBy(t.dataset.da, t.dataset.db), t.dataset.drill, t.dataset.dt || 'What it is made of');
+}, true);
 function reportsHtml() {
   const H = home(); state.rp = state.rp || 'm';
   const [a, b, months] = periodRange(state.rp), len = dnum(b) - dnum(a) + 1;
   const pa = dstr(dnum(a) - len), pb = dstr(dnum(a) - 1);
   const cur = spendBy(a, b), prev = spendBy(pa, pb);
+  const D = (k, t) => ` data-drill="${esc(k)}" data-da="${a}" data-db="${b}" data-dt="${esc(t)}"`;
   const segs = RPERIODS.map(([k, l]) => `<button class="seg${state.rp === k ? ' on' : ''}" data-rp="${k}">${l}</button>`).join('');
   /* smart notes */
   const notes = [];
@@ -3663,20 +3722,20 @@ function reportsHtml() {
   for (const c of q("SELECT * FROM accounts WHERE type='credit' AND credit_limit>0")) { const bl = acctBalance(c.id); if (bl && -bl.balance / c.credit_limit > 0.7) notes.push(`<span class="down">${esc(c.name)} is at ${Math.round(-bl.balance / c.credit_limit * 100)}% of its limit.</span>`); }
   const max = sorted.length ? sorted[0][1] : 1;
   let h = `<h2 class="sect" data-ftot="${esc(sgnW(cur.totalIn - cur.total, H))} left">Reports</h2><div class="btns" style="margin:0 0 8px"><button class="btn light" data-act="asset-report">📊 Properties and assets: money report</button></div><div class="card"><div class="segs">${segs}</div>
-    <div class="ie3"><div class="stat"><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat"><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over <small class="sub">(property rent and costs included)</small></div><div class="v ${signCls(cur.totalIn - cur.total)}">${whole(cur.totalIn - cur.total, H)}</div></div></div>
+    <div class="ie3"><div class="stat tap"${D('IN', 'Income')}><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat tap"${D('OUT', 'Spending')}><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over <small class="sub">(property rent and costs included)</small></div><div class="v ${signCls(cur.totalIn - cur.total)}">${whole(cur.totalIn - cur.total, H)}</div></div></div>
     <div class="flowbox"><div class="flowh">Money in and out <small class="sub">every deposit and payment, except moves between your own accounts</small></div>
-      <div class="ie3"><div class="stat"><div class="k">Money in</div><div class="v up">${whole(cur.moneyIn, H)}</div></div><div class="stat"><div class="k">Money out</div><div class="v down">${whole(cur.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(cur.moneyIn - cur.moneyOut)}">${whole(cur.moneyIn - cur.moneyOut, H)}</div></div></div>
-      ${Object.keys(cur.flowIn).length || Object.keys(cur.flowOut).length ? `<div class="alloc">${Object.entries(cur.flowIn).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie"><span class="al">In: ${esc(k)}</span><span class="av up">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}${Object.entries(cur.flowOut).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie"><span class="al">Out: ${esc(k)}</span><span class="av down">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div><p class="sub" style="margin:6px 0 0">These lines are money in and out, but not income or spending: savings, loans repaid or lent, and moves to accounts not in the app.</p>` : ''}</div>
+      <div class="ie3"><div class="stat tap"${D('MIN', 'Money in')}><div class="k">Money in</div><div class="v up">${whole(cur.moneyIn, H)}</div></div><div class="stat tap"${D('MOUT', 'Money out')}><div class="k">Money out</div><div class="v down">${whole(cur.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(cur.moneyIn - cur.moneyOut)}">${whole(cur.moneyIn - cur.moneyOut, H)}</div></div></div>
+      ${Object.keys(cur.flowIn).length || Object.keys(cur.flowOut).length ? `<div class="alloc">${Object.entries(cur.flowIn).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie tap"${D('fin:' + k, 'In: ' + k)}><span class="al">In: ${esc(k)}</span><span class="av up">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}${Object.entries(cur.flowOut).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie tap"${D('fout:' + k, 'Out: ' + k)}><span class="al">Out: ${esc(k)}</span><span class="av down">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div><p class="sub" style="margin:6px 0 0">These lines are money in and out, but not income or spending: savings, loans repaid or lent, and moves to accounts not in the app.</p>` : ''}</div>
     ${notes.length ? `<ul class="notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : '<p class="sub">Add transactions to see your reports.</p>'}</div>`;
   h += breakdownHtml(a, b);
   if (sorted.length) h += `<h2 class="sect" data-ftot="${esc(whole(cur.total, H))}">Where the money goes</h2><div class="card"><div class="catbars">${sorted.map(([k, v]) => { const pv = prev.out[k] || 0, ch = pv ? v / pv - 1 : null;
     const cid = (cats().rows.find(c => !c.parent_id && c.name === k) || {}).id;
-    return `<div class="cb"${cid ? ` style="--c1:${catColor(cid)}"` : ''}><div class="cbt"><span>${cid ? catIco(cid) : ''}${esc(k)}</span><span><b>${whole(v, H)}</b> <small class="sub">${Math.round(v / (cur.total || 1) * 100)}%${ch != null ? ` · <span class="${ch > 0 ? 'down' : 'up'}">${ch > 0 ? '+' : ''}${Math.round(ch * 100)}%</span>` : ''}</small></span></div><div class="cbb"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>
+    return `<div class="cb tap"${D('out:' + k, k)}${cid ? ` style="--c1:${catColor(cid)}"` : ''}><div class="cbt"><span>${cid ? catIco(cid) : ''}${esc(k)}</span><span><b>${whole(v, H)}</b> <small class="sub">${Math.round(v / (cur.total || 1) * 100)}%${ch != null ? ` · <span class="${ch > 0 ? 'down' : 'up'}">${ch > 0 ? '+' : ''}${Math.round(ch * 100)}%</span>` : ''}</small></span></div><div class="cbb"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>
     <p class="sub" style="margin:8px 0 0">The % after each one compares with the period before.</p></div>`;
   const inc = Object.entries(cur.inc).sort((x, y) => y[1] - x[1]);
-  if (inc.length) h += `<h2 class="sect" data-ftot="${esc(whole(inc.reduce((t, x) => t + x[1], 0), H))}">Where the money comes from</h2><div class="card"><div class="alloc">${inc.map(([k, v]) => `<div class="arow ie"><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap">${Math.round(v / (cur.totalIn || 1) * 100)}%</span></div>`).join('')}</div></div>`;
+  if (inc.length) h += `<h2 class="sect" data-ftot="${esc(whole(inc.reduce((t, x) => t + x[1], 0), H))}">Where the money comes from</h2><div class="card"><div class="alloc">${inc.map(([k, v]) => `<div class="arow ie tap"${D('in:' + k, k)}><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap">${Math.round(v / (cur.totalIn || 1) * 100)}%</span></div>`).join('')}</div></div>`;
   const pay = Object.entries(cur.payees).sort((x, y) => y[1] - x[1]).slice(0, 6);
-  if (pay.length) h += `<h2 class="sect">Paid to most</h2><div class="card"><div class="alloc">${pay.map(([k, v]) => `<div class="arow ie"><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div></div>`;
+  if (pay.length) h += `<h2 class="sect">Paid to most</h2><div class="card"><div class="alloc">${pay.map(([k, v]) => `<div class="arow ie tap"${D('PAY:' + k, k)}><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div></div>`;
   h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
   h += `<p class="sub" style="padding:0 6px">Your transactions, plus your properties' rent, income and costs (your share) and estimated interest: the same figures as Overview. Savings and transfers between your accounts are left out.</p>`;
   return h;
@@ -4171,6 +4230,10 @@ function prepareImport(parsed, accountId, opts) {
     const base = `${x.date}|${x.amount.toFixed(2)}|${normPayee(x.payee)}`; seen[base] = (seen[base] || 0) + 1;
     const iid = x.ref ? `ref:${parsed.acctId || ''}:${x.ref}` : `h:${base}|${seen[base]}`;
     let dup = refs.has(iid);
+    if (!dup && x.amount > 0) {   /* 1.62: the expected rent this deposit confirms (amount within 2%, within 20 days) */
+      const er = have.filter(t => !used.has(t.id) && isExpRent(t) && t.kind === 'in' && t.account_id === accountId && t.amount > 0 && Math.abs(t.amount - x.amount) <= Math.max(1, t.amount * 0.02) && Math.abs(dnum(t.date) - dnum(x.date)) <= 20)
+        .sort((p1, p2) => Math.abs(dnum(p1.date) - dnum(x.date)) - Math.abs(dnum(p2.date) - dnum(x.date)))[0];
+      if (er) { used.add(er.id); dup = 'match'; x.matchId = er.id; x.rentExp = true; } }
     if (!dup) {   /* typed in by hand before: same account, same amount, within 3 days, not imported */
       const kind = x.amount >= 0 ? 'in' : 'out', abs = Math.abs(x.amount);
       const own = t => !t.import_id || String(t.import_id).startsWith('mmex:');
@@ -4219,6 +4282,9 @@ function commitImport(parsed, id, prep) {
   const a = prep.account, now = Date.now(), dates = parsed.txs.map(x => x.date).sort(); let n = 0, newCash = null;
   if (!+getSetting('sim_since', '0')) setSetting('sim_since', String(now));   /* 1.35: then ask about look-alike payee names */
   for (const r of prep.rows) {
+    if (r.dup === 'match' && r.rentExp) {   /* 1.62: the expected rent arrived: it becomes the real one, with the bank's date and amount */
+      const t = q('SELECT note FROM transactions WHERE id=?', [r.matchId])[0] || {};
+      run('UPDATE transactions SET nobal=NULL, bank_ok=2, import_id2=?, date=?, amount=?, note=? WHERE id=?', [r.iid, r.date, Math.abs(r.amount), String(t.note || '').replace(/^Expected rent/, 'Rent'), r.matchId]); continue; }
     if (r.dup === 'match') {   /* your own entry, now confirmed by the bank (an MMEX entry keeps its MMEX number) */
       const m = q('SELECT account_id, to_account_id, kind FROM transactions WHERE id=?', [r.matchId])[0];
       if (m && m.kind === 'transfer' && m.to_account_id === id && m.account_id !== id) run('UPDATE transactions SET import_id2=? WHERE id=? AND import_id2 IS NULL', [r.iid, r.matchId]);
@@ -4401,7 +4467,7 @@ function importReview(parsed, accountId) {
       box.querySelector('#imp-sum').innerHTML = `<div class="ie3"><div class="stat"><div class="k">New</div><div class="v">${fresh.length}</div></div><div class="stat"><div class="k">Already here</div><div class="v">${dup}</div></div><div class="stat"><div class="k">Categorised</div><div class="v">${guessed}</div></div></div>
         <p class="sub" style="margin:8px 0">${fmtDate(dates[0])} to ${fmtDate(dates[dates.length - 1])}${parsed.balance != null ? ` · balance in the file: <b>${money(a.type === 'credit' ? Math.abs(parsed.balance) : parsed.balance, c)}</b>${a.type === 'credit' ? ' owed' : ''} on ${fmtDate(parsed.balDate || dates[dates.length - 1])}` : ''}</p>
         ${parsed.currency && a.currency && parsed.currency !== a.currency ? `<div class="warn">The file is in ${esc(parsed.currency)} but this account is in ${esc(a.currency)}.</div>` : ''}
-        ${fresh.length ? `<div class="preview">${fresh.slice(0, 6).map(r => `${fmtDate(r.date)} · ${esc((r.payee || '').slice(0, 26))} · <span class="${r.amount < 0 ? 'down' : 'up'}">${r.amount < 0 ? '−' : '+'}${money(Math.abs(r.amount), c)}</span>${r.cat ? ' · <i>' + esc(cats().label(r.cat)) + '</i>' : ''}`).join('<br>')}${fresh.length > 6 ? '<br>…and ' + (fresh.length - 6) + ' more' : ''}</div>` : '<p class="sub">Everything in this file is already in the app.</p>'}
+        ${prep.rows.filter(r => r.rentExp).length ? `<p class="up" style="margin:4px 0">🔁 ${prep.rows.filter(r => r.rentExp).length} deposit${prep.rows.filter(r => r.rentExp).length > 1 ? 's confirm' : ' confirms'} an expected rent: ${prep.rows.filter(r => r.rentExp).length > 1 ? 'they become' : 'it becomes'} the real rent, with the bank's date and amount (not added twice).</p>` : ''}${fresh.length ? `<div class="preview">${fresh.slice(0, 6).map(r => `${fmtDate(r.date)} · ${esc((r.payee || '').slice(0, 26))} · <span class="${r.amount < 0 ? 'down' : 'up'}">${r.amount < 0 ? '−' : '+'}${money(Math.abs(r.amount), c)}</span>${r.cat ? ' · <i>' + esc(cats().label(r.cat)) + '</i>' : ''}`).join('<br>')}${fresh.length > 6 ? '<br>…and ' + (fresh.length - 6) + ' more' : ''}</div>` : '<p class="sub">Everything in this file is already in the app.</p>'}
         ${(() => { const ps = prep.rows.map((r, i) => [r, i]).filter(([r]) => !r.dup && r.pair), A2 = Object.fromEntries(q('SELECT id, name FROM accounts').map(x => [x.id, x.name])), lo = prep.rows.filter(r => !r.dup && r.xlike).length;
           return (ps.length ? `<h3 class="ieh">Transfers between your accounts: ticked ones become one transfer</h3><div class="maybes">${ps.map(([r, i]) => `<label class="maybe"><input type="checkbox" data-pairx="${i}"${r.linkPair ? ' checked' : ''}>
             <span><b>${money(Math.abs(r.amount), c)} ${r.amount < 0 ? '→ ' + esc(A2[r.pair.account_id] || '?') : '← ' + esc(A2[r.pair.account_id] || '?')}</b><br><small>${fmtDate(r.date)} ${esc((r.payee || '').slice(0, 26))} · there: ${fmtDate(r.pair.date)} ${esc((r.pair.payee || '').slice(0, 22))}</small></span></label>`).join('')}</div>` : '')
@@ -4521,11 +4587,15 @@ function mergeCat(id, into) {   /* everything in one category (and its subcatego
 }
 /* ---- 1.56: Tidy up: one page that finds what makes the reports hard to read, and fixes it in a tap.
    Categories first (they make the reports), then payees, then money that belongs to a property. ---- */
+/* the kind that counts: a subcategory's main category decides (expense, income, savings) */
+const catRootKind = (c, C) => { C = C || cats(); return c.parent_id && C.byId[c.parent_id] ? C.byId[c.parent_id].kind : c.kind; };
 function tidyFinds() {
   const C = cats(), out = {};
   /* categories with the same name (in different places, or written with different capitals) */
-  const byName = {}; for (const c of C.rows) { const k = c.name.trim().toLowerCase().replace(/\s+/g, ' ').replace(/&/g, 'and'); (byName[k + '|' + c.kind] = byName[k + '|' + c.kind] || []).push(c); }
-  out.sameCats = Object.values(byName).filter(g => g.length > 1).map(g => g.map(c => Object.assign({ n: catUse(c.id).n }, c)).sort((a, b) => b.n - a.n));
+  /* 1.62: only within the same kind (an expense is never joined with an income), counted by the main category's kind; pairs you said to keep apart stay off */
+  let ign = []; try { ign = JSON.parse(getSetting('tidy_keep', '[]')); } catch (e) {}
+  const byName = {}; for (const c of C.rows) { const k = skey(c.name).replace(/\s+/g, ' ').replace(/&/g, 'and'); const rk = catRootKind(c, C); (byName[k + '|' + rk] = byName[k + '|' + rk] || []).push(c); }
+  out.sameCats = Object.values(byName).filter(g => g.length > 1).map(g => g.map(c => Object.assign({ n: catUse(c.id).n }, c)).sort((a, b) => b.n - a.n)).filter(g => !ign.includes(g.map(c => c.id).sort((a, b) => a - b).join(',')));
   /* categories nothing uses */
   const used = new Set([...q('SELECT DISTINCT category_id c FROM transactions WHERE category_id IS NOT NULL'), ...q('SELECT DISTINCT category_id c FROM recurring WHERE category_id IS NOT NULL'), ...q('SELECT DISTINCT category_id c FROM payee_rules WHERE category_id IS NOT NULL')].map(r => r.c));
   const live = id => used.has(id) || C.rows.some(c => c.parent_id === id && live(c.id));
@@ -4557,12 +4627,15 @@ function renderTidy() {
   setTitle('Tidy up', true); const C = cats(), F = tidyFinds(), H = home();
   const sec = (title, n, body, intro) => `<h2 class="sect">${title} <span class="sub">${n ? n : '✓'}</span></h2><div class="card">${intro ? `<p class="sub" style="margin-top:0">${intro}</p>` : ''}${n ? body : '<p class="up" style="margin:0">✓ Nothing to tidy here.</p>'}</div>`;
   let h = `<div class="card note"><b>Clean names make clear reports.</b> Reports add up by <b>category</b>, so categories come first. Then payees (who you paid), then the money that belongs to a property. Every fix here can be undone with ↶.</div>`;
-  h += sec('Categories with the same name', F.sameCats.length, F.sameCats.map((g, i) => `<div class="tidyrow"><div><b>${esc(g[0].name)}</b><div class="sub">${g.map(c => esc(C.label(c.id)) + ' (' + c.n + ')').join(' · ')}</div></div>
-    <button class="btn small" data-tidy="samecat|${i}">Merge into ${esc(C.label(g[0].id))}</button></div>`).join(''), 'The same category kept in two places splits your reports in two.');
+  const kindW = { out: 'expense', in: 'income', save: 'savings' };
+  h += sec('Categories with the same name', F.sameCats.length, F.sameCats.map((g, i) => `<div class="tidyrow tcol"><div><b>${esc(g[0].name)}</b> <span class="sub">${kindW[catRootKind(g[0], C)] || ''}</span></div>
+    <div class="tpick">${g.map(c => `<label class="unrow"><input type="checkbox" data-tsc="${i}" value="${c.id}" checked><span>${esc(C.label(c.id))} <span class="sub">${c.n} transaction${c.n === 1 ? '' : 's'}${C.rows.some(x => x.parent_id === c.id) ? ' · has subcategories' : ''} · #${c.id}</span></span></label>`).join('')}</div>
+    <div class="tact"><label class="f" style="margin:0;flex:1"><span>Merge the ticked ones into</span><select data-tinto="${i}">${g.map(c => `<option value="${c.id}">${esc(C.label(c.id))} (#${c.id}, ${c.n})</option>`).join('')}<option disabled>──────</option>${C.rows.filter(c => catRootKind(c, C) === catRootKind(g[0], C) && !g.some(x => x.id === c.id)).sort((a, b) => abc(C.label(a.id), C.label(b.id))).map(c => `<option value="${c.id}">${esc(C.label(c.id))}</option>`).join('')}</select></label>
+    <button class="btn small" data-tidy="samecat|${i}">Merge</button><button class="btn small light" data-tidy="keepapart|${i}">Keep apart</button></div></div>`).join(''), 'The same category kept in two places splits your reports in two. Untick any you want to keep, choose where they go, or keep them apart (for example Insurance for the car and for the house).');
   h += sec('Payees written differently', F.samePayees.length, F.samePayees.slice(0, 40).map((g, i) => `<div class="tidyrow"><div><b>${esc(g.slice().sort((a, b) => b.n - a.n)[0].payee)}</b><div class="sub">${g.map(r => esc(r.payee) + ' (' + r.n + ')').join(' · ')}</div></div>
     <button class="btn small" data-tidy="samepay|${i}">Merge…</button></div>`).join(''), 'The same name with different spaces, dashes or capitals, for example "Maple 1 - 112" and "Maple 1-112". Numbers must match, so different units are never mixed. Shops with branch numbers can be merged on the Payees page.');
   h += sec('Payees in more than one category', F.mixed.length, F.mixed.map((r, i) => `<div class="tidyrow"><div><b>${esc(r.payee)}</b><div class="sub">${r.cats.map(c => esc(C.label(c.c)) + ' (' + c.n + ')').join(' · ')}</div></div>
-    <button class="btn small light" data-tidy="mixed|${i}">All in ${esc(C.label(r.cats[0].c))}</button></div>`).join(''), 'Sometimes right (a shop where you buy food and tools), often a slip. One tap files them all under the category used most.');
+    <div class="tact"><select data-tmix="${i}">${r.cats.map(c => `<option value="${c.c}">${esc(C.label(c.c))} (${c.n})</option>`).join('')}<option disabled>──────</option>${catOptions('any', null).replace('<option value="">No category</option>', '')}</select><button class="btn small light" data-tidy="mixed|${i}">File all there</button></div></div>`).join(''), 'Sometimes right (a shop where you buy food and tools), often a slip. Choose the category (the most used is first) and file them all there.');
   h += sec('Money for a property, not linked to it', F.prop.length, F.prop.map((r, i) => `<div class="tidyrow tprop"><div><b>${esc(r.payee)}</b> <span class="sub">${r.n} ${r.kind === 'in' ? 'received' : 'paid'}</span>
       <select data-tlink="${i}">${linkOptions(r.sug)}</select></div><button class="btn small" data-tidy="prop|${i}">Link</button></div>`).join(''),
     'Rent from tenants and costs like condo fees come through your accounts. Linked to the property, they show on its page and in its yearly return, and they replace the rent and costs you planned there for those months, so nothing is counted twice. Payments dated before you bought the property are never linked. The payee is remembered, so new ones link by themselves.');
@@ -4573,9 +4646,13 @@ function renderTidy() {
 let TIDY = null;
 async function tidyDo(act, arg) {
   const F = TIDY || tidyFinds(), C = cats();
-  if (act === 'samecat') { const g = F.sameCats[+arg]; if (!g) return; for (const c of g.slice(1)) if (cats().byId[c.id]) mergeCat(c.id, g[0].id); clearCats(); save(); toast('Merged'); return render(); }
+  if (act === 'samecat') { const g = F.sameCats[+arg]; if (!g) return; const into = +(view().querySelector(`[data-tinto="${arg}"]`) || {}).value, ids = [...view().querySelectorAll(`[data-tsc="${arg}"]:checked`)].map(x => +x.value).filter(x => x !== into);
+    if (!into) return bad('Choose where they go.'); if (!ids.length) return bad('Tick at least one to merge (other than the one they go into).');
+    if (ids.some(x => cats().rows.some(r => r.id === into && r.parent_id === x))) return bad('A category cannot go into one of its own subcategories.');
+    for (const x of ids) if (cats().byId[x]) mergeCat(x, into); clearCats(); save(); toast('Merged into ' + cats().label(into)); return render(); }
+  if (act === 'keepapart') { const g = F.sameCats[+arg]; if (!g) return; let L = []; try { L = JSON.parse(getSetting('tidy_keep', '[]')); } catch (e) {} L.push(g.map(c => c.id).sort((a, b) => a - b).join(',')); setSetting('tidy_keep', JSON.stringify(L)); save('auto'); toast('Kept apart: not shown again'); return render(); }
   if (act === 'samepay') { const g = F.samePayees[+arg]; if (g) payeeMergeForm(g.map(r => r.payee)); return; }
-  if (act === 'mixed') { const r = F.mixed[+arg]; if (!r) return; const cat = r.cats[0].c; run("UPDATE transactions SET category_id=? WHERE payee=? AND kind<>'transfer'", [cat, r.payee]); learnRule(r.payee, cat, null); save(); toast('Filed under ' + C.label(cat)); return render(); }
+  if (act === 'mixed') { const r = F.mixed[+arg]; if (!r) return; const cat = +(view().querySelector(`[data-tmix="${arg}"]`) || {}).value || r.cats[0].c; run("UPDATE transactions SET category_id=? WHERE payee=? AND kind<>'transfer'", [cat, r.payee]); learnRule(r.payee, cat, null); save(); toast('Filed under ' + C.label(cat)); return render(); }
   if (act === 'prop') { const r = F.prop[+arg], sel = view().querySelector(`[data-tlink="${arg}"]`), link = sel && sel.value; if (!r || !link) return bad('Choose what it is.');
     const [k, pid] = link.split(':'), pd = k === 'property' ? (q('SELECT purchase_date d FROM properties WHERE id=?', [+pid])[0] || {}).d : null;
     run(`UPDATE transactions SET link=? WHERE payee=? AND kind=? AND (link IS NULL OR link='')${pd ? ' AND date>=?' : ''}`, [link, r.payee, r.kind].concat(pd ? [pd] : []));
@@ -5088,10 +5165,11 @@ view().addEventListener('contextmenu', async e => {
   e.preventDefault(); const id = +r.dataset.tx;
   if (lastPtr === 'mouse' && !state.sel) {
     const t = q('SELECT * FROM transactions WHERE id=?', [id])[0]; if (!t) return;
-    const a = await ctxMenu(e.clientX, e.clientY, [['edit', 'Open'], ['dup', 'Duplicate'], ['dups', 'Find duplicates of this'], ['sel', 'Select several'], ['del', 'Delete', 'danger']]);
+    const a = await ctxMenu(e.clientX, e.clientY, [['edit', 'Open'], ['dup', 'Duplicate'], ['sim', 'Find similar transactions'], ['dups', 'Find duplicates of this'], ['sel', 'Select several'], ['del', 'Delete', 'danger']]);
     if (a === 'edit') txForm(id);
     else if (a === 'dup') { const cp = Object.assign({}, t); delete cp.id; delete cp.recurring_id; delete cp.import_id; delete cp.import_id2; delete cp.bank_ok; txForm(null, cp); }
     else if (a === 'dups') findDups(id);
+    else if (a === 'sim') similarTx(id);
     else if (a === 'del') { if (await ask('Delete this transaction?')) { run('DELETE FROM transactions WHERE id=?', [id]); save(); render(); } }
     if (a !== 'sel') return;
   }
@@ -6118,6 +6196,12 @@ function payeeCatForm(names) {
 /* ---- categories: merge, move, clean up ---- */
 function catUse(id) { return q('SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM transactions WHERE category_id=?', [id])[0]; }
 
+/* 1.62: open a page of the transactions list with these filters */
+function navTo(st) { closeSheet && document.querySelector('#sheet:not([hidden])') && closeSheet(); Object.assign(state, { propertyId: null, accountId: null, assetId: null, loanId: null, invId: null }, st); render(); view().scrollTop = 0; }
+document.addEventListener('click', e => {   /* 1.62: a category's transactions */
+  const t = e.target.closest('[data-cattx]'); if (!t || !APP_READY) return; e.preventDefault(); e.stopPropagation();
+  navTo({ tab: 'money', msec: 'tx', txPer: 'all', txCat: t.dataset.cattx, txSearch: '', txAcct: '' });
+}, true);
 document.addEventListener('click', e => {   /* 1.57: payee groups open and close in place */
   const t = e.target.closest('[data-pgrp]'); if (!t || !APP_READY) return; e.preventDefault(); e.stopPropagation();
   const k = +t.dataset.pgrp, op = state.pgopen || (state.pgopen = new Set()), r = t.closest('.ctr'), box = r && r.nextElementSibling;
@@ -6163,12 +6247,20 @@ function moveCatOrder(id, dir) {
   [sib[i], sib[j]] = [sib[j], sib[i]]; sib.forEach((x, k) => run('UPDATE categories SET sort=? WHERE id=?', [(k + 1) * 10, x.id])); clearCats();
 }
 /* the same name twice in the same place (same level, same kind): join them, keeping the most used one */
-function catDups() { const g = {}; for (const c of cats().rows) { const k = [c.kind, c.parent_id || 0, skey(c.name)].join('|'); (g[k] = g[k] || []).push(c); } return Object.values(g).filter(x => x.length > 1); }
-async function catDupFix() {
-  const G = catDups(); if (!G.length) return toast('No doubled names');
-  if (!await ask(`Join ${G.length} doubled name${G.length > 1 ? 's' : ''}? (${G.slice(0, 6).map(x => cats().label(x[0].id)).join(', ')}${G.length > 6 ? '…' : ''}) Each pair becomes one; every transaction, repeat and remembered payee follows.`, 'Join them')) return;
-  for (const grp of G) { const keep = grp.slice().sort((a, b) => catUse(b.id).n - catUse(a.id).n || a.id - b.id)[0]; for (const c of grp) if (c.id !== keep.id && cats().byId[c.id]) mergeCat(c.id, keep.id); }
-  save(); toast('Joined'); render();
+function catDups() { const C = cats(), g = {}; for (const c of C.rows) { const k = [catRootKind(c, C), c.parent_id || 0, skey(c.name)].join('|'); (g[k] = g[k] || []).push(c); } return Object.values(g).filter(x => x.length > 1); }
+function catDupFix() {
+  const G = catDups(), C = cats(); if (!G.length) return toast('No doubled names');
+  openSheet(`<h2>Doubled names</h2><p class="sub" style="margin-top:0">The same name twice in the same place. For each: untick what should stay apart, and choose the one they go into. Every transaction, repeat and remembered payee follows. Undo (↶) brings it back.</p>
+    ${G.map((g, i) => { const srt = g.slice().sort((a, b) => catUse(b.id).n - catUse(a.id).n);
+      return `<div class="card" style="margin:0 0 8px"><label class="maybe"><input type="checkbox" data-dg="${i}" checked><b>${esc(C.label(g[0].id))}</b></label>
+      <div class="tpick">${srt.map(c => `<label class="unrow"><input type="checkbox" data-dc="${i}" value="${c.id}" checked><span>${esc(C.label(c.id))} <span class="sub">#${c.id} · ${catUse(c.id).n} transactions${C.rows.some(x => x.parent_id === c.id) ? ' · has subcategories' : ''}</span></span></label>`).join('')}</div>
+      <label class="f" style="margin:4px 0 0"><span>Into</span><select data-di="${i}">${srt.map(c => `<option value="${c.id}">${esc(C.label(c.id))} (#${c.id}, ${catUse(c.id).n})</option>`).join('')}</select></label></div>`; }).join('')}
+    <div class="btns"><button class="btn" data-f="go">Join the ticked ones</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); let n = 0;
+      G.forEach((g, i) => { if (!box.querySelector(`[data-dg="${i}"]`).checked) return; const into = +box.querySelector(`[data-di="${i}"]`).value;
+        for (const x of [...box.querySelectorAll(`[data-dc="${i}"]:checked`)].map(y => +y.value)) if (x !== into && cats().byId[x] && cats().byId[into]) { mergeCat(x, into); n++; } });
+      save(); closeSheet(); toast(n ? `${n} joined` : 'Nothing joined'); render(); };
+  });
 }
 /* MMEX's deeper levels arrive as "Sub / Deeper": shorten them to the last part (joined with a same-named neighbour) */
 const slashParts = n => String(n).split('/').map(x => x.trim()).filter(Boolean);
@@ -6198,6 +6290,7 @@ function catManage(id) {
   openSheet(`<h2>${catIco(id)}${par ? `<span class="sub">${esc(par.name)} ›</span> ` : ''}${esc(c.name)}</h2><p class="sub" style="margin-top:-4px">${par ? 'Subcategory' : 'Main category'} · ${u.n} transaction${u.n === 1 ? '' : 's'} · ${whole(u.s, H)}</p>
     ${field('name', 'Name', c.name, 'autocomplete="off"')}
     ${short ? `<p class="hint" style="margin-top:-4px">Came from a deeper level. <button class="linkbtn" data-f="short">Shorten it to “${esc(short)}”</button></p>` : ''}
+    ${u.n || subs.length ? `<div class="btns" style="margin-top:0"><button class="btn" data-f="txs">📄 See its transactions${subs.length ? ' (with its subcategories)' : ''}</button></div>` : ''}
     <div class="btns"><button class="btn" data-f="rename">Save the name</button><button class="btn light" data-f="look">${catIcon(id) || '🎨'} Icon and colour</button></div>
     <h3 class="ieh">${par ? 'Its place' : 'Subcategories and place'}</h3>
     ${par ? '' : `<div class="cmsubs">${subs.map(x => `<button class="cmsub" data-open="${x.id}">${catIco(x.id)}${esc(x.name)} <small class="sub">${catUse(x.id).n}</small></button>`).join('') || '<span class="sub">None yet.</span>'}<button class="catadd" data-f="addsub">+ subcategory</button></div>`}
@@ -6213,6 +6306,7 @@ function catManage(id) {
       const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'delete' || f === 'look') { closeSheet(); return catForm(id); }
+      if (f === 'txs') { closeSheet(); return navTo({ tab: 'money', msec: 'tx', txPer: 'all', txCat: String(id), txSearch: '', txAcct: '' }); }
       if (f === 'addsub') { closeSheet(); return catForm(null, id); }
       if (f === 'up' || f === 'down') { moveCatOrder(id, f === 'up' ? -1 : 1); if (state.csort && state.csort !== 'own') state.csort = 'own'; save(); render(); closeSheet(); return catManage(id); }
       if (f === 'short') { box.querySelector('[name=name]').value = short; }
@@ -6292,6 +6386,7 @@ function assetReportHtml(only) {
         ['Paid for it' + (p.purchase_costs ? ' (with buying costs)' : ''), paid * k, c], ['Value today', st.value * k, c],
         ['<b>Capital gain</b>', cap * k, c, signCls(cap), 1], ['<b>All together</b>', (net + cap) * k, c, signCls(net + cap), 1]].filter(Boolean))}
       ${st.annual != null ? `<p class="sub" style="margin:4px 0 0">About <b class="${signCls(st.annual)}">${pct(st.annual)}</b> a year on what it cost, all included.</p>` : ''}
+      <div class="btns" style="margin:4px 0"><button class="btn light small" data-act="link-tx" data-link="property:${p.id}">📄 The payments linked to it</button></div>
       ${yrs ? `<details class="fold"><summary><h2>Year by year</h2></summary><table class="artab"><thead><tr><th></th><th class="n">In</th><th class="n">Out</th><th class="n">Net</th></tr></thead><tbody>${yrs}</tbody></table></details>` : ''}`; }
   /* other assets and metals: what they cost, what they are worth, and payments linked to them */
   const lk = link => { const r = linkedRows("SELECT t.kind, t.amount, t.link, t.link_split, a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id", link); let i = 0, o = 0; for (const t of r) { const v = cv(t.amount, t.currency || H); if (t.kind === 'in') i += v; else if (t.kind === 'out') o += v; } return [i, o]; };
@@ -6321,6 +6416,9 @@ function checkItems() {
     out.push({ key: 'rec:' + a.id + ':' + ps[ps.length - 1].check.date, ico: '⚖️', title: `${esc(a.name)}: the balance does not match ${ps.length > 1 ? 'in ' + ps.length + ' periods' : 'on ' + fmtDate(ps[0].check.date)}`,
       sub: `${tot > 0 ? 'Missing money in' : 'Missing money out'}: ${money(Math.abs(tot), c)}. Perhaps a transaction is missing, doubled or has the wrong amount.`,
       btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at it</button><button class="btn light small" data-act="chk-recon" data-id="${a.id}">Record as an error</button>` }); }
+  for (const t of q("SELECT * FROM transactions WHERE import_id LIKE 'rent:%' AND nobal=1 AND amount>0 AND date<=?", [dstr(dnum(today()) - 7)])) {   /* 1.62: expected rent not confirmed after a week */
+    out.push({ key: 'rent:' + t.id, ico: '🔁', title: `Rent from ${esc(t.payee || '')}, due ${fmtDate(t.date)}: has it arrived?`, sub: `${money(t.amount, (q('SELECT currency FROM accounts WHERE id=?', [t.account_id])[0] || {}).currency || H)} expected. It is counted for the property but not in your balance yet. Your next bank file confirms it by itself.`,
+      btns: `<button class="btn small" data-act="rent-got" data-id="${t.id}">✓ It arrived</button><button class="btn light small" data-act="rent-none" data-id="${t.id}">✗ Not paid</button>` }); }
   const dp = dupPairs(); if (dp.length) out.push({ key: 'dup:' + dp.length, ico: '👯', title: `${dp.length} possible duplicate${dp.length > 1 ? 's' : ''}`, sub: 'Same account, same amount, a few days apart.', btns: '<button class="btn light small" data-act="find-dups">Look at them</button>' });
   const nc = q("SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer'")[0].n;
   if (nc) out.push({ key: 'nocat:' + nc, ico: '🏷️', title: `${nc} transaction${nc > 1 ? 's' : ''} without a category`, sub: 'They count as spending or income, but not under any heading.', btns: '<button class="btn light small" data-act="chk-nocat">Show them</button><button class="btn light small" data-go="tidy">Tidy up</button>' });
@@ -6335,6 +6433,62 @@ function renderCheck() {
   view().innerHTML = `<p class="sub" style="padding:0 4px">What the app is not sure about. Nothing here changes your balances by itself. A difference you cannot explain can be recorded as an error: it goes under “Balance corrections”, dated at the bank balance it belongs to, so today's balances stay as the bank shows them.</p>`
     + (C.open.length ? C.open.map(x => row(x)).join('') : '<div class="card empty">Nothing to check ✓</div>')
     + (C.later.length ? `<details class="fold"><summary><h2>Put aside for later (${C.later.length})</h2></summary>${C.later.map(x => row(x, true)).join('')}</details>` : '');
+}
+/* ================= 1.62: rent into Cash flow by itself =================
+   Each month, on the day it is due, an EXPECTED rent transaction is added to the account it is paid into, linked to the property's rent.
+   Expected = counted for the property and in Cash flow, but NOT in the account's balance (the money is not there yet).
+   It becomes real when the bank file brings the deposit (it is matched: one transaction, not two) or when you tap "It arrived".
+   "Not paid" keeps the month at 0 rent. Each month is added once (also with several devices: its number is the same everywhere). */
+const ordinal = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
+const isExpRent = t => t && String(t.import_id || '').startsWith('rent:') && !!t.nobal;
+function rentCat() { let c = cats().rows.find(x => x.kind === 'in' && !x.parent_id && /^rent( received)?$/i.test(x.name)); if (!c) { run("INSERT INTO categories(name,kind) VALUES('Rent received','in')"); clearCats(); c = cats().rows.find(x => x.name === 'Rent received'); } return c.id; }
+function rentAuto() {
+  let made = 0; const T = today();
+  for (const p of q('SELECT * FROM properties WHERE rent_account IS NOT NULL AND rent_from IS NOT NULL AND (main_home IS NULL OR main_home=0)')) {
+    if (!q('SELECT 1 FROM accounts WHERE id=?', [p.rent_account]).length) continue;
+    const per = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date', [p.id]);
+    const nextYm = ym => { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
+    let ym = p.rent_last && p.rent_last >= p.rent_from.slice(0, 7) ? nextYm(p.rent_last) : p.rent_from.slice(0, 7), last = p.rent_last;
+    for (let g = 0; g < 240 && ym <= T.slice(0, 7); g++, ym = nextYm(ym)) {
+      const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate(), d = ym + '-' + String(Math.min(p.rent_day || 1, dim)).padStart(2, '0');
+      if (d > T) break;   /* not due yet */
+      last = ym; if (d < p.rent_from) continue;
+      const rp = per.find(r => r.start_date <= d && (!r.end_date || r.end_date >= d)); if (!rp || !(rp.monthly_rent > 0)) continue;
+      const iid = 'rent:' + p.id + ':' + ym, link = 'property:' + p.id + ':rent';
+      if (q('SELECT 1 FROM transactions WHERE import_id=? OR import_id2=?', [iid, iid]).length) continue;
+      if (q("SELECT 1 FROM transactions WHERE link=? AND substr(date,1,7)=?", [link, ym]).length) continue;   /* already there (typed in or imported) */
+      run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,'in',?,?,?,?,?,?,1,?)",
+        [p.rent_account, d, rp.monthly_rent, rp.tenant ? rp.tenant : 'Rent: ' + p.name, rentCat(), 'Expected rent for ' + p.name, link, iid, Date.now()]);
+      made++;
+    }
+    if (last && last !== p.rent_last) run('UPDATE properties SET rent_last=? WHERE id=?', [last, p.id]);
+  }
+  if (made) save('auto');
+  return made;
+}
+function rentGot(id, yes) {
+  const t = q('SELECT * FROM transactions WHERE id=?', [id])[0]; if (!isExpRent(t)) return;
+  if (yes) run("UPDATE transactions SET nobal=NULL, note=? WHERE id=?", [(t.note || '').replace(/^Expected rent/, 'Rent'), id]);
+  else run("UPDATE transactions SET amount=0, note=? WHERE id=?", ['Rent not paid (' + (t.note || '').replace(/^Expected rent for /, '') + ')', id]);
+  save(); closeSheet(); toast(yes ? 'Rent received: it now counts in the balance' : 'Marked as not paid: 0 rent for that month'); render();
+}
+function rentAutoForm(pid) {
+  const p = q('SELECT * FROM properties WHERE id=?', [pid])[0]; if (!p) return;
+  const acs = q("SELECT * FROM accounts WHERE type<>'credit' ORDER BY abc(name)").filter(acctOpen), first = today().slice(0, 8) + '01';
+  openSheet(`<h2>🔁 Rent into Cash flow</h2><p class="sub" style="margin-top:0">Each month, on the day it is due, the rent of <b>${esc(p.name)}</b> is added to Cash flow by itself, as <b>expected</b>:</p>
+    <ul class="sub" style="margin-top:0"><li>It counts for the property and in Cash flow right away.</li><li>It does <b>not</b> change the account's balance until the money is really there.</li>
+    <li>When you import the bank file, the deposit is matched to it: <b>one</b> transaction, not two. Or tap it and choose “It arrived”.</li><li>If a tenant does not pay, choose “Not paid”: that month counts 0 rent.</li></ul>
+    <label class="f"><span>Paid into</span><select name="acct"><option value="">Choose the account…</option>${acs.map(a => `<option value="${a.id}"${a.id === p.rent_account ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    <div class="f2">${field('day', 'Due on day', p.rent_day || 1, 'inputmode="numeric"')}${field('from', 'Starting from', p.rent_from || first, 'type="date"')}</div>
+    <p class="hint">Months before this date are not added (your bank files and imports have them). The rent amount and tenant come from the rent periods above.</p>
+    <div class="btns"><button class="btn" data-f="save">Save</button>${p.rent_account ? '<button class="btn light" data-f="off">Stop adding it</button>' : ''}<button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      if (f === 'off') { run('UPDATE properties SET rent_account=NULL WHERE id=?', [pid]); save(); closeSheet(); toast('Rent is no longer added by itself (what is there stays)'); return render(); }
+      const d = formData(box), day = Math.round(num(d.day)); if (!+d.acct) return bad('Choose the account the rent is paid into.'); if (!(day >= 1 && day <= 31)) return bad('The day is a number from 1 to 31.'); if (!d.from) return bad('Choose a starting date.');
+      const reset = d.from !== p.rent_from;
+      run('UPDATE properties SET rent_account=?, rent_day=?, rent_from=?' + (reset ? ', rent_last=NULL' : '') + ' WHERE id=?', [+d.acct, day, d.from, pid]);
+      const n = rentAuto(); save(); closeSheet(); toast(n ? `${n} month${n > 1 ? 's' : ''} of expected rent added` : 'Saved: the next rent is added on its due day'); render(); };
+  });
 }
 /* ---- this month, at a glance (like MMEX) ---- */
 /* 1.24: what "This month" is made of, line by line, next to the Cash flow figures */
@@ -6588,7 +6742,7 @@ let DAILY_ALL = null;
 function dailyRef(d) { if (!DAILY_ALL) { const all = [...new Set(DAILY.concat(Object.keys(KJV)))].filter(r => KJV[r]); DAILY_ALL = all.map((r, i) => [((i + 1) * 2654435761) % 4294967296, r]).sort((a, b) => a[0] - b[0]).map(x => x[1]); }
   const n = Math.floor(dnum(d || today())); return DAILY_ALL[((n % DAILY_ALL.length) + DAILY_ALL.length) % DAILY_ALL.length]; }
 let SHOWN_DAY = null;
-function dayTurned() { const t = today(); if (SHOWN_DAY && SHOWN_DAY !== t && APP_READY && !document.querySelector('#sheet:not([hidden])')) { SHOWN_DAY = t; if (state.tab === 'overview') { const st = view().scrollTop; render(); view().scrollTop = st; } } SHOWN_DAY = t; }
+function dayTurned() { const t = today(); if (SHOWN_DAY && SHOWN_DAY !== t && APP_READY && !document.querySelector('#sheet:not([hidden])')) { SHOWN_DAY = t; try { processRecurring(); } catch (e) {} if (state.tab === 'overview') { const st = view().scrollTop; render(); view().scrollTop = st; } } SHOWN_DAY = t; }
 setInterval(dayTurned, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) dayTurned(); }); window.addEventListener('focus', dayTurned);
 function dailyCard() {
   if (!versesOn()) return '';

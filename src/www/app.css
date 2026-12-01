@@ -1089,3 +1089,21 @@ body.selecting main#view { padding-bottom: 90px; }
 .unrow { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--soft); cursor: pointer; }
 .unrow.unsub { padding-left: 34px; }
 .unrow input { width: 20px; height: 20px; -webkit-appearance: checkbox; appearance: auto; flex: none; }
+/* 1.62: merge choices */
+.tidyrow.tcol { flex-direction: column; align-items: stretch; gap: 6px; }
+.tpick { border: 1px solid var(--line); border-radius: 10px; margin: 4px 0; }
+.tact { display: flex; gap: 6px; align-items: flex-end; flex-wrap: wrap; }
+.tact select { flex: 1; min-width: 160px; padding: 8px; border: 1.5px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); }
+/* 1.62: overdue stands out more */
+.txn.od { background: color-mix(in srgb, #e8590c 16%, var(--card)) !important; border-left: 5px solid #d9480f !important; }
+.txn.od .txn-date, .txn.od .warn-t { color: #c2410c !important; font-weight: 800; }
+:root[data-mode="dark"] .txn.od { background: color-mix(in srgb, #f76707 24%, var(--card)) !important; }
+:root[data-mode="dark"] .txn.od .txn-date, :root[data-mode="dark"] .txn.od .warn-t { color: #ffa94d !important; }
+/* 1.62: look into figures */
+.ctr .ctx { flex: none; border: 1px solid var(--line); background: var(--soft); color: var(--ink); border-radius: 9px; padding: 4px 9px; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.stat.tap, .cb.tap, .arow.tap { cursor: pointer; }
+.stat.tap:hover, .cb.tap:hover { background: var(--soft); border-radius: 10px; }
+.stat.tap .k::after { content: " ›"; color: var(--muted); }
+.drl { max-height: 60vh; overflow-y: auto; }
+.drl .txrow { cursor: pointer; }
+.nbtag.exptag { color: #1864ab; border-color: #74c0fc; background: #e7f5ff; } :root[data-mode="dark"] .nbtag.exptag { color: #a5d8ff; background: transparent; } .rentexp { margin: 0 0 10px; }
