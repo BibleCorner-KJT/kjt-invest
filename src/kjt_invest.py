@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
+import stat
 import urllib.request
 
 import gi
@@ -46,6 +48,37 @@ except (ValueError, ImportError):
     from gi.repository import Gtk, GLib, Gio, WebKit2 as WebKit
 
 
+def private_dir(path):
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    if not stat.S_ISDIR(os.lstat(path).st_mode):
+        raise OSError('Not a real directory: ' + path)
+    os.chmod(path, 0o700)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_write(path, data):
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, temp = tempfile.mkstemp(prefix='.kjt-', suffix='.tmp', dir=directory)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        sync_directory(directory)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
 class Tracker:
     def __init__(self, app):
         self.app = app
@@ -54,7 +87,17 @@ class Tracker:
                 shutil.copytree(OLD_DIR, DATA_DIR)   # the data of the earlier version comes along (the old folder is left as it was)
             except Exception:
                 pass
-        os.makedirs(DATA_DIR, exist_ok=True)
+        private_dir(DATA_DIR)
+        for root, dirs, files in os.walk(DATA_DIR, followlinks=False):
+            for name in dirs + files:
+                item = os.path.join(root, name)
+                mode = os.lstat(item).st_mode
+                if stat.S_ISLNK(mode):
+                    raise OSError('Unexpected symbolic link in private storage: ' + item)
+                if stat.S_ISDIR(mode):
+                    os.chmod(item, 0o700)
+                elif stat.S_ISREG(mode):
+                    os.chmod(item, 0o600)
         self.win = Gtk.ApplicationWindow(application=app, title='KJT Finance')
         # 1.50: the window opens at the size (and maximised or not) it had when last closed
         self.winfile = os.path.join(DATA_DIR, 'window.json'); ws = {}
@@ -142,13 +185,14 @@ class Tracker:
                 out = {}
                 if os.path.exists(DB) and os.path.getsize(DB) > 0:
                     # a copy of the database as it was when the app opened: one step back if something goes wrong
-                    shutil.copyfile(DB, os.path.join(DATA_DIR, 'portfolio.backup.sqlite'))
                     with open(DB, 'rb') as f:
-                        out['b64'] = base64.b64encode(f.read()).decode()
+                        data = f.read()
+                    atomic_write(os.path.join(DATA_DIR, 'portfolio.backup.sqlite'), data)
+                    out['b64'] = base64.b64encode(data).decode()
                 self.reply(msg_id, out)
             elif cmd in ('fileWrite', 'fileRead', 'fileList', 'fileDelete'):
                 # 1.39: the app's own extra files (other databases, undo steps), in a folder of their own
-                kept = os.path.join(DATA_DIR, 'kept'); os.makedirs(kept, exist_ok=True); out = {}
+                kept = os.path.join(DATA_DIR, 'kept'); private_dir(kept); out = {}
                 if cmd == 'fileList':
                     pre = args.get('prefix') or ''
                     out['files'] = [{'name': n, 'size': os.path.getsize(os.path.join(kept, n)), 'mtime': int(os.path.getmtime(os.path.join(kept, n)) * 1000)}
@@ -168,19 +212,11 @@ class Tracker:
                             os.remove(f)
                         out['ok'] = True
                     else:
-                        tmp = f + '.tmp'
-                        with open(tmp, 'wb') as h:
-                            h.write(base64.b64decode(args['b64'])); h.flush(); os.fsync(h.fileno())
-                        os.replace(tmp, f); out['ok'] = True
+                        atomic_write(f, base64.b64decode(args['b64'])); out['ok'] = True
                 self.reply(msg_id, out)
             elif cmd == 'saveDb':
                 data = base64.b64decode(args['b64'])
-                tmp = DB + '.tmp'
-                with open(tmp, 'wb') as f:
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, DB)
+                atomic_write(DB, data)
                 self.reply(msg_id, {'ok': True})
             elif cmd in ('syncPick', 'syncInfo', 'syncForget', 'syncList', 'syncRead', 'syncWrite', 'syncDelete'):
                 self.sync_cmd(msg_id, cmd, args)
@@ -192,8 +228,7 @@ class Tracker:
                 txt = open(PREFS, encoding='utf-8').read() if os.path.exists(PREFS) else '{}'
                 self.reply(msg_id, {'json': txt})
             elif cmd == 'setPrefs':
-                with open(PREFS, 'w', encoding='utf-8') as f:
-                    f.write(args.get('json', '{}'))
+                atomic_write(PREFS, args.get('json', '{}').encode('utf-8'))
                 self.reply(msg_id, {'ok': True})
             elif cmd == 'appInfo':
                 self.reply(msg_id, {'platform': 'linux', 'version': VERSION, 'channel': IN_FLATPAK, 'kind': 'flatpak' if IN_FLATPAK else 'zip', 'arch': 'aarch64' if platform.machine() in ('aarch64', 'arm64') else 'x86_64', 'dataDir': DATA_DIR, 'flathub': FROM_FLATHUB})
