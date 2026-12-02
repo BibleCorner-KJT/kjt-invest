@@ -1112,3 +1112,11 @@ body.selecting main#view { padding-bottom: 90px; }
   #print h3 { font-size: 11.5pt; color: #3e093f; margin: 12pt 0 3pt; break-after: avoid; } #print .sub { color: #666; font-size: 8.5pt; }
   #print .btns { display: none; }
 }
+.pdrow{cursor:pointer}.pdrow:hover td{background:var(--hover,rgba(0,0,0,.04))}.pdgo{opacity:.45;font-weight:400}
+details.pdm>summary{display:flex;justify-content:space-between;gap:8px;padding:8px 2px;border-bottom:1px solid var(--line,#ddd);cursor:pointer;list-style:none}
+details.pdm>summary::-webkit-details-marker{display:none}
+.badge.nototal{background:transparent;border:1px dashed currentColor;opacity:.8}
+.av.nototv{opacity:.55;text-decoration:line-through dotted;text-decoration-thickness:1px}
+.txday{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.txday .txdt{font-variant-numeric:tabular-nums;text-transform:none;letter-spacing:0;white-space:nowrap}
+.txday .txdn{opacity:.55;font-weight:600;letter-spacing:0}
