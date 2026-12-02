@@ -457,6 +457,7 @@ h2.sect .sub { margin-left: 0; }
   #print td { border-bottom: .5pt solid #ddd; padding: 3.5pt 4pt; vertical-align: top; }
   #print .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   #print tr.tot td { font-weight: 700; border-top: 1pt solid #999; border-bottom: 0; }
+  #print tr.grp td { font-weight: 700; background: #f2f2f2; border-top: 1pt solid #bbb; }
   #print .psub { font-size: 8.5pt; color: #666; }
   #print .up { color: #146c3c; } #print .down { color: #b0261c; }
   #print .pcols { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; }

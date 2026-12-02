@@ -1,9 +1,9 @@
-/* KJT Finance 1.64 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 1.65 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.64';
+const APP_VERSION = '1.65';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -3289,6 +3289,7 @@ function txListHtml() {
   const gtot = {}, oneAcct = state.txAcct ? +state.txAcct : null, oac = oneAcct ? ((A[oneAcct] || {}).currency || H) : H;
   for (const t of txs) { const k = head(t); if (k == null) continue; const g = gtot[k] = gtot[k] || { v: 0, n: 0 }; g.n++;
     if (oneAcct) { g.v += txEffect(t, oneAcct, oac); if (t.nobal && t.kind !== 'transfer') g.e = (g.e || 0) + (t.kind === 'in' ? 1 : -1) * t.amount; } else if (t.kind === 'in') g.v += hv(t); else if (t.kind === 'out') g.v -= hv(t); }
+  Object.assign(TXOUT, { head, gtot, oac, byDate });
   let cur = null;
   h += `<div class="card"><div class="txlist">`;
   for (const t of txs) {
@@ -3914,7 +3915,7 @@ function outPrint(spec) {
   let h = `<div class="ph"><div><h1>${esc2(spec.title)}</h1><div class="pmeta">${esc2(spec.sub || '')}</div></div><div class="plogo">KJT Finance</div></div>`;
   for (const t of spec.tables) {
     if (t.h) h += `<h2>${esc2(t.h)}${t.small ? ` <small>${esc2(t.small)}</small>` : ''}</h2>`;
-    h += `<table><thead><tr>${t.cols.map((c, i) => `<th${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map((v, i) => `<td${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(v)}</td>`).join('')}</tr>`).join('')}
+    h += `<table><thead><tr>${t.cols.map((c, i) => `<th${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr${r.grp ? ' class="grp"' : ''}>${r.map((v, i) => `<td${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(v)}</td>`).join('')}</tr>`).join('')}
       ${t.tot ? `<tr class="tot">${t.tot.map((v, i) => `<td${(t.num || []).includes(i) ? ' class="n"' : ''}>${esc2(v)}</td>`).join('')}</tr>` : ''}</tbody></table>`;
   }
   if (spec.note) h += `<p class="pnote">${esc2(spec.note)}</p>`;
@@ -3977,6 +3978,13 @@ function txOutSpec() {
   const rows = o.txs.map(t => { const a = o.A[t.account_id] || {}, cur = a.currency || H, sg = t.kind === 'in' ? 1 : t.kind === 'out' ? -1 : -1;
     return [t.date, a.name || '', t.kind === 'transfer' ? '→ ' + ((o.A[t.to_account_id] || {}).name || '') : t.payee || '', t.kind === 'transfer' ? 'Transfer' : C.label(t.category_id) || 'No category', t.note || '', (sg * t.amount).toFixed(2), cur, t.nobal ? (isExpRent(t) ? 'expected' : 'detail only') : ''];
   });
+  if (o.head && o.gtot) {   /* 1.64: the headings (day, category or payee) with their totals, as on the screen */
+    const out2 = []; let cur = null;
+    o.txs.forEach((t, i) => { const k = o.head(t); if (k != null && k !== cur) { cur = k; const g = o.gtot[k] || { v: 0, n: 0 };
+      const r = [o.byDate ? fmtDate(k) : k, '', g.n + ' transaction' + (g.n > 1 ? 's' : ''), '', g.e ? 'expected ' + (g.e > 0 ? '+' : '−') + Math.abs(g.e).toFixed(2) : '', (Math.round(g.v * 100) / 100).toFixed(2), o.oac || H, 'total']; r.grp = 1; out2.push(r); }
+      out2.push(rows[i]); });
+    rows.length = 0; rows.push(...out2);
+  }
   return { title: 'Transactions' + (o.what ? ': ' + o.what : ''), sub: o.period + ` · ${o.txs.length} transactions · in ${money(o.inn, H)}, out ${money(o.out, H)}, net ${money(o.inn - o.out, H)} (${H})`, name: 'kjt-finance-transactions',
     tables: [{ cols: ['Date', 'Account', 'Paid to / from', 'Category', 'Note', 'Amount', 'Currency', ''], rows, num: [5] }] };
 }
@@ -3999,7 +4007,7 @@ function printReport() {
   if (as.length) {
     h += `<h2>Bank accounts, cash & credit cards</h2><table><thead><tr><th>Account</th><th>As of</th><th class="n">Share</th><th class="n">Balance</th></tr></thead><tbody>` +
       as.map(a => { const b = acctBalance(a.id), v = b ? conv(b.balance * shareOf(a), a.currency || H, H) : null, cr = a.type === 'credit';
-        return `<tr><td>${esc(a.name)}<div class="psub">${ACCT_TYPES[a.type] || ''}${a.institution ? ' · ' + esc(a.institution) : ''}${cr && a.credit_limit ? ' · limit ' + money(a.credit_limit, a.currency || H, { dec: 0 }) : ''}${(a.currency || H) !== H && b ? ' · ' + money(b.balance, a.currency) : ''}</div></td>
+        return `<tr><td>${esc(a.name)}<div class="psub">${a.no_total ? '⊘ not in totals · ' : ''}${ACCT_TYPES[a.type] || ''}${a.institution ? ' · ' + esc(a.institution) : ''}${cr && a.credit_limit ? ' · limit ' + money(a.credit_limit, a.currency || H, { dec: 0 }) : ''}${(a.currency || H) !== H && b ? ' · ' + money(b.balance, a.currency) : ''}</div></td>
           <td>${b ? fmtDate(b.date) : ''}</td>${td(shareLbl(a))}${td(m(v), v < 0 ? 'down' : '')}</tr>`; }).join('') + `</tbody></table>`;
   }
   /* property */
