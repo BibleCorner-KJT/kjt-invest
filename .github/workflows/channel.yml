@@ -52,7 +52,7 @@ jobs:
           retention-days: 2
   publish:
     needs: build
-    if: always()
+    if: needs.build.result == 'success'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
@@ -79,6 +79,8 @@ jobs:
           for a in x86_64 aarch64; do
             if [ -f "art/repo-$a/repo-$a.tar" ]; then mkdir -p "src-repos/$a" && tar -xf "art/repo-$a/repo-$a.tar" -C "src-repos/$a"; fi
           done
+          test -d src-repos/x86_64/repo
+          test -d src-repos/aarch64/repo
           ls src-repos
           label() { if [ "$1" = aarch64 ]; then echo "Linux ARM"; else echo "Linux"; fi; }
           if [ -n "$GPG_KEY" ]; then
