@@ -309,8 +309,7 @@ class Tracker:
             except Exception:
                 pass
             d = {'w': old.get('w', w), 'h': old.get('h', h), 'max': bool(mx)} if mx else {'w': w, 'h': h, 'max': False}   # keep the normal size while maximised
-            with open(self.winfile, 'w') as f:
-                json.dump(d, f)
+            atomic_write(self.winfile, json.dumps(d).encode('utf-8'))
         except Exception:
             pass
         return None
@@ -671,10 +670,7 @@ class Tracker:
                     return self.reply(msg_id, {'b64': base64.b64encode(f.read()).decode()})
             if cmd == 'syncWrite':
                 pth = self.sync_path(args['name'])
-                tmp = os.path.join(os.path.dirname(pth), '.' + os.path.basename(pth) + '.tmp')   # Syncthing ignores dot-tmp files until renamed
-                with open(tmp, 'wb') as f:
-                    f.write(base64.b64decode(args['b64']))
-                os.replace(tmp, pth)
+                atomic_write(pth, base64.b64decode(args['b64']))
                 return self.reply(msg_id, {'ok': True})
             if cmd == 'syncDelete':
                 pth = self.sync_path(args['name'])
@@ -691,8 +687,7 @@ class Tracker:
             try:
                 if resp == Gtk.ResponseType.ACCEPT:
                     path = d.get_file().get_path()
-                    with open(self.SYNC_CONF, 'w', encoding='utf-8') as f:
-                        json.dump({'dir': path}, f)
+                    atomic_write(self.SYNC_CONF, json.dumps({'dir': path}).encode('utf-8'))
                     self.reply(msg_id, {'ok': True, 'label': path})
                 else:
                     self.reply(msg_id, {})
