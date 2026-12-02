@@ -626,9 +626,9 @@ function totals() {
   const H = home(); let metals = 0, metalsCost = 0, metalsM = 0, metalsCostM = 0, metalsPaidM = 0, missing = false;
   for (const h of q('SELECT * FROM metal_holdings')) {
     const s = holdingStats(h);
-    if (s.valueHome == null || s.valueM == null) { missing = true; continue; }
-    metals += s.valueHome; if (s.costHome != null) metalsCost += s.costHome;
-    metalsM += s.valueM; if (s.costM != null) { metalsCostM += s.costM; metalsPaidM += s.valueM; }   /* 1.51: gain only over holdings with a price paid */
+    if (s.valueHome == null || s.valueM == null) missing = true;
+    if (s.valueHome != null) { metals += s.valueHome; if (s.costHome != null) metalsCost += s.costHome; }
+    if (s.valueM != null) { metalsM += s.valueM; if (s.costM != null) { metalsCostM += s.costM; metalsPaidM += s.valueM; } }   /* 1.51: gain only over holdings with a price paid */
   }
   let re = 0, reInvested = 0, reIncome = 0, reLastNet = 0, reLastYear = null;
   for (const p of q('SELECT * FROM properties')) {
@@ -1299,8 +1299,8 @@ function worthModel0() {
     const pnow = () => { const pr = invPrice(iv); return pr ? pr.price : null; };
     items.push({ kind: 'i', from: tr.date, at: d => { const qn = invPos(iv, d).qty; if (!qn) return 0; const p = d >= now ? pnow() : (iv.symbol ? lastOnOrBefore(series('S:' + iv.symbol), d) : null) ?? pnow(); return p == null ? null : convOn(qn * p, c, H, d); },
       fallback: () => { const p = pnow(); return p == null ? null : conv(invPos(iv).qty * p, c, H); }, paid: d => convOn(invPos(iv, d).cost, c, H, d) }); }
-  for (const l of q('SELECT * FROM loans')) { const c = l.currency || H;
-    items.push({ kind: 'l', from: l.date, at: d => convOn(loanStats(l, d).owed, c, H, d), paid: d => convOn(loanStats(l, d).owed, c, H, d) }); }
+  for (const l of q('SELECT * FROM loans')) { const c = l.currency || H, k = shareOf(l);
+    items.push({ kind: 'l', from: l.date, at: d => convOn(loanStats(l, d).owed * k, c, H, d), paid: d => convOn(loanStats(l, d).owed * k, c, H, d) }); }
   for (const a of q('SELECT * FROM other_assets')) { const k = shareOf(a), c = a.currency || H;
     const an = q('SELECT date, value FROM asset_values WHERE asset_id=? ORDER BY date, id', [a.id]).map(r => [r.date, r.value]);
     if (a.purchase_date && a.purchase_price != null && (!an.length || an[0][0] > a.purchase_date)) an.unshift([a.purchase_date, a.purchase_price]);
@@ -4086,8 +4086,9 @@ function loanStats(l, onDate) {
   let repaid = 0, interest = 0;
   for (const p of pays) if (p.date <= d) { repaid += p.principal || 0; interest += p.interest || 0; }
   const off = l.written_off && l.written_off <= d, left = Math.max(0, l.amount - repaid);
-  if (l.closed && !l.written_off && repaid < l.amount) repaid = l.amount;   /* 1.56: a loan marked repaid in full is repaid, even without each repayment entered */
-  const owed = l.date > d || off || (l.closed && !l.written_off) ? 0 : left, lost = l.written_off ? Math.max(0, l.amount - pays.reduce((s, p) => s + (p.principal || 0), 0)) : 0;
+  const closedHere = l.closed && !l.written_off && (!onDate || d >= today());
+  if (closedHere && repaid < l.amount) repaid = l.amount;   /* 1.56: a loan marked repaid in full is repaid, even without each repayment entered */
+  const owed = l.date > d || off || closedHere ? 0 : left, lost = l.written_off ? Math.max(0, l.amount - pays.reduce((s, p) => s + (p.principal || 0), 0)) : 0;
   const overdue = !l.closed && owed > 0.005 && l.due_date && l.due_date < today();
   const profit = l.profit || 0, profitLeft = profit && !off ? Math.max(0, profit - interest) : 0;   /* 1.51: interest and profit both come in as "interest or profit" on repayments */
   return { pays, repaid, interest, owed, overdue, lost, off: !!l.written_off, paidPct: l.amount ? Math.min(1, repaid / l.amount) : 0, profit, profitLeft };
@@ -4102,7 +4103,7 @@ function renderLoans() {
   setTitle('Assets');
   const H = home(), ls = q('SELECT * FROM loans ORDER BY closed, COALESCE(due_date, "9999"), person');
   let h = missingWarn(), open = 0, n = 0;
-  const rows = ls.map(l => { const s = loanStats(l), c = l.currency || H; if (!l.closed) { open += conv(s.owed, c, H) || 0; n++; }
+  const rows = ls.map(l => { const s = loanStats(l), c = l.currency || H; if (!l.closed) { open += conv(s.owed * shareOf(l), c, H) || 0; n++; }
     return `<div class="txn${l.closed ? ' off' : s.overdue ? ' cost od' : ' inc'}${l.color ? ' icol' : ''}" data-loan="${l.id}"${l.color ? ` style="--ic:${l.color}"` : ''}><div class="txn-top"><span class="txn-date${s.overdue ? ' warn-t' : ''}">${l.written_off ? 'written off ' + fmtDate(l.written_off) : l.closed ? 'repaid' : l.due_date ? (s.overdue ? 'overdue since ' : 'due ') + fmtDate(l.due_date) : 'lent ' + fmtDate(l.date)}</span><span class="txn-desc">${esc(l.person)}</span></div>
       <div class="txn-body"><div class="sub">lent ${money(l.amount, c, { dec: 0 })}${l.rate ? ' · ' + l.rate + '% a year' : ''}${l.profit ? ' · profit ' + money(l.profit, c) : ''}${s.repaid ? ' · repaid ' + money(s.repaid, c, { dec: 0 }) : ''}</div>
       <div class="r">${s.off ? `<div class="strongv down">−${money(s.lost, c)}</div><div class="sub">written off</div>` : `<div class="strongv">${homeVal(s.owed * shareOf(l), c)}</div><div class="sub">still owed${shareOf(l) < 0.9999 ? ' (your share)' : ''}</div>`}</div></div>${limitBar(s.paidPct).replace('limitbar', 'limitbar paid')}</div>`; });
@@ -7674,9 +7675,10 @@ function playSetup() {
       if (!(cash > 0)) return bad('How much play money to start with?'); if (!(fee >= 0) || !(fxf >= 0) || fxf > 10 || !(mg >= 0) || mg > 20) return bad('Check the fees.');
       if (!bench) return bad('Which index fund to compare with?');
       const first = q('SELECT MIN(date) d FROM play_trades')[0].d; if (first && d.began > first) return bad(`You have trades from ${fmtDate(first)}: the start date can't be later.`);
-      const old = [getSetting('play_cash', ''), getSetting('play_began', '')];
+      const keys = ['play_cash', 'play_began', 'play_fee', 'play_fxfee', 'play_metal', 'play_bench'];
+      const old = keys.map(k => getSetting(k, ''));
       setSetting('play_cash', cash); setSetting('play_began', d.began || today()); setSetting('play_fee', fee); setSetting('play_fxfee', fxf); setSetting('play_metal', mg); setSetting('play_bench', bench);
-      if (playSim(playTrades()).bad) { setSetting('play_cash', old[0]); setSetting('play_began', old[1]); return bad('Your trades cost more than that: start with more play money.'); }
+      if (playSim(playTrades()).bad) { keys.forEach((k, i) => setSetting(k, old[i])); return bad('Your trades cost more than that: start with more play money.'); }
       save(); closeSheet(); playFetched = false; state.tab = 'play'; render(); };
   });
 }
