@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.64",
+  "version": "1.65",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "bd08fd23ea0cdca6d7ba3b49c077c4d92c6b93bedfbeb5284bfaf1f8ee6f91df",
-  "notes": "Property costs (condo fees, insurance, taxes) and the other owner's share of the rent added by themselves as expected, on the Recurring page, confirmed by your bank file or by tapping Paid / Not paid. New amount from a date. Every number in the property money report opens its detail. Leave an account out of the totals. Totals on each heading of the transactions list."
+  "sha256": "740ae4b03c854434ab9d61cf60a6b5352131df3ed0e08fec3c8dff1a48dab1a7",
+  "notes": "Printed, PDF, spreadsheet and copied transaction lists show each day, category or payee heading with its total. The full report marks accounts left out of the totals."
  },
  "linux": {
-  "version": "1.64",
+  "version": "1.65",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Property costs (condo fees, insurance, taxes) and the other owner's share of the rent added by themselves as expected, on the Recurring page, confirmed by your bank file or by tapping Paid / Not paid. New amount from a date. Every number in the property money report opens its detail. Leave an account out of the totals. Totals on each heading of the transactions list.",
+  "notes": "Printed, PDF, spreadsheet and copied transaction lists show each day, category or payee heading with its total. The full report marks accounts left out of the totals.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "25d15f88b9bb4d0a4a78feffe224125183c636f4bacb92b54302c666276f7dd8"
+   "sha256": "357338e411dfdc428bec0ab1a1bd3d2ebc7f41bdcde3b7f7190a7b5494d55f0e"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "279a5751f0771a6538db471110555ef3a5ad3106a7286838ffe0909709a95e4d"
+   "sha256": "20ea1deb1c111fbfb8eb7ca3d7750fa1ea01649e52705bd77f837fe988441420"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "c21adaeac283c2b77ffb5b7b3f1f7e8a037e633f023de290949df63b26cbf178"
+   "sha256": "badfd0fc42c393015a75cad5f474874b94faee8093035193154cc6a5363e3aa0"
   }
  }
 }
