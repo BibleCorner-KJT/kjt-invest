@@ -1,9 +1,9 @@
-/* KJT Finance 2.0 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 2.1 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2790,6 +2790,7 @@ view().addEventListener('click', e => {
     case 'rent-forgive': rentGot(+d.id, 'forgive'); break;
     case 'edit-tx': txForm(+d.id); break;
     case 'xmatch': expMatchSheet(); break;
+    case 'bankgap': bankBalanceAsk(q('SELECT id FROM accounts').map(a => a.id)); break;
     case 'chk-all': state.chkAll = +d.id; render(); break;
     case 'edit-bal': balanceForm(+d.id, +d.bid); break;
     case 'chk-accept': run('UPDATE account_balances SET compare=2 WHERE id=?', [+d.id]); save(); toast('Kept as it is: this difference will not be asked about again'); render(); break;
@@ -4618,8 +4619,8 @@ function multiReview(parts) {
       } catch (err) { db.exec('ROLLBACK'); return bad('Import failed: ' + err.message); }
       setSetting('import_map', JSON.stringify(map)); save(); closeSheet(); offerTransfersSoon();
       const diffs = done.map(id => lastReconText(id)).filter(s => s.includes('differs')).length;
-      toast(`${n} transaction${n === 1 ? '' : 's'} imported into ${accN} account${accN === 1 ? '' : 's'}` + (diffs ? ` · ${diffs} balance${diffs > 1 ? 's differ' : ' differs'} from your transactions` : ' · balances updated'));
-      state.tab = 'accounts'; state.accountId = null; render(); view().scrollTop = 0; };
+      toast(`${n} transaction${n === 1 ? '' : 's'} imported into ${accN} account${accN === 1 ? '' : 's'}`);
+      state.tab = 'accounts'; state.accountId = null; render(); view().scrollTop = 0; setTimeout(() => bankBalanceAsk(done), 500); };
   });
 }
 /* ---- remembered payees ----
@@ -4746,7 +4747,7 @@ function importReview(parsed, accountId) {
       db.exec('BEGIN');
       try { n = commitImport(parsed, id, prep); db.exec('COMMIT'); } catch (err) { db.exec('ROLLBACK'); return bad('Import failed: ' + err.message); }
       if (parsed.acctId) { map[parsed.acctId] = id; setSetting('import_map', JSON.stringify(map)); }
-      save(); closeSheet(); offerTransfersSoon(); toast((n ? n + ' transaction' + (n > 1 ? 's' : '') + ' imported' : 'Nothing new; balance updated') + (parsed.balance != null ? lastReconText(id) : '')); if (toastLater) { const m = toastLater; toastLater = ''; setTimeout(() => toast(m), 2600); }
+      save(); closeSheet(); offerTransfersSoon(); toast(n ? n + ' transaction' + (n > 1 ? 's' : '') + ' imported' : 'Nothing new to add'); setTimeout(() => bankBalanceAsk([id]), 500); if (toastLater) { const m = toastLater; toastLater = ''; setTimeout(() => toast(m), 2600); }
       state.tab = 'accounts'; state.accountId = id; render(); view().scrollTop = 0; };
   });
 }
@@ -5254,6 +5255,33 @@ async function correctEveryAccount() {
   save(); toast(n + ' correction' + (n > 1 ? 's' : '') + ' added'); render();
 }
 /* 2.0: a balance check as a starting point or compare only: shows today's balance before and after, and asks */
+/* 2.1: the bank's balance and the app's count differ: you choose, with both numbers in front of you.
+   "Use the bank's balance" makes the bank's figure your balance from that day on; the gap stays visible
+   (Reconcile › Why the balance is what it is), to find or to record as an error later. */
+function bankGaps(ids) {
+  const out = [];
+  for (const id of ids) { const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) continue;
+    const last = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date DESC, COALESCE(created,0) DESC, id DESC LIMIT 1', [id])[0];
+    if (!last || last.compare !== 1) continue;
+    const p = reconPeriods(a).find(x => x.check.id === last.id);
+    const appC = p ? p.expected : (balanceFn(a)(last.date));
+    const bankV = a.type === 'credit' ? -last.balance : last.balance;
+    if (appC == null || Math.abs(bankV - appC) >= 0.005) out.push({ a, chk: last, bank: bankV, app: appC, diff: appC == null ? null : bankV - appC }); }
+  return out;
+}
+function bankBalanceAsk(ids) {
+  const G = bankGaps(ids); if (!G.length) return toast('Balances agree with the bank ✓');
+  openSheet(`<h2>The bank's balance is different</h2><p class="sub" style="margin-top:0">Your bank file gives the balance on its date. Your transactions add up to something else. Choose for each account:</p>
+    ${G.map((g, i) => { const c = g.a.currency || home(); return `<div class="card" style="margin:0 0 10px;padding:10px"><b>${esc(g.a.name)}</b> <span class="sub">on ${fmtDate(g.chk.date)}</span>
+      <table class="artab"><tbody><tr><td>The bank says</td><td class="n"><b>${money(g.bank, c)}</b></td></tr><tr><td>Your transactions add up to</td><td class="n">${g.app == null ? '—' : money(g.app, c)}</td></tr>${g.diff != null ? `<tr><td>Difference</td><td class="n ${g.diff < 0 ? 'down' : 'up'}">${g.diff > 0 ? '+' : '−'}${money(Math.abs(g.diff), c)}</td></tr>` : ''}</tbody></table>
+      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>Use the bank's balance</b> (recommended)<small style="display:block">Your balance becomes the bank's from ${fmtDate(g.chk.date)} on. The difference stays listed under Reconcile, to find later or to record as an error.</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="g${i}" value="keep"><span><b>Keep my count</b> for now<small style="display:block">Nothing changes; it stays in 🔔 To check until it is sorted out.</small></span></label></div>`; }).join('')}
+    <div class="btns"><button class="btn" data-f="ok">Done</button></div>`, box => {
+    box.onclick = e => { if (e.target.dataset.f !== 'ok') return; let n = 0;
+      G.forEach((g, i) => { if ((box.querySelector(`[name=g${i}]:checked`) || {}).value === 'bank') { run('UPDATE account_balances SET compare=NULL WHERE id=?', [g.chk.id]); n++; } });
+      save(); closeSheet(); toast(n ? `${n} balance${n > 1 ? 's' : ''} now as the bank shows (Undo ↶ takes it back)` : 'Kept as it was'); render(); };
+  });
+}
 async function chkMode(bid) {
   const x = q('SELECT * FROM account_balances WHERE id=?', [bid])[0]; if (!x) return; const to = x.compare ? null : 1;
   const D = dryRun(() => run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]), [x.account_id]), ch = balChanges([x.account_id], D);
@@ -6759,6 +6787,8 @@ function checkItems() {
       : `${esc(t.payee || '')}, due ${fmtDate(t.date)}: ${out1 ? 'was it paid?' : 'did it arrive?'}`;
     out.push({ key: 'rent:' + t.id, ico: co ? '🤝' : '🔁', title, sub: `${m} expected. It is counted for the property but not in your balance yet. Your next bank file confirms it by itself.${co && !out1 ? ' If it is small, you can forgive it: it then counts as settled, and your balance does not change.' : ''}`,
       btns: `<button class="btn small" data-act="rent-got" data-id="${t.id}">✓ ${out1 ? 'Paid' : co ? 'They paid' : 'It arrived'}</button><button class="btn light small" data-act="rent-none" data-id="${t.id}">✗ Not paid${co && !out1 ? ' yet' : ''}</button>${co && !out1 ? `<button class="btn light small" data-act="rent-forgive" data-id="${t.id}">Forgive</button>` : ''}<button class="btn light small" data-act="edit-tx" data-id="${t.id}">Open</button>` }); }
+  { const G = bankGaps(q('SELECT id FROM accounts').filter(a => acctOpen(q('SELECT * FROM accounts WHERE id=?', [a.id])[0])).map(a => a.id));
+    if (G.length) out.push({ key: 'bankgap:' + G.map(g => g.chk.id).join('-'), ico: '🏦', title: `${G.length} balance${G.length > 1 ? 's are' : ' is'} not what the bank says`, sub: G.map(g => `${esc(g.a.name)}: bank ${money(g.bank, g.a.currency || H)}, app ${g.app == null ? '—' : money(g.app, g.a.currency || H)}`).join(' · '), btns: `<button class="btn small" data-act="bankgap">Choose</button>` }); }
   { const xm = expMatches(); if (xm.length) out.push({ key: 'xm:' + xm.length, ico: '🔗', title: `${xm.length} expected entr${xm.length > 1 ? 'ies look' : 'y looks'} like a payment you entered`, sub: 'Same account, about the same amount, within a week (whatever the name). Same payment, or both real? You choose; your balance does not change.', btns: '<button class="btn small" data-act="xmatch">Look at them</button>' }); }
   const dp = dupPairs(); if (dp.length) out.push({ key: 'dup:' + dp.length, ico: '👯', title: `${dp.length} possible duplicate${dp.length > 1 ? 's' : ''}`, sub: 'Same account, same amount, a few days apart.', btns: '<button class="btn light small" data-act="find-dups">Look at them</button>' });
   const nc = q("SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer'")[0].n;
