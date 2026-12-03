@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '1.65'
+VERSION = '2.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -30,6 +30,56 @@ FROM_FLATHUB = os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__fil
 DB = os.path.join(DATA_DIR, 'portfolio.sqlite')
 PREFS = os.path.join(DATA_DIR, 'prefs.json')
 SECRET = ['app', 'kjt-invest', 'key', 'unlock']   # where the keyring keeps the fingerprint-unlock copy of the data key
+
+
+def write_private(path, data):
+    # 2.0: one way to write any of your files: readable by you only, written in full to a new file,
+    # forced to the disk, then put in place in one step (and the folder too), so a crash or a full disk never leaves half a file
+    if isinstance(data, str):
+        data = data.encode('utf-8')
+    d = os.path.dirname(path) or '.'
+    tmp = os.path.join(d, '.' + os.path.basename(path) + '.tmp')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        dfd = os.open(d, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def make_private(top):
+    # 2.0: your data folder and everything in it: yours only (other users of the computer cannot read it)
+    try:
+        os.chmod(top, 0o700)
+        for root, dirs, files in os.walk(top):
+            for n in dirs:
+                try:
+                    os.chmod(os.path.join(root, n), 0o700)
+                except OSError:
+                    pass
+            for n in files:
+                try:
+                    os.chmod(os.path.join(root, n), 0o600)
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 GTK4 = True
 try:
@@ -54,7 +104,8 @@ class Tracker:
                 shutil.copytree(OLD_DIR, DATA_DIR)   # the data of the earlier version comes along (the old folder is left as it was)
             except Exception:
                 pass
-        os.makedirs(DATA_DIR, exist_ok=True)
+        os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+        make_private(DATA_DIR)
         self.win = Gtk.ApplicationWindow(application=app, title='KJT Finance')
         # 1.50: the window opens at the size (and maximised or not) it had when last closed
         self.winfile = os.path.join(DATA_DIR, 'window.json'); ws = {}
@@ -67,10 +118,11 @@ class Tracker:
         self.win.set_default_size(max(320, min(w, 7680)), max(400, min(h, 4320)))
         if ws.get('max'):
             self.win.maximize()
+        self.closing = False
         if GTK4:
-            self.win.connect('close-request', lambda *a: self.keep_size() or False)
+            self.win.connect('close-request', self.on_close)
         else:
-            self.win.connect('delete-event', lambda *a: self.keep_size() or False)
+            self.win.connect('delete-event', self.on_close)
         self.view = self.make_view()
         s = self.view.get_settings()
         for name, val in (('set_allow_file_access_from_file_urls', True), ('set_enable_developer_extras', False),
@@ -142,7 +194,8 @@ class Tracker:
                 out = {}
                 if os.path.exists(DB) and os.path.getsize(DB) > 0:
                     # a copy of the database as it was when the app opened: one step back if something goes wrong
-                    shutil.copyfile(DB, os.path.join(DATA_DIR, 'portfolio.backup.sqlite'))
+                    with open(DB, 'rb') as f:
+                        write_private(os.path.join(DATA_DIR, 'portfolio.backup.sqlite'), f.read())
                     with open(DB, 'rb') as f:
                         out['b64'] = base64.b64encode(f.read()).decode()
                 self.reply(msg_id, out)
@@ -168,22 +221,20 @@ class Tracker:
                             os.remove(f)
                         out['ok'] = True
                     else:
-                        tmp = f + '.tmp'
-                        with open(tmp, 'wb') as h:
-                            h.write(base64.b64decode(args['b64'])); h.flush(); os.fsync(h.fileno())
-                        os.replace(tmp, f); out['ok'] = True
+                        write_private(f, base64.b64decode(args['b64'])); out['ok'] = True
                 self.reply(msg_id, out)
             elif cmd == 'saveDb':
-                data = base64.b64decode(args['b64'])
-                tmp = DB + '.tmp'
-                with open(tmp, 'wb') as f:
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, DB)
+                write_private(DB, base64.b64decode(args['b64']))
                 self.reply(msg_id, {'ok': True})
             elif cmd in ('syncPick', 'syncInfo', 'syncForget', 'syncList', 'syncRead', 'syncWrite', 'syncDelete'):
                 self.sync_cmd(msg_id, cmd, args)
+            elif cmd == 'closeNow':
+                GLib.idle_add(self.close_now)
+            elif cmd == 'closeCancel':   # 2.0: the last save failed: the app asks you before closing
+                if getattr(self, 'close_timer', None):
+                    GLib.source_remove(self.close_timer)
+                    self.close_timer = None
+                self.closing = False
             elif cmd == 'copyText':
                 self.copy_text(args.get('text', ''))
                 self.reply(msg_id, {'ok': True})
@@ -192,8 +243,7 @@ class Tracker:
                 txt = open(PREFS, encoding='utf-8').read() if os.path.exists(PREFS) else '{}'
                 self.reply(msg_id, {'json': txt})
             elif cmd == 'setPrefs':
-                with open(PREFS, 'w', encoding='utf-8') as f:
-                    f.write(args.get('json', '{}'))
+                write_private(PREFS, args.get('json', '{}'))
                 self.reply(msg_id, {'ok': True})
             elif cmd == 'appInfo':
                 self.reply(msg_id, {'platform': 'linux', 'version': VERSION, 'channel': IN_FLATPAK, 'kind': 'flatpak' if IN_FLATPAK else 'zip', 'arch': 'aarch64' if platform.machine() in ('aarch64', 'arm64') else 'x86_64', 'dataDir': DATA_DIR, 'flathub': FROM_FLATHUB})
@@ -260,6 +310,32 @@ class Tracker:
             self.reply(msg_id, {'status': e.code, 'body': ''})
         except Exception as e:
             self.reply(msg_id, {'status': 0, 'body': '', 'error': str(e)})
+
+    def on_close(self, *a):
+        # 2.0: closing waits until your last change is written (at most 5 seconds)
+        self.keep_size()
+        if self.closing:
+            return False
+        self.closing = True
+        js = 'window.flushBeforeClose ? flushBeforeClose() : window.webkit.messageHandlers.native.postMessage(JSON.stringify({id: 0, cmd: "closeNow", args: {}}))'
+        try:
+            if GTK4 or hasattr(self.view, 'evaluate_javascript'):
+                self.view.evaluate_javascript(js, -1, None, None, None, None, None)
+            else:
+                self.view.run_javascript(js, None, None, None)
+        except Exception:
+            return False
+        self.close_timer = GLib.timeout_add(8000, self.close_now)
+        return True
+
+    def close_now(self):
+        self.closing = True
+        self.close_timer = None
+        try:
+            self.win.close()
+        except Exception:
+            pass
+        return False
 
     def keep_size(self):
         try:
@@ -492,9 +568,19 @@ class Tracker:
             if not os.path.exists(os.path.join(new, 'kjt_invest.py')) or not os.path.exists(os.path.join(new, 'www', 'index.html')):
                 shutil.rmtree(new, ignore_errors=True)
                 raise Exception('the update file is incomplete; nothing was changed')
+            try:
+                import py_compile
+                py_compile.compile(os.path.join(new, 'kjt_invest.py'), doraise=True)   # 2.0: a broken file never replaces a working app
+            except Exception:
+                shutil.rmtree(new, ignore_errors=True)
+                raise Exception('the update file does not work; nothing was changed')
             os.rename(HERE, old)
-            os.rename(new, HERE)
-            shutil.rmtree(old, ignore_errors=True)
+            try:
+                os.rename(new, HERE)
+            except Exception:
+                os.rename(old, HERE)   # 2.0: put the working version back
+                raise
+            # 2.0: the previous version is kept next to it (".old") until the next update, so it can be put back by hand
             self.reply(msg_id, {'ok': True, 'installed': True})
         except Exception as e:
             self.reply(msg_id, {'error': str(e)})
@@ -636,15 +722,24 @@ class Tracker:
                     return self.reply(msg_id, {'b64': base64.b64encode(f.read()).decode()})
             if cmd == 'syncWrite':
                 pth = self.sync_path(args['name'])
-                tmp = os.path.join(os.path.dirname(pth), '.' + os.path.basename(pth) + '.tmp')   # Syncthing ignores dot-tmp files until renamed
-                with open(tmp, 'wb') as f:
-                    f.write(base64.b64decode(args['b64']))
-                os.replace(tmp, pth)
+                write_private(pth, base64.b64decode(args['b64']))   # a dot-tmp file first: Syncthing ignores it until renamed
                 return self.reply(msg_id, {'ok': True})
             if cmd == 'syncDelete':
                 pth = self.sync_path(args['name'])
                 if os.path.exists(pth):
+                    # 2.0: never deleted: moved into your data folder (sync-archive), the newest 30 kept, so nothing merged can be lost
+                    arch = os.path.join(DATA_DIR, 'sync-archive')
+                    os.makedirs(arch, mode=0o700, exist_ok=True)
+                    import time
+                    with open(pth, 'rb') as f:
+                        write_private(os.path.join(arch, time.strftime('%Y%m%d-%H%M%S-') + os.path.basename(pth)), f.read())
                     os.remove(pth)
+                    old = sorted(os.listdir(arch))
+                    for n in old[:-30]:
+                        try:
+                            os.remove(os.path.join(arch, n))
+                        except OSError:
+                            pass
                 return self.reply(msg_id, {'ok': True})
         except Exception as e:
             self.reply(msg_id, {'error': str(e)})
@@ -708,6 +803,7 @@ class Tracker:
 
 
 def main():
+    os.umask(0o077)   # 2.0: every file the app makes is yours only
     if os.environ.get('KJT_WAIT_START'):   # a restart after an update: let the old window close first
         import time
         time.sleep(float(os.environ.pop('KJT_WAIT_START')))

@@ -281,7 +281,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/1.65"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/2.0"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
@@ -492,7 +492,17 @@ public class MainActivity extends Activity {
             reply(id, o);
         } else if ("syncDelete".equals(cmd)) {
             Uri d = syncDoc(a.getString("name"));
-            if (d != null) DocumentsContract.deleteDocument(getContentResolver(), d);
+            if (d != null) {
+                /* 2.0: never just deleted: a copy goes into the app's own sync-archive first (the newest 30 kept) */
+                File arch = new File(getFilesDir(), "sync-archive"); if (!arch.exists()) arch.mkdirs();
+                byte[] b = readAll(getContentResolver().openInputStream(d));
+                String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-", java.util.Locale.ROOT).format(new java.util.Date());
+                FileOutputStream fo = new FileOutputStream(new File(arch, stamp + a.getString("name").replaceAll("[^A-Za-z0-9._ -]", "_")));
+                fo.write(b); fo.getFD().sync(); fo.close();
+                File[] old = arch.listFiles();
+                if (old != null && old.length > 30) { java.util.Arrays.sort(old, new java.util.Comparator<File>() { public int compare(File x, File y) { return x.getName().compareTo(y.getName()); } }); for (int k = 0; k < old.length - 30; k++) old[k].delete(); }
+                DocumentsContract.deleteDocument(getContentResolver(), d);
+            }
             o.put("ok", true);
             reply(id, o);
         } else if ("importDb".equals(cmd)) {

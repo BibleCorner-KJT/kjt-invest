@@ -1,9 +1,9 @@
-/* KJT Finance 1.65 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 2.0 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '1.65';
+const APP_VERSION = '2.0';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -251,6 +251,26 @@ function prepareDb() { BALC = {};
   /* 1.38: investments (stocks, ETFs, funds) and their buys, sells and dividends */
   run(`CREATE TABLE IF NOT EXISTS investments (id INTEGER PRIMARY KEY, kind TEXT DEFAULT 'stock', symbol TEXT, name TEXT NOT NULL, exchange TEXT, currency TEXT,
     account TEXT DEFAULT 'nonreg', broker TEXT, notes TEXT, price REAL, price_date TEXT, created INTEGER, color TEXT)`);
+  if (!q('PRAGMA table_info(properties)').some(r => r.name === 'payout_day')) {   /* 2.0: the caretaker pays the other owner their share of what is left, on this day */
+    run('ALTER TABLE properties ADD COLUMN payout_day INTEGER');
+    run("UPDATE transactions SET link='property:' || substr(import_id, 7, instr(substr(import_id, 7), ':') - 1) || ':payout' WHERE import_id LIKE 'coown:%'");
+  }
+  if (!q('PRAGMA table_info(recurring)').some(r => r.name === 'day')) {   /* 2.0: the day a monthly payment is meant for (the 31st stays the 31st) */
+    run('ALTER TABLE recurring ADD COLUMN day INTEGER');
+    for (const r of q('SELECT id, next_date FROM recurring')) { const d0 = +r.next_date.slice(8, 10);
+      const mx = (q("SELECT MAX(CAST(substr(date,9,2) AS INTEGER)) m FROM transactions WHERE recurring_id=? AND date>=?", [r.id, dstr(dnum(today()) - 400)])[0] || {}).m || 0;
+      run('UPDATE recurring SET day=? WHERE id=?', [d0 >= 28 && mx > d0 ? mx : d0, r.id]); }
+  }
+  if (!q('PRAGMA table_info(account_balances)').some(r => r.name === 'compare')) {   /* 2.0 */
+    run('ALTER TABLE account_balances ADD COLUMN compare INTEGER');
+    /* credit cards: a check always meant "owed" (the sign was dropped): keep exactly that, so a minus can now mean "in credit" */
+    run("UPDATE account_balances SET balance=ABS(balance) WHERE balance<0 AND account_id IN (SELECT id FROM accounts WHERE type='credit')");
+    /* transfers between currencies keep the amount received as it is counted today, so balances stay as they are and never move with rates again */
+    loadFx(); const AC = Object.fromEntries(q('SELECT id, currency FROM accounts').map(r => [r.id, r.currency || home()]));
+    for (const t of q("SELECT id, account_id, to_account_id, amount FROM transactions WHERE kind='transfer' AND to_account_id IS NOT NULL AND (to_amount IS NULL OR to_amount<=0)")) {
+      const fc = AC[t.account_id], tc = AC[t.to_account_id]; if (!fc || !tc || fc === tc) continue;
+      const v = conv(t.amount, fc, tc); run('UPDATE transactions SET to_amount=? WHERE id=?', [Math.round((v || t.amount) * 100) / 100, t.id]); }
+  }
   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'no_total')) run('ALTER TABLE accounts ADD COLUMN no_total INTEGER');   /* 1.64: left out of the totals (not closed) */
   for (const [col, ty] of [['color', 'TEXT'], ['principal', 'REAL'], ['rate', 'REAL'], ['start_date', 'TEXT'], ['maturity', 'TEXT'], ['comp', 'TEXT'], ['closed', 'INTEGER'], ['logo', 'TEXT']])   /* 1.40: GICs and bonds */
     if (!q('PRAGMA table_info(investments)').some(r => r.name === col)) run(`ALTER TABLE investments ADD COLUMN ${col} ${ty}`);
@@ -342,19 +362,53 @@ async function undo() { if (saveTimer) await saveNow(); if (!UNDO.length) return
 async function redo() { if (saveTimer) await saveNow(); if (!REDO.length) return toast('Nothing to redo');
   const step = REDO.pop(); let r; try { r = applyDiff(step.b, step.a); } catch (e) { REDO.push(step); return toast('Could not redo: ' + (e.message || e)); }
   UNDO.push(step); await afterUndo(); keepUndo(step); toast(r.kept ? `Redone · ${r.kept} changed since, kept` : 'Redone'); }
-async function saveNow(noStep) {
-  clearTimeout(saveTimer); saveTimer = null;
-  const plain = db.export();
+/* 2.0: any transfer between two currencies without the amount received (from a bank file, a sync, an import) gets it now, at today's rate, and keeps it */
+function freezeTransfers() {
+  const rows = q("SELECT t.id, t.amount, a.currency fc, b.currency tc FROM transactions t JOIN accounts a ON a.id=t.account_id JOIN accounts b ON b.id=t.to_account_id WHERE t.kind='transfer' AND (t.to_amount IS NULL OR t.to_amount<=0) AND COALESCE(a.currency,'')<>COALESCE(b.currency,'')");
+  for (const r of rows) { const v = conv(r.amount, r.fc || home(), r.tc || home()); if (v != null) run('UPDATE transactions SET to_amount=? WHERE id=?', [Math.round(v * 100) / 100, r.id]); }
+}
+/* 2.0: saves happen one at a time, in order; a failed save is tried again until it works, and the header shows
+   "Saving…" / "Not saved yet: trying again". Closing the app (Linux) waits for the last save. */
+let SAVING = null, SAVEAGAIN = false, SAVEDIRTY = false, SAVEFAILS = 0, SAVERETRY = null;
+function saveState(st, msg) { let el = document.getElementById('savest');
+  if (!el) { el = document.createElement('div'); el.id = 'savest'; el.setAttribute('role', 'status'); document.body.append(el); }
+  el.className = st; el.textContent = msg || ''; if (st === 'ok') setTimeout(() => { if (el.className === 'ok') el.className = ''; }, 1200); }
+function saveNow(noStep) {
+  clearTimeout(saveTimer); saveTimer = null; SAVEDIRTY = true;
+  if (SAVING) { SAVEAGAIN = true; return SAVING; }
+  SAVING = saveOnce(noStep).catch(e => ({ error: String(e && e.message || e) })).then(r => {
+    SAVING = null;
+    if (r && r.error) { SAVEFAILS++; saveState('bad', 'Not saved yet: trying again');
+      if (SAVEFAILS === 1 || SAVEFAILS % 5 === 0) toast('Could not save: ' + r.error + '. Trying again; your changes are still here.');
+      clearTimeout(SAVERETRY); SAVERETRY = setTimeout(() => saveNow(true), Math.min(30000, 1000 * 2 ** Math.min(SAVEFAILS, 5))); return r; }
+    SAVEFAILS = 0; clearTimeout(SAVERETRY);
+    if (SAVEAGAIN) { SAVEAGAIN = false; return saveNow(); }
+    SAVEDIRTY = false; saveState('ok', 'Saved ✓'); return r; });
+  return SAVING;
+}
+async function flushBeforeClose() {   /* Linux: the window waits for this before it closes */
+  let r = null; try { if (saveTimer || SAVEDIRTY || SAVING) { saveState('busy', 'Saving…'); r = await saveNow(); if (SAVING) r = await SAVING; } } catch (e) { r = { error: String(e) }; }
+  if (r && r.error) { native('closeCancel', {}); if (await ask(`Your last changes could not be saved (${r.error}). Close anyway and lose them?`, 'Close anyway')) native('closeNow', {}); return; }
+  native('closeNow', {});
+}
+window.flushBeforeClose = flushBeforeClose;
+window.addEventListener('pagehide', () => { if (saveTimer || SAVEDIRTY) saveNow(); });
+async function saveOnce(noStep) {
+  try { freezeTransfers(); } catch (e) {}
+  const plain = db.export(), target = DBCUR ? dbFile(DBCUR) : null, slow = setTimeout(() => saveState('busy', 'Saving…'), 700);
   let pushed = null;
   if (USERCH && !noStep && BASE) { pushed = { b: BASE, a: plain }; UNDO.push(pushed); for (const r0 of REDO.splice(0)) dropUndoFile(r0); let tot = 0;   /* steps share copies: after of one = before of the next */
     for (let i = UNDO.length - 1; i >= 0; i--) { tot += UNDO[i].a.length; if (UNDO.length - i > 30 || tot > 60e6) { for (const r0 of UNDO.splice(0, i + 1)) dropUndoFile(r0); break; } } }
   BASE = plain; USERCH = false; undoBtn();
   if (pushed) keepUndo(pushed); else if (UNDO.length) keepUndo(null);
-  const b64 = bytesToB64(await fileBytes(plain)), r = DBCUR ? await native('fileWrite', { name: dbFile(DBCUR), b64 }) : await native('saveDb', { b64 });   /* 1.51: the open database */
-  if (r.error) toast('Could not save: ' + r.error);
-  else if (!DBCUR && typeof SYNC !== 'undefined' && SYNC.on && !SYNC.busy) syncSoon();
+  try {
+    const b64 = bytesToB64(await fileBytes(plain)), r = target ? await native('fileWrite', { name: target, b64 }) : await native('saveDb', { b64 });   /* 1.51: the open database (chosen before anything waits) */
+    if (!r || r.error) return { error: (r && r.error) || 'no answer' };
+    if (!target && typeof SYNC !== 'undefined' && SYNC.on && !SYNC.busy) syncSoon();
+    return r;
+  } finally { clearTimeout(slow); }
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) saveNow(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && (saveTimer || (SAVEDIRTY && !SAVING))) saveNow(); });
 
 /* ---------------- money ---------------- */
 const home = () => getSetting('home_currency', 'CAD');
@@ -563,10 +617,14 @@ function propertyStats(p) {
   for (const it of items) if (it.start_date) y0 = Math.min(y0, +it.start_date.slice(0, 4));
   /* what you paid or received through your accounts for this property. The property's figures are for the whole
      property and get multiplied by your share, so your own payments are divided by it first. */
+  /* 2.0: when you manage it for all the owners (the caretaker), what goes through your accounts is for the whole
+     property: nothing is divided. Payments to (or from) the other owner are their share being settled: not income or cost. */
+  const caretaker = share < 1 && p.rent_mode !== 'mine', div = caretaker ? 1 : (share || 1), lkP = {};
   const lk = {}, lkK = {}, kFirst = {}, lkR = {};   /* 1.56: rent received through your accounts (property:ID:rent) */   /* 1.39: a payment linked to the property and to one of its costs ("Condo › Condo fees") */
   for (const t of linkedRows("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id", 'property:' + p.id, " AND t.kind<>'transfer' AND (t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE kind='save'))")) {
-    const v = (conv(t.amount, t.acur || home(), p.currency || home()) || 0) / (share || 1), key = t.date.slice(0, 7), kind = t.link.split(':')[2];
+    const v = (conv(t.amount, t.acur || home(), p.currency || home()) || 0) / div, key = t.date.slice(0, 7), kind = t.link.split(':')[2];
     if (p.purchase_date && t.date < p.purchase_date) continue;   /* 1.56: nothing before you bought it belongs to it */
+    if (kind === 'payout') { lkP[key] = (lkP[key] || 0) + (t.kind === 'out' ? v : -v); continue; }
     if (kind === 'rent') { lkR[key] = (lkR[key] || 0) + (t.kind === 'in' ? v : -v); y0 = Math.min(y0, +t.date.slice(0, 4)); continue; }
     if (kind && PITEMS[kind]) { const o = (lkK[kind] = lkK[kind] || {}); o[key] = (o[key] || 0) + (t.kind === 'in' ? -v : v) * (PITEMS[kind][1] === 'income' ? -1 : 1); if (!kFirst[kind] || key < kFirst[kind]) kFirst[kind] = key; }
     else (lk[key] = lk[key] || { in: 0, out: 0 })[t.kind === 'in' ? 'in' : 'out'] += v;
@@ -605,7 +663,14 @@ function propertyStats(p) {
   /* the last 12 months, for a "per month" figure */
   const last12 = []; for (const yr of years) for (const f of yr.months) if (!f.future && f.owned) last12.push(f);
   const l12 = last12.slice(-12), perMonth = l12.length ? l12.reduce((s, f) => s + f.net, 0) / l12.length : null;
-  return { rows: years, periods, items, anchors, owners, share, invested, value, valueGain, sumNet, gain, overall, annual, yearsHeld, last, perMonth,
+  /* 2.0: settling with the other owner, since the app keeps it (the "Starting from" date): their share of what is left each month, and what was paid */
+  let owner = null;
+  if (caretaker && p.rent_from) { const from = p.rent_from.slice(0, 7), nowKey = now.slice(0, 7); let due = 0, paid = 0;
+    const pd = p.payout_day || 31, dueBy = key => { const dim = new Date(Date.UTC(+key.slice(0, 4), +key.slice(5, 7), 0)).getUTCDate(); return key + '-' + String(Math.min(pd, dim)).padStart(2, '0'); };
+    for (const yr of years) yr.months.forEach((f, m) => { const key = `${yr.year}-${String(m + 1).padStart(2, '0')}`; if (key < from || key > nowKey || f.future || dueBy(key) > now) return; due += f.net * (1 - share); });   /* months whose day to pay has come */
+    for (const [key, v] of Object.entries(lkP)) if (key >= from) paid += v;
+    owner = { due, paid, rest: due - paid, from }; }
+  return { rows: years, periods, items, anchors, owners, share, invested, caretaker, owner, payouts: lkP, value, valueGain, sumNet, gain, overall, annual, yearsHeld, last, perMonth,
     avgCash: full.length ? full.reduce((s, r) => s + (r.cash || 0), 0) / full.length : null };
 }
 /* your share of something owned with others: a percentage (1.8), or equal shares from earlier versions */
@@ -1703,6 +1768,9 @@ function renderProperty(id) {
     const nAuto = q('SELECT COUNT(*) n FROM property_items WHERE property_id=? AND auto_account IS NOT NULL', [p.id])[0].n;
     h += (ra || nAuto) && p.rent_from ? `<div class="card note" style="margin:8px 0">🔁 <b>Added to Cash flow by itself</b>: ${ra ? `the rent on the ${ordinal(p.rent_day || 1)} into <b>${esc(ra)}</b>${shareOf(p) < 1 && p.rent_mode !== 'mine' ? ', and the other owner\'s share paid out' : ''}` : ''}${ra && nAuto ? ', ' : ''}${nAuto ? nAuto + ' cost' + (nAuto > 1 ? 's' : '') : ''}, as <i>expected</i> until it really happens (your bank file confirms it, or you tap it). <button class="linkbtn" data-act="rent-auto" data-id="${p.id}">Change</button></div>`
       : (s.periods.length || q("SELECT 1 FROM property_items WHERE property_id=? AND freq IN ('monthly','yearly')", [p.id]).length) && !p.main_home ? `<div class="card note" style="margin:8px 0"><b>No need to type the rent (and costs) twice.</b> Let the app add each month's rent, and costs like condo fees or insurance, to Cash flow by itself, as expected until the bank confirms it. <div class="btns" style="margin-top:6px"><button class="btn small" data-act="rent-auto" data-id="${p.id}">🔁 Set it up</button></div></div>` : ''; }
+  if (s.owner) { const o = s.owner, who = esc(p.coowner || 'the other owner'), r = o.rest;   /* 2.0: settling with the other owner */
+    h += `<div class="card note" style="margin:8px 0">🤝 <b>With ${who}</b> since ${fmtDate(o.from + '-01')}: their share of what is left (rent less costs) is <b>${money(o.due, c)}</b>; paid or scheduled <b>${money(o.paid, c)}</b>.
+      <div style="margin-top:4px">${Math.abs(r) < 0.5 ? '✓ Settled' : r > 0 ? `You still owe them <b class="down">${money(r, c)}</b>` : `They owe you <b class="up">${money(-r, c)}</b>`}</div><div class="sub">You manage it: all rent and costs go through your accounts; their share is paid after the costs.</div></div>`; }
   h += `<button class="btn wide light" data-act="add-rent" data-id="${p.id}">+ Add rent period</button></div>`;
   /* costs and other income */
   h += `<div class="card"><h2>Costs & other income</h2>`;
@@ -1898,7 +1966,7 @@ function renderAccounts() {
 /* does a balance check agree with your transactions since the check before it? */
 function reconcile(acct, r, prev) {
   if (!prev) return null;
-  const sg = b => acct.type === 'credit' ? -Math.abs(b) : b, pc = prev.created || 0, rc = r.created || 9e15;
+  const sg = b => acct.type === 'credit' ? -b : b, pc = prev.created || 0, rc = r.created || 9e15;
   const txs = q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND date>=? AND (date>? OR COALESCE(created,0)>?) AND date<=? AND (date<? OR COALESCE(created,0)<=?)',
     [acct.id, acct.id, prev.date, prev.date, pc, r.date, r.date, rc]);
   if (!txs.length) return null;
@@ -1916,7 +1984,7 @@ function reconLine(acct, rc) {
 /* you counted your wallet and have less than your records say: record the gap as cash spending, in one tap */
 function offerCashSpending(accountId) {
   const a = q('SELECT * FROM accounts WHERE id=?', [accountId])[0]; if (!a) return;
-  const bs = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date DESC, id DESC LIMIT 2', [accountId]);
+  const bs = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) ORDER BY date DESC, id DESC LIMIT 2', [accountId]);
   if (!bs.length) return; const prev = bs[1] || { date: '0000-00-00', balance: 0, created: 0 }, rc = reconcile(a, bs[0], prev);
   const exp = rc ? rc.expected : prev.balance, gap = exp - bs[0].balance;
   if (!(gap > 0.009)) return;
@@ -1927,7 +1995,7 @@ function offerCashSpending(accountId) {
 }
 function lastReconText(accountId) {   /* for the message after a new balance check */
   const a = q('SELECT * FROM accounts WHERE id=?', [accountId])[0]; if (!a) return '';
-  const bs = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date DESC, id DESC LIMIT 2', [accountId]);
+  const bs = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) ORDER BY date DESC, id DESC LIMIT 2', [accountId]);
   const rc = reconcile(a, bs[0], bs[1]); if (!rc) return '';
   if (a.type === 'cash') return Math.abs(rc.diff) < 0.01 ? ' · matches your records ✓' : '';
   return Math.abs(rc.diff) < 0.01 ? ' · agrees with your transactions ✓' : ` · differs by ${money(Math.abs(rc.diff), a.currency || home())} from your transactions`;
@@ -2031,17 +2099,20 @@ function balanceForm(accountId, balId) {
   const r = balId ? q('SELECT * FROM account_balances WHERE id=?', [balId])[0] : { date: today() };
   openSheet(`<h2>${esc(a.name)}: ${a.type === 'cash' ? (balId ? 'edit the count' : 'count your cash') : (balId ? 'edit' : 'new') + ' balance'}</h2>
     <div class="f2">${field('date', 'Date', r.date, 'type="date"')}${field('balance', (a.type === 'credit' ? 'What you owe (' : a.type === 'cash' ? 'Cash you have (' : 'Balance (') + (a.currency || home()) + ', whole account)', a.type === 'credit' && r.balance != null ? Math.abs(r.balance) : r.balance)}</div>
+    ${a.type === 'credit' ? `<label class="switch"><span>The card is in credit (it owes you)<small class="sub" style="display:block">After paying more than you owed, or a refund.</small></span><input type="checkbox" name="incredit"${r.balance < 0 ? ' checked' : ''}></label>` : ''}
+    ${balId ? `<label class="switch"><span>Compare only<small class="sub" style="display:block">On: this balance is only compared with your transactions (shown in Reconcile and To check if they differ). Off: your balance starts again from it.</small></span><input type="checkbox" name="compare"${r.compare ? ' checked' : ''}></label>` : ''}
     ${field('note', 'Note (optional)', r.note, 'autocomplete="off" placeholder="e.g. interest paid, transfer"')}
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
     ${balId ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'delete') { ask('Delete this balance?').then(y => { if (!y) return; run('DELETE FROM account_balances WHERE id=?', [balId]); save(); closeSheet(); render(); }); return; }
-      const d = formData(box), v = num(d.balance);
+      const d = formData(box); let v = num(d.balance); if (a.type === 'credit' && v != null && box.querySelector('[name=incredit]') && box.querySelector('[name=incredit]').checked) v = -Math.abs(v);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
       if (v == null || Number.isNaN(v)) return bad('Enter the balance.');
-      if (a.type === 'credit' && v < 0) return bad('Enter what you owe as a positive amount.');
-      if (balId) run('UPDATE account_balances SET date=?,balance=?,note=? WHERE id=?', [d.date, v, d.note.trim(), balId]);
+      if (balId) { const cmp = box.querySelector('[name=compare]').checked ? 1 : null, b0 = acctBalance(accountId);
+        run('UPDATE account_balances SET date=?,balance=?,note=?,compare=? WHERE id=?', [d.date, v, d.note.trim(), cmp, balId]);
+        const b1 = acctBalance(accountId); if (b0 && b1 && Math.abs(b0.balance - b1.balance) >= 0.005) { const m0 = money(b0.balance, a.currency || home()), m1 = money(b1.balance, a.currency || home()); setTimeout(() => toast(`Today's balance: ${m0} → ${m1} (Undo ↶ takes it back)`), 400); } }
       else run('INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(?,?,?,?,?)', [accountId, d.date, v, d.note.trim(), Date.now()]);
       save(); closeSheet(); render(); if (!balId) { const rt = lastReconText(accountId); toast((a.type === 'cash' ? 'Count saved' : 'Balance saved') + rt); if (a.type === 'cash') offerCashSpending(accountId); } };
   });
@@ -2491,7 +2562,20 @@ async function readDbFile(bytes) {   /* a database file, decrypted when needed (
     hideLock(); if (!o) return null; bytes = o.plain;
   }
   let c; try { c = new SQL.Database(bytes); } catch (e) { toast('That file is not a database.'); return null; }
-  if (!isOurDb(c)) { c.close(); toast('That file is not a KJT Finance database.'); return null; } return c;
+  if (!isOurDb(c)) { c.close(); toast('That file is not a KJT Finance database.'); return null; }
+  const hz = dbHealth(c); if (!hz.ok) { c.close(); bad('That file is damaged (' + hz.why + '). Nothing was changed.'); return null; } return c;
+}
+/* 2.0: a database must be whole before it is merged or takes the place of yours */
+function dbHealth(c) {
+  try { const r = qd(c, 'PRAGMA integrity_check'); const v = r.length && Object.values(r[0])[0];
+    if (v !== 'ok') return { ok: false, why: 'the file is not whole' };
+    const orphan = qd(c, 'SELECT COUNT(*) n FROM transactions WHERE account_id NOT IN (SELECT id FROM accounts)')[0].n;
+    return { ok: true, orphan }; } catch (e) { return { ok: false, why: String(e.message || e).slice(0, 80) }; }
+}
+/* a copy of your data before it is replaced: if the copy cannot be written, nothing is replaced */
+async function keepBeforeReplace() {
+  const keep = `before-replace-${today()}-${Date.now() % 100000}.sqlite`, r = await native('fileWrite', { name: keep, b64: bytesToB64(await fileBytes()) });
+  if (!r || r.error) { bad('Your data could not be copied first (' + ((r && r.error) || 'no answer') + '), so nothing was replaced.'); return false; } return true;
 }
 async function importAsk() {
   const r = await native('importDb', {}); if (!r.b64) { if (r.error) toast('Import failed: ' + r.error); return; }
@@ -2504,7 +2588,7 @@ async function importAsk() {
     box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); if (f === 'cancel') { c.close(); return; }
       if (f === 'merge') { const st = mergeDb(c, true); c.close(); markUser(); await saveNow(); syncSoon(); toast(`Merged: ${st.added} added, ${st.updated} updated, ${st.deleted} removed`); render(); return; }
       if (!await ask('Replace everything here with the file? A copy of what is here now is kept, and Undo brings it back.', 'Replace')) { c.close(); return; }
-      const keep = `before-replace-${today()}-${Date.now() % 100000}.sqlite`; await native('fileWrite', { name: keep, b64: bytesToB64(await fileBytes()) });
+      if (!await keepBeforeReplace()) { c.close(); return; }
       db.close(); db = c; prepareDb(); loadFx(); markUser(); await saveNow(); state.propertyId = null; toast('Replaced · your previous data is kept, and Undo brings it back'); render(); };
   });
 }
@@ -2523,7 +2607,9 @@ async function importDb() {
   }
   try { cand = new SQL.Database(bytes); } catch (e) { return toast('That file is not a database.'); }
   if (!isOurDb(cand)) { cand.close(); return toast('That file is not a KJT Finance database.'); }
-  if (!await ask('Replace everything in the app with the imported database? Export first if you want to keep what is here now.', 'Replace')) { cand.close(); return; }
+  { const hz = dbHealth(cand); if (!hz.ok) { cand.close(); return bad('That file is damaged (' + hz.why + '). Nothing was changed.'); } }
+  if (!await ask('Replace everything in the app with the imported database? A copy of what is here now is kept first, and Undo brings it back.', 'Replace')) { cand.close(); return; }
+  if (!await keepBeforeReplace()) { cand.close(); return; }
   db.close(); db = cand; prepareDb(); loadFx(); markUser(); await saveNow();
   state.propertyId = null; toast('Database imported · Undo brings back what was here'); render();
 }
@@ -2701,7 +2787,13 @@ view().addEventListener('click', e => {
     case 'rent-auto': rentAutoForm(+d.id); break;
     case 'rent-got': rentGot(+d.id, true); break;
     case 'rent-none': rentGot(+d.id, false); break;
+    case 'rent-forgive': rentGot(+d.id, 'forgive'); break;
     case 'edit-tx': txForm(+d.id); break;
+    case 'xmatch': expMatchSheet(); break;
+    case 'chk-all': state.chkAll = +d.id; render(); break;
+    case 'edit-bal': balanceForm(+d.id, +d.bid); break;
+    case 'chk-accept': run('UPDATE account_balances SET compare=2 WHERE id=?', [+d.id]); save(); toast('Kept as it is: this difference will not be asked about again'); render(); break;
+    case 'chk-mode': chkMode(+d.id); break;
     case 'link-tx': navTo({ tab: 'money', msec: 'tx', txPer: 'all', txLink: el.dataset.link, txCat: '', txSearch: '', txAcct: '' }); break;
     case 'cat-tx': navTo({ tab: 'money', msec: 'tx', txPer: 'all', txCat: String(d.id), txSearch: '', txAcct: '' }); break;
     case 'app-import': appImport(); break;
@@ -3119,50 +3211,54 @@ function txEffect(t, accountId, cur) {   /* what one transaction does to one acc
   if (t.nobal) return 0;   /* 1.57: added for the detail only */
   if (t.kind === 'transfer') {
     if (t.account_id === accountId) return -t.amount;
-    if (t.to_account_id === accountId) { if (t.to_amount != null && t.to_amount > 0) return t.to_amount; const AC = BALC.__acur || (BALC.__acur = Object.fromEntries(q('SELECT id, currency FROM accounts').map(r => [r.id, r.currency]))); const fc = AC[t.account_id] || home(); return fc === cur ? t.amount : conv(t.amount, fc, cur) || t.amount; }
+    if (t.to_account_id === accountId) { if (t.to_amount != null && t.to_amount > 0) return t.to_amount; const AC = BALC.__acur || (BALC.__acur = Object.fromEntries(q('SELECT id, currency FROM accounts').map(r => [r.id, r.currency]))); const fc = AC[t.account_id] || home(); return fc === cur ? t.amount : (conv(t.amount, fc, cur) ?? 0); }   /* 2.0: transfers keep the amount received (to_amount); never counted 1:1 */
     return 0;
   }
   if (t.account_id !== accountId) return 0;
   return t.kind === 'in' ? t.amount : -t.amount;
 }
-/* 1.20: an account's balance on any day, from one read of its transactions (for charts over many dates) */
-function balanceFn(a) {
-  const cur = a.currency || home(), cr = a.type === 'credit', ck = t => t.date + '|' + String(Math.round(t.created || 0) + 1e15).padStart(18, '0');
-  const txs = q('SELECT date, created, kind, amount, to_amount, account_id, to_account_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id]).map(t => [ck(t), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0).map(x => x[1]);
-  const P = [0]; for (const t of txs) P.push(P[P.length - 1] + txEffect(t, a.id, cur));
-  const keys = txs.map(ck), dates = txs.map(t => t.date);
-  const bs = q('SELECT date, balance, created FROM account_balances WHERE account_id=? ORDER BY date, id', [a.id]);
-  const ub = (arr, v) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= v) lo = m + 1; else hi = m; } return lo; };
-  const bdates = bs.map(b => b.date);
-  return d => {
-    const bi = ub(bdates, d) - 1, end = ub(dates, d);
-    if (bi < 0) return end ? P[end] : null;
-    const b = bs[bi], start = ub(keys, b.date + '|' + String(Math.round(b.created || 0) + 1e15).padStart(18, '0'));
-    return (cr ? -Math.abs(b.balance) : b.balance) + (end > start ? P[end] - P[start] : 0);
-  };
+/* 2.0: ONE place where a balance is worked out. Everything (lists, Overview, charts, reports, checks) asks here.
+   An account's balance on a day = its latest balance check on or before that day (a count, a statement you confirmed),
+   plus everything that happened after that check, up to that day. Sums are done in whole cents, so nothing drifts.
+   A balance check marked "compare" (what a bank file said) is never used as a starting point: it is only compared.
+   Credit cards: a check holds what you owe (a negative number means the card is in credit). */
+const cents = v => Math.round((+v || 0) * 100);
+function ledgerOf(id) {
+  const key = 'L' + id; if (BALC[key]) return BALC[key];
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return (BALC[key] = null);
+  const cur = a.currency || home(), cr = a.type === 'credit', ck = (d, c) => d + '|' + String(Math.round(c || 0) + 1e15).padStart(18, '0');
+  const txs = q('SELECT id, date, created, kind, amount, to_amount, account_id, to_account_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])
+    .map(t => [ck(t.date, t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1].id - y[1].id);
+  const P = [0], keys = [], dates = [];
+  for (const [k, t] of txs) { P.push(P[P.length - 1] + cents(txEffect(t, id, cur))); keys.push(k); dates.push(t.date); }
+  const anchors = q('SELECT id, date, balance, created, note FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) ORDER BY date, id', [id])
+    .map(b => ({ id: b.id, date: b.date, key: ck(b.date, b.created), c: cr ? -cents(b.balance) : cents(b.balance), note: b.note }));
+  return (BALC[key] = { a, cr, P, keys, dates, anchors, adates: anchors.map(x => x.date) });
 }
+const upperB = (arr, v) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= v) lo = m + 1; else hi = m; } return lo; };
+/* the balance on day d, with the check it starts from; null when nothing is known yet */
+function ledgerAt(L, d) {
+  if (!L) return null;
+  const end = upperB(L.dates, d), ai = upperB(L.adates, d) - 1;
+  if (ai < 0) return end ? { c: L.P[end], from: null, start: 0, end } : null;
+  const an = L.anchors[ai], start = upperB(L.keys, an.key);
+  return { c: an.c + (end > start ? L.P[end] - L.P[start] : 0), from: an, start, end };
+}
+function balanceFn(a) { const L = ledgerOf(a.id); return d => { const r = ledgerAt(L, d); return r ? r.c / 100 : null; }; }
 function acctBalance(id, onDate) {
   const key = id + '|' + (onDate || '');
   if (key in BALC) return BALC[key] && Object.assign({}, BALC[key]);
-  const r = acctBalance0(id, onDate); BALC[key] = r; return r && Object.assign({}, r);
-}
-function acctBalance0(id, onDate) {
-  const d = onDate || today(), a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return null;
-  const snap = q('SELECT * FROM account_balances WHERE account_id=? AND date<=? ORDER BY date DESC, id DESC LIMIT 1', [id, d])[0];
-  const from = snap ? snap.date : '0000-00-00', made = snap ? snap.created || 0 : 0;
-  const txs = q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND date<=? AND date>=? AND (date>? OR COALESCE(created,0)>?)', [id, id, d, from, from, made]);
-  if (!snap && !txs.length) return null;
-  let bal = snap ? (a.type === 'credit' ? -Math.abs(snap.balance) : snap.balance) : 0;
-  for (const t of txs) bal += txEffect(t, id, a.currency || home());
-  const lastTx = txs.reduce((m, t) => t.date > m ? t.date : m, from);
-  return { balance: bal, date: lastTx > from ? lastTx : from, checked: snap ? snap.date : null };
+  const L = ledgerOf(id), d = onDate || today(), r = ledgerAt(L, d); let out = null;
+  if (r) { const from = r.from ? r.from.date : '0000-00-00'; let last = from; for (let i = r.start; i < r.end; i++) if (L.dates[i] > last) last = L.dates[i];
+    out = { balance: r.c / 100, date: last, checked: r.from ? r.from.date : null }; }
+  BALC[key] = out; return out && Object.assign({}, out);
 }
 /* ---- recurring and reminders ---- */
-function nextDate(d, freq) {
+function nextDate(d, freq, keepDay) {   /* 2.0: keepDay = the day it is meant to fall on (31 = the last day of each month), so the 31st never drifts to the 28th */
   const n = dnum(d);
   if (freq === 'weekly') return dstr(n + 7);
   if (freq === 'biweekly') return dstr(n + 14);
-  const y = +d.slice(0, 4), m = +d.slice(5, 7), day = +d.slice(8, 10), k = (y * 12 + m - 1) + (FREQ_MONTHS[freq] || 1);
+  const y = +d.slice(0, 4), m = +d.slice(5, 7), day = keepDay ? +keepDay : +d.slice(8, 10), k = (y * 12 + m - 1) + (FREQ_MONTHS[freq] || 1);
   const ny = Math.floor(k / 12), nm = k % 12 + 1;
   const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
   return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
@@ -3172,7 +3268,8 @@ function addFromRecurring(r, date) {
     [r.account_id, date, r.kind, r.amount, r.category_id, r.payee, r.note, r.to_account_id, r.link, r.id, Date.now()]);
 }
 function advance(r) {
-  const nd = nextDate(r.next_date, r.freq);
+  if (!r.day && FREQ_MONTHS[r.freq]) { r.day = +r.next_date.slice(8, 10); run('UPDATE recurring SET day=? WHERE id=?', [r.day, r.id]); }
+  const nd = nextDate(r.next_date, r.freq, FREQ_MONTHS[r.freq] ? r.day : null);
   if (r.end_date && nd > r.end_date) run('UPDATE recurring SET next_date=?, active=0 WHERE id=?', [nd, r.id]);
   else run('UPDATE recurring SET next_date=? WHERE id=?', [nd, r.id]);
 }
@@ -3390,7 +3487,7 @@ function txRow(t, A, withDate) {
   const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`) + (isExpRent(t) ? ` <span class="nbtag exptag" title="Not in the balance until it arrives">${t.amount ? 'expected' : 'not paid'}</span>` : t.nobal ? ' <span class="nbtag" title="Added for the detail: does not change the balance">detail only</span>' : '');
   const sign = t.kind === 'in' ? '+' : t.kind === 'out' ? '−' : '';
   const pk = state.sel ? `<span class="tick${state.sel.has(t.id) ? ' on' : ''}" aria-hidden="true"></span>` : '';
-  const wait = isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Entered by you, not in a bank file yet">not in bank yet</span>' : (t.import_id || t.bank_ok) ? ' <span class="bankok" title="Confirmed by the bank file">✓ bank</span>' : '';
+  const wait = isExpRent(t) || /^(rent|coown|pitem):/.test(t.import_id || '') && !t.import_id2 && t.bank_ok !== 2 ? '' : isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Entered by you, not in a bank file yet">not in bank yet</span>' : (t.import_id || t.bank_ok) ? ' <span class="bankok" title="Confirmed by the bank file">✓ bank</span>' : '';
   const cb = txColorBy(), col = cb === 'off' ? null : cb === 'acct' ? acctColor(t.account_id) : t.kind === 'transfer' ? null : catColor(t.category_id);
   const ico = t.kind === 'transfer' ? '<span class="cico" aria-hidden="true">↔️</span>' : catIco(t.category_id);
   return `<div class="txrow${state.sel && state.sel.has(t.id) ? ' picked' : ''}${col ? ' tc' : ''}" data-tx="${t.id}"${col ? ` style="--txc:${col}"` : ''}>${pk}${ico}<div class="txl"><div class="txt">${title}${wait}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
@@ -3437,15 +3534,15 @@ function txForm(id, copyOf, preset) {
   const rec = t.recurring_id ? q('SELECT * FROM recurring WHERE id=?', [t.recurring_id])[0] : null;
   openSheet(`<h2>${id ? 'Edit' : copyOf ? 'Copy of' : 'New'} transaction</h2>
     <div class="freqs">${Object.entries(KIND_NAME).map(([k, l]) => `<label class="freqo"><input type="radio" name="kind" value="${k}"${k === t.kind ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
-    ${isExpRent(t) ? (() => { const out = t.kind === 'out', what = /^coown:/.test(t.import_id) ? "The other owner's share" : /^pitem:/.test(t.import_id) ? (out ? 'Expected cost' : 'Expected income') : 'Expected rent';
+    ${isExpRent(t) ? (() => { const out = t.kind === 'out', what = /^coown:/.test(t.import_id) ? (out ? "The other owner's share" : "The other owner's part of the costs") : /^pitem:/.test(t.import_id) ? (out ? 'Expected cost' : 'Expected income') : 'Expected rent';
       return `<div class="card note rentexp"><b>🔁 ${what}</b>${t.nobal ? '' : ' · confirmed'}${t.amount ? '' : ' · marked not paid'}<div class="sub">Added by itself on its due day. It counts for the property, but not in the account's balance until it really happens. Your bank file confirms it by itself; or say so here:</div>
-      <div class="btns" style="margin-top:6px">${t.nobal ? `<button type="button" class="btn small" data-f="rgot">✓ ${out ? 'Paid' : 'It arrived'}</button>` : ''}${t.amount ? `<button type="button" class="btn small light" data-f="rnone">✗ Not paid this ${/^pitem:\d+:\d{4}$/.test(t.import_id) ? 'year' : 'month'}</button>` : ''}</div></div>`; })() : ''}
+      <div class="btns" style="margin-top:6px">${t.nobal ? `<button type="button" class="btn small" data-f="rgot">✓ ${out ? 'Paid' : 'It arrived'}</button>` : ''}${t.amount ? `${/^coown:/.test(t.import_id) && !out && t.nobal ? '<button type="button" class="btn small light" data-f="rforgive">Forgive</button>' : ''}<button type="button" class="btn small light" data-f="rnone">✗ Not paid this ${/^pitem:\d+:\d{4}$/.test(t.import_id) ? 'year' : 'month'}</button>` : ''}</div></div>`; })() : ''}
     <div class="f2">${field('amount', 'Amount', t.amount)}${field('date', 'Date', t.date, 'type="date"')}</div>
     <div id="nobal-wrap" class="nobalq" hidden><p class="nbq"></p>
       <label class="freqo nbo"><input type="radio" name="nobal" value="1"${!id || t.nobal ? ' checked' : ''}><span><b>Only add the detail</b> · the balance stays as it is<small>It is already counted in the balance (you are filling in the history)</small></span></label>
       <label class="freqo nbo"><input type="radio" name="nobal" value="0"${id && !t.nobal ? ' checked' : ''}><span><b>Change the balance too</b><small>This money is not in the balance yet</small></span></label></div>
     <div class="f2"><label class="f"><span id="acct-l">Account</span><select name="account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-    <label class="f" id="to-wrap"><span>To account</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label><label class="f" id="toamt-wrap"><span>Received (in the other account's currency)</span><input name="to_amount" inputmode="decimal" autocomplete="off" value="${t.to_amount != null ? fmtNum(t.to_amount) : ''}" placeholder="worked out from today's rate"></label></div>
+    <label class="f" id="to-wrap"><span>To account</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label><label class="f" id="toamt-wrap"><span>Received (in the other account's currency)</span><input name="to_amount" inputmode="decimal" autocomplete="off" value="${t.to_amount != null ? fmtNum(t.to_amount) : ''}" placeholder="from today's rate, then kept"></label></div>
     <div id="cat-wrap"><label class="f"><span>Category</span><select name="category_id"></select></label>
     ${field('payee', 'Paid to / received from (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
@@ -3469,7 +3566,7 @@ function txForm(id, copyOf, preset) {
     /* 1.57: an older transaction: ask whether it changes today's balance (usually not: the balance already has it) */
     const nobalAsk = () => { const w = box.querySelector('#nobal-wrap'), d = formData(box), k = (box.querySelector('[name=kind]:checked') || {}).value || 'out';
       const ids = [+d.account_id].concat(k === 'transfer' ? [+d.to_account_id] : []), old = d.date && dnum(today()) - dnum(d.date) > 3;
-      const after = ids.some(x => { const c = q('SELECT MAX(date) d FROM account_balances WHERE account_id=?', [x])[0].d; return !c || d.date > c; });
+      const after = ids.some(x => { const c = q('SELECT MAX(date) d FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0)', [x])[0].d; return !c || d.date > c; });
       const show = isExpRent(t) ? false : id ? !!t.nobal || (old && after && d.date !== t.date) : old && after;
       w.hidden = !show; if (show) { const n = dnum(today()) - dnum(d.date); w.querySelector('.nbq').innerHTML = `This is dated <b>${fmtDate(d.date)}</b>, ${n} days ago. Should it change today's balance?`; } };
     box.querySelector('[name=date]').addEventListener('change', nobalAsk); box.querySelector('[name=date]').addEventListener('input', nobalAsk);
@@ -3511,7 +3608,7 @@ function txForm(id, copyOf, preset) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, t); delete cp.id; delete cp.recurring_id; return txForm(null, cp); }
-      if (f === 'rgot' || f === 'rnone') return rentGot(id, f === 'rgot');
+      if (f === 'rgot' || f === 'rnone' || f === 'rforgive') return rentGot(id, f === 'rforgive' ? 'forgive' : f === 'rgot');
       if (f === 'similar') { closeSheet(); return similarTx(id); }
       if (f === 'delete') { ask('Delete this transaction?').then(y => { if (!y) return; run('DELETE FROM transactions WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
       const d = formData(box), amt = num(d.amount), kind = d.kind || 'out';
@@ -3526,7 +3623,9 @@ function txForm(id, copyOf, preset) {
       if (vals[5]) { if (kind === 'transfer') { if (t.kind !== 'transfer' && t.payee) learnRule(t.payee, null, vals[7]); } else if (vals[4] && vals[4] !== t.category_id) learnRule(vals[5], vals[4], null); }
       /* 1.27: between two currencies, what arrived (when given) */
       const cuOf = x => ((accts.find(a => a.id === x) || {}).currency || home()), ta0 = num(d.to_amount);
-      const toAmount = kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7]) && ta0 > 0 ? ta0 : null;
+      /* 2.0: the amount received is always kept, so a rate change later never moves either balance */
+      let toAmount = null; if (kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7])) { if (ta0 > 0) toAmount = ta0; else { const cv = conv(vals[3], cuOf(vals[0]), cuOf(vals[7]));
+        if (cv == null) return bad(`There is no ${cuOf(vals[0])} to ${cuOf(vals[7])} rate yet: enter what arrived in the other account (see your statement).`); toAmount = Math.round(cv * 100) / 100; } }
       const nbw0 = box.querySelector('#nobal-wrap'), nb0 = isExpRent(t) ? 1 : nbw0 && !nbw0.hidden && d.nobal === '1' ? 1 : null;
       let spl = null; if (d.link === 'split') { const P = spRead().filter(x => x.l || x.a);
         if (P.length < 2 || P.some(x => !x.l || !(x.a > 0))) return bad('Choose a place and an amount for each part (at least two), or choose a single link.');
@@ -3539,7 +3638,7 @@ function txForm(id, copyOf, preset) {
       else {
         let rid = null;
         if (d.freq) { run('INSERT INTO recurring(account_id,kind,amount,category_id,payee,note,to_account_id,link,freq,next_date,auto,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',
-          [vals[0], kind, amt, vals[4], vals[5], vals[6], vals[7], vals[8], d.freq, nextDate(d.date, d.freq), +d.auto || 0]); rid = q('SELECT last_insert_rowid() id')[0].id; }
+          [vals[0], kind, amt, vals[4], vals[5], vals[6], vals[7], vals[8], d.freq, nextDate(d.date, d.freq), +d.auto || 0]); rid = q('SELECT last_insert_rowid() id')[0].id; if (FREQ_MONTHS[d.freq]) run('UPDATE recurring SET day=? WHERE id=?', [+d.date.slice(8, 10), rid]); }
         run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,to_amount,nobal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([rid, Date.now(), toAmount, nb0])); if (spl) run('UPDATE transactions SET link_split=? WHERE id=last_insert_rowid()', [spl]);
         state.txMonth = d.date.slice(0, 7);
       }
@@ -3577,21 +3676,22 @@ function propRecurringRows() {
     const mk = (yy, mm, dd) => { const dim = new Date(Date.UTC(yy, mm, 0)).getUTCDate(); return `${yy}-${String(mm).padStart(2, '0')}-${String(Math.min(dd, dim)).padStart(2, '0')}`; };
     if (md) { let d = mk(y, +md.slice(0, 2), +md.slice(3, 5)); if (d <= T) d = mk(y + 1, +md.slice(0, 2), +md.slice(3, 5)); return d; }
     let d = mk(y, m, day || 1); if (d <= T) d = m === 12 ? mk(y + 1, 1, day || 1) : mk(y, m + 1, day || 1); return d; };
-  for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL AND (main_home IS NULL OR main_home=0) ORDER BY abc(name)')) {
-    const k = shareOf(p), c = p.currency || home();
-    if (p.rent_account && A[p.rent_account]) {
+  for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL ORDER BY abc(name)')) {
+    const k = shareOf(p), c = p.currency || home(), care = k < 1 && p.rent_mode !== 'mine', mul = k < 1 && !care ? k : 1; let rentM = 0, costM = 0;
+    if (p.rent_account && A[p.rent_account] && !p.main_home) {
       const nd = nextDue(p.rent_day), rp = q('SELECT * FROM rent_periods WHERE property_id=? AND start_date<=? AND (end_date IS NULL OR end_date>=?) ORDER BY start_date DESC', [p.id, nd, nd])[0];
-      if (rp && rp.monthly_rent > 0) {
-        const mine = k < 1 && p.rent_mode === 'mine';
-        out.push({ pid: p.id, kind: 'in', name: 'Rent' + (rp.tenant ? ': ' + rp.tenant : ''), prop: p.name, next: nd, freq: 'Every month', acct: A[p.rent_account].name, amt: rp.monthly_rent * (mine ? k : 1), c, m: rp.monthly_rent * (mine ? k : 1) });
-        if (k < 1 && !mine) out.push({ pid: p.id, kind: 'out', name: "Other owner's share" + (p.coowner ? ': ' + p.coowner : ''), prop: p.name, next: nd, freq: 'Every month', acct: A[p.rent_account].name, amt: rp.monthly_rent * (1 - k), c, m: rp.monthly_rent * (1 - k) });
-      } }
+      if (rp && rp.monthly_rent > 0) { rentM = rp.monthly_rent;
+        out.push({ pid: p.id, kind: 'in', name: 'Rent' + (rp.tenant ? ': ' + rp.tenant : ''), prop: p.name, next: nd, freq: 'Every month', acct: A[p.rent_account].name, amt: rp.monthly_rent * mul, c, m: rp.monthly_rent * mul }); } }
     for (const it of q("SELECT * FROM property_items WHERE property_id=? AND auto_account IS NOT NULL AND freq IN ('monthly','yearly') AND (end_date IS NULL OR end_date>=?)", [p.id, T])) {
       if (!A[it.auto_account]) continue; const meta = PITEMS[it.kind] || PITEMS.other_cost;
       let nd = it.freq === 'monthly' ? nextDue(it.auto_day) : nextDue(0, it.auto_due || (it.start_date || '').slice(5, 10) || '01-01');
       if (it.start_date && nd < it.start_date) nd = it.start_date; if (it.end_date && nd > it.end_date) continue;
-      out.push({ pid: p.id, kind: meta[1] === 'income' ? 'in' : 'out', name: it.note || meta[0], prop: p.name, next: nd, freq: FREQ[it.freq] || it.freq, acct: A[it.auto_account].name, amt: it.amount * k, c, m: it.amount * k / (it.freq === 'yearly' ? 12 : 1) });
+      const perM = it.amount / (it.freq === 'yearly' ? 12 : 1); if (meta[1] === 'income') rentM += perM; else costM += perM;
+      out.push({ pid: p.id, kind: meta[1] === 'income' ? 'in' : 'out', name: it.note || meta[0], prop: p.name, next: nd, freq: FREQ[it.freq] || it.freq, acct: A[it.auto_account].name, amt: it.amount * mul, c, m: perM * mul });
     }
+    /* 2.0: you manage it: the other owner's share of what is left (an estimate here: the real one follows each month's figures) */
+    if (care && p.rent_account && A[p.rent_account] && (rentM || costM)) { const net = rentM - costM, v = Math.abs(net) * (1 - k);
+      out.push({ pid: p.id, kind: net >= 0 ? 'out' : 'in', name: net >= 0 ? "Other owner's share of what is left" + (p.coowner ? ': ' + p.coowner : '') : (p.coowner || 'Other owner') + ': their part of the costs', prop: p.name, next: nextDue(p.payout_day || 31), freq: 'Every month (about)', acct: A[p.rent_account].name, amt: v, c, m: v }); }
   }
   return out.sort((a, b) => a.next < b.next ? -1 : a.next > b.next ? 1 : 0);
 }
@@ -3612,6 +3712,7 @@ function recForm(id) {
   openSheet(`<h2>Repeating: ${esc(r.payee || cats().label(r.category_id))}</h2>
     <div class="f2">${field('amount', 'Amount (' + (a.currency || home()) + ')', r.amount)}<label class="f"><span>Repeat</span><select name="freq">${Object.entries(FREQS).map(([k, l]) => `<option value="${k}"${k === r.freq ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="f2">${field('next_date', 'Next time', r.next_date, 'type="date"')}${field('end_date', 'Last time (optional)', r.end_date, 'type="date"')}</div>
+    <label class="switch"><span>On the last day of each month<small class="sub" style="display:block">For monthly (or every few months): the 31st, 30th, 28th… as the month has.</small></span><input type="checkbox" name="lastday"${r.day === 31 ? ' checked' : ''}></label>
     <label class="f"><span>Next times</span><select name="auto"><option value="0"${r.auto ? '' : ' selected'}>Remind me</option><option value="1"${r.auto ? ' selected' : ''}>Add by itself</option></select></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
     <div class="btns">${r.active ? '<button class="btn light" data-f="stop">Stop repeating</button>' : '<button class="btn light" data-f="resume">Repeat again</button>'}<button class="btn danger" data-f="delete">Delete</button></div>
@@ -3622,7 +3723,8 @@ function recForm(id) {
       if (f === 'delete') { ask('Delete this repeat? The transactions already added stay.').then(y => { if (!y) return; run('UPDATE transactions SET recurring_id=NULL WHERE recurring_id=?', [id]); run('DELETE FROM recurring WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
       const d = formData(box), amt = num(d.amount);
       if (!(amt > 0)) return bad('Enter the amount.');
-      run('UPDATE recurring SET amount=?,freq=?,next_date=?,end_date=?,auto=? WHERE id=?', [amt, d.freq, d.next_date, d.end_date || null, +d.auto, id]);
+      const lastDay = box.querySelector('[name=lastday]') && box.querySelector('[name=lastday]').checked;
+      run('UPDATE recurring SET amount=?,freq=?,next_date=?,end_date=?,auto=?,day=? WHERE id=?', [amt, d.freq, d.next_date, d.end_date || null, +d.auto, lastDay ? 31 : +String(d.next_date).slice(8, 10) || null, id]);
       save(); closeSheet(); render(); };
   });
 }
@@ -4394,22 +4496,18 @@ function prepareImport(parsed, accountId, opts) {
       const er = have.filter(t => !used.has(t.id) && isExpRent(t) && !t.import_id2 && t.kind === xk && t.account_id === accountId && t.amount > 0 && Math.abs(t.amount - xa) <= Math.max(1, t.amount * 0.02) && Math.abs(dnum(t.date) - dnum(x.date)) <= 20)
         .sort((p1, p2) => Math.abs(dnum(p1.date) - dnum(x.date)) - Math.abs(dnum(p2.date) - dnum(x.date)))[0];
       if (er) { used.add(er.id); dup = 'match'; x.matchId = er.id; x.rentExp = true; } }
-    if (!dup) {   /* typed in by hand before: same account, same amount, within 3 days, not imported */
-      const kind = x.amount >= 0 ? 'in' : 'out', abs = Math.abs(x.amount);
-      const own = t => !t.import_id || String(t.import_id).startsWith('mmex:');
-      const cands = have.filter(t => own(t) && !used.has(t.id) && Math.abs(t.amount - abs) < 0.005 && Math.abs(dnum(t.date) - dnum(x.date)) <= 3 &&
-        (t.kind === kind || (t.kind === 'transfer' && ((kind === 'out' && t.account_id === accountId) || (kind === 'in' && t.to_account_id === accountId)))))
-        .map(t => [t, descSim(txText(x), txText(t))]).sort((p1, p2) => p2[1].score - p1[1].score || Math.abs(dnum(p1[0].date) - dnum(x.date)) - Math.abs(dnum(p2[0].date) - dnum(x.date)));
-      const best = cands[0], hit = best && best[1].v !== 'different' ? best[0] : null;   /* 1.42: the description that fits best; a clearly different one is asked about */
-      if (hit) { used.add(hit.id); dup = 'match'; x.matchId = hit.id; }
-      else if (best) { used.add(best[0].id); dup = 'maybe'; x.maybe = best[0]; x.why = 'same amount within 3 days, but the descriptions differ'; }
-      /* already imported from another kind of file (a CSV after an OFX…): same day, same amount, same payee */
-      else if (have.some(t => t.import_id && !own(t) && !used.has(t.id) && Math.abs(dnum(t.date) - dnum(x.date)) <= 3 && Math.abs(t.amount - abs) < 0.005 && firstWord(t.payee) === firstWord(x.payee) && used.add(t.id))) dup = true;
-      /* same amount within a week of something you entered (or brought from MMEX): maybe the same; you decide */
-      else { const mbs = have.filter(t => own(t) && !used.has(t.id) && Math.abs(t.amount - abs) < 0.005 && Math.abs(dnum(t.date) - dnum(x.date)) <= 7 &&
-          (t.kind === kind || (t.kind === 'transfer' && ((kind === 'out' && t.account_id === accountId) || (kind === 'in' && t.to_account_id === accountId)))))   /* 1.42: the same direction */
-          .map(t => [t, descSim(txText(x), txText(t))]).filter(([, d]) => d.v !== 'different').sort((p1, p2) => p2[1].score - p1[1].score);
-        if (mbs.length) { const mb = mbs[0][0]; used.add(mb.id); dup = 'maybe'; x.maybe = mb; x.why = mbs[0][1].v === 'same' ? 'same amount, and the descriptions match' : mbs[0][1].v === 'likely' ? 'same amount, and the descriptions share a word' : 'same amount within a week'; } }
+    if (!dup) {   /* 2.0: something already here with the same (or a very close) amount, the same way, within a week: names are not
+       trusted (banks shorten them). The same amount within 3 days with a description that fits is taken as the same; anything
+       else is asked about (you choose: same, or both are real). */
+      const kind = x.amount >= 0 ? 'in' : 'out', abs = Math.abs(x.amount), own = t => !t.import_id || String(t.import_id).startsWith('mmex:');
+      const way = t => t.kind === kind || (t.kind === 'transfer' && ((kind === 'out' && t.account_id === accountId) || (kind === 'in' && t.to_account_id === accountId)));
+      const cands = have.filter(t => !used.has(t.id) && way(t) && !(t.nobal && isExpRent(t)) && t.amount > 0 && Math.abs(t.amount - abs) <= Math.max(0.005, abs * 0.02) && Math.abs(dnum(t.date) - dnum(x.date)) <= 7)
+        .map(t => [t, descSim(txText(x), txText(t)), Math.abs(dnum(t.date) - dnum(x.date)), Math.abs(t.amount - abs) < 0.005])
+        .sort((p1, p2) => (p2[3] - p1[3]) || p1[2] - p2[2] || p2[1].score - p1[1].score);
+      const best = cands[0];
+      if (best) { const [t, d, days, exact] = best; used.add(t.id);
+        if (own(t) && exact && days <= 3 && d.v !== 'different') { dup = 'match'; x.matchId = t.id; }
+        else { dup = 'maybe'; x.maybe = t; x.why = (exact ? 'same amount' : 'nearly the same amount (' + money(t.amount, acur) + ')') + (days ? `, ${days} day${days > 1 ? 's' : ''} apart` : ', same day') + (own(t) ? (d.v === 'different' ? ', different description' : '') : ', already from another bank file'); } }
     }
     if (!dup && opts.cutoff && x.date <= opts.cutoff) dup = 'before';
     const nr = matchRule(x.payee, rules, 'name'); if (nr && nr.name && nr.name !== x.payee) { if (!x.memo) x.memo = x.payee; x.payee = nr.name; }   /* 1.35: a name you taught it */
@@ -4451,7 +4549,8 @@ function commitImport(parsed, id, prep) {
       else { run('UPDATE transactions SET import_id=? WHERE id=? AND import_id IS NULL', [r.iid, r.matchId]); run('UPDATE transactions SET bank_ok=2 WHERE id=?', [r.matchId]); }
       continue; }
     if (r.dup === 'maybe' && !r.include && r.maybe) {   /* 1.42: you said it is the same: your entry is now confirmed by the bank */
-      const m = r.maybe; if (m.kind === 'transfer' && m.to_account_id === id && m.account_id !== id) run('UPDATE transactions SET import_id2=? WHERE id=? AND import_id2 IS NULL', [r.iid, m.id]);
+      const m = r.maybe;
+      if (Math.abs(m.amount - Math.abs(r.amount)) >= 0.005 && m.kind !== 'transfer') run('UPDATE transactions SET amount=?, note=? WHERE id=?', [Math.abs(r.amount), ((m.note ? m.note + ' · ' : '') + 'amount from the bank (you had ' + money(m.amount, (a && a.currency) || home()) + ')').slice(0, 200), m.id]);   /* 2.0: the bank's amount */ if (m.kind === 'transfer' && m.to_account_id === id && m.account_id !== id) run('UPDATE transactions SET import_id2=? WHERE id=? AND import_id2 IS NULL', [r.iid, m.id]);
       else { run('UPDATE transactions SET import_id=? WHERE id=? AND import_id IS NULL', [r.iid, m.id]); run('UPDATE transactions SET bank_ok=2 WHERE id=?', [m.id]); }
       continue; }
     if (r.dup && !(r.dup === 'maybe' && r.include)) continue;
@@ -4478,7 +4577,7 @@ function commitImport(parsed, id, prep) {
   if (parsed.balance != null) {
     const bd = parsed.balDate || dates[dates.length - 1] || today(), bv = a.type === 'credit' ? Math.abs(parsed.balance) : parsed.balance;
     if (!q('SELECT id FROM account_balances WHERE account_id=? AND date=? AND ABS(balance-?)<0.005', [id, bd, bv]).length)
-      run('INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(?,?,?,?,?)', [id, bd, bv, 'From the bank file', now + 1]);
+      run('INSERT INTO account_balances(account_id,date,balance,note,created,compare) VALUES(?,?,?,?,?,1)', [id, bd, bv, 'From the bank file', now + 1]);   /* 2.0: compared only, never resets your balance */
   }
   return n;
 }
@@ -4984,19 +5083,19 @@ function corrCat() {
 }
 /* every balance check after the first, with what your transactions say */
 function reconPeriods(a) { const k = '__rp' + a.id; return BALC[k] || (BALC[k] = reconPeriods0(a)); }
-function reconPeriods0(a) {
-  const bs = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date, COALESCE(created,0), id', [a.id]), out = [], cur = a.currency || home();
+function reconPeriods0(a) {   /* 2.0: each balance check against what the app counts there; a comparison (bank file) never becomes the next starting point */
+  const bs = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare<2) ORDER BY date, COALESCE(created,0), id', [a.id]), out = [], cur = a.currency || home();
   const ck = (d, c) => d + '|' + String(Math.round(c || 0) + 1e15).padStart(18, '0');
-  const all = q('SELECT id, date, created, kind, amount, to_amount, account_id, to_account_id, category_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id]).map(t => [ck(t.date, t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
-  let j = 0;
-  const sg = b => a.type === 'credit' ? -Math.abs(b) : b, cc = (cats().rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id;
-  for (let i = 1; i < bs.length; i++) {
-    const r = bs[i], prev = bs[i - 1], lo = ck(prev.date, prev.created), hi = ck(r.date, r.created || 9e15);
-    while (j < all.length && all[j][0] <= lo) j++;
-    const txs = []; let jj = j; while (jj < all.length && all[jj][0] <= hi) { txs.push(all[jj][1]); jj++; }
-    let exp = sg(prev.balance), fix = 0; for (const t of txs) { const e = txEffect(t, a.id, cur); exp += e; if (cc && t.category_id === cc) fix += e; }
-    const diff = sg(r.balance) - exp;
-    out.push({ check: r, prev, bank: sg(r.balance), expected: exp, diff: Math.abs(diff) < 0.005 ? 0 : diff, fix, n: txs.length, txs, ym: r.date.slice(0, 7) });
+  const all = q('SELECT id, date, created, kind, amount, to_amount, account_id, to_account_id, category_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id]).map(t => [ck(t.date, t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1].id - y[1].id);
+  const sg = b => a.type === 'credit' ? -b : b, cc = (cats().rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id;
+  let base = null, j = 0;
+  for (const r of bs) {
+    if (!base) { if (!r.compare) base = { row: r, key: ck(r.date, r.created), c: cents(sg(r.balance)) }; continue; }
+    const hi = ck(r.date, r.created || 9e15); while (j < all.length && all[j][0] <= base.key) j++;
+    const txs = []; let jj = j, e = 0, fix = 0; while (jj < all.length && all[jj][0] <= hi) { const t = all[jj][1]; txs.push(t); const v = cents(txEffect(t, a.id, cur)); e += v; if (cc && t.category_id === cc) fix += v; jj++; }
+    const exp = base.c + e, diff = cents(sg(r.balance)) - exp;
+    out.push({ check: r, prev: base.row, compare: !!r.compare, bank: sg(r.balance), expected: exp / 100, diff: diff / 100, fix: fix / 100, n: txs.length, txs, ym: r.date.slice(0, 7) });
+    if (!r.compare) { base = { row: r, key: ck(r.date, r.created), c: cents(sg(r.balance)) }; j = jj; }
   }
   return out;
 }
@@ -5135,25 +5234,39 @@ function errorForm(id) {
       save(); closeSheet(); toast('Error recorded as a balance correction'); render(); };
   });
 }
-/* 1.25: every account at once: a correction in each period that does not match the bank, so all history agrees with the bank */
+/* 2.0: corrections one at a time, earliest first, working it out again after each: a missing payment seen by
+   several bank comparisons is corrected once, not once per comparison. */
+function fixPeriods(a) { const c = a.currency || home(); let n = 0;
+  for (let k = 0; k < 2000; k++) { BALC = {}; const p = reconPeriods(a).find(x => x.diff); if (!p) break;
+    addCorrection(a.id, p.check.date, p.diff, `Reconcile: the ${a.type === 'cash' ? 'count' : 'bank'} showed ${money(Math.abs(p.bank), c)} on ${fmtDate(p.check.date)}`, (p.check.created || 0) - 1); n++; }
+  BALC = {}; return n; }
+/* what today's balances would become, worked out and then taken back */
+function dryRun(fn, ids) { const before = ids.map(i => (acctBalance(i) || {}).balance || 0); db.exec('SAVEPOINT dry'); let after, r;
+  try { r = fn(); BALC = {}; after = ids.map(i => (acctBalance(i) || {}).balance || 0); } finally { db.exec('ROLLBACK TO dry'); db.exec('RELEASE dry'); BALC = {}; }
+  return { r, before, after }; }
+const balChanges = (ids, D) => ids.map((i, k) => [q('SELECT * FROM accounts WHERE id=?', [i])[0], D.before[k], D.after[k]]).filter(([a, x, y]) => a && Math.abs(x - y) >= 0.005)
+  .map(([a, x, y]) => `${a.name}: ${money(x, a.currency || home())} → ${money(y, a.currency || home())}`);
 async function correctEveryAccount() {
-  const H = home(), todo = q('SELECT * FROM accounts').map(a => [a, reconPeriods(a).filter(p => p.diff)]).filter(([, ps]) => ps.length);
-  if (!todo.length) return toast('Every account already agrees with the bank ✓');
-  const n = todo.reduce((x, [, ps]) => x + ps.length, 0);
-  if (!await ask(`Add ${n} correction${n > 1 ? 's' : ''} in ${todo.length} account${todo.length > 1 ? 's' : ''} (${todo.map(([a, ps]) => a.name + ' ' + money(ps.reduce((x, p) => x + p.diff, 0), a.currency || H, { dec: 0 })).join(', ')})? Each period that does not match the bank gets one, under "Balance corrections" (not spending or income). Your balances do not change; the history then adds up. You can delete any of them later.`, 'Correct them')) return;
-  db.exec('BEGIN');
-  try { for (const [a, ps] of todo) for (const p of ps) addCorrection(a.id, p.check.date, p.diff, `Reconcile: the ${a.type === 'cash' ? 'count' : 'bank'} showed ${money(Math.abs(p.bank), a.currency || H)} on ${fmtDate(p.check.date)}`, (p.check.created || 0) - 1); db.exec('COMMIT'); }
-  catch (e) { db.exec('ROLLBACK'); return bad('Could not add: ' + e.message); }
+  const todo = q('SELECT * FROM accounts').filter(a => reconPeriods(a).some(p => p.diff)); if (!todo.length) return toast('Every account already agrees with the bank ✓');
+  const ids = todo.map(a => a.id), D = dryRun(() => todo.reduce((n, a) => n + fixPeriods(a), 0), ids), ch = balChanges(ids, D);
+  if (!await ask(`Add ${D.r} correction${D.r > 1 ? 's' : ''} in ${todo.length} account${todo.length > 1 ? 's' : ''}, under "Balance corrections", so every balance agrees with the bank? ${ch.length ? 'Today\'s balance changes: ' + ch.join('; ') + '.' : 'Today\'s balances stay as they are.'} You can delete any of them later.`, 'Correct all')) return;
+  db.exec('BEGIN'); let n = 0; try { for (const a of todo) n += fixPeriods(a); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); return bad('Could not add: ' + e.message); }
   save(); toast(n + ' correction' + (n > 1 ? 's' : '') + ' added'); render();
 }
+/* 2.0: a balance check as a starting point or compare only: shows today's balance before and after, and asks */
+async function chkMode(bid) {
+  const x = q('SELECT * FROM account_balances WHERE id=?', [bid])[0]; if (!x) return; const to = x.compare ? null : 1;
+  const D = dryRun(() => run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]), [x.account_id]), ch = balChanges([x.account_id], D);
+  if (!await ask(`${to ? 'Compare only: your balance will no longer start again from this one.' : 'Starting point: your balance will start again from this one, from ' + fmtDate(x.date) + ' on.'} ${ch.length ? 'Today\'s balance: ' + ch.join('; ') + '.' : 'Today\'s balance stays as it is.'}`, to ? 'Compare only' : 'Make it a starting point')) return;
+  run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]); save(); toast('Done (Undo ↶ takes it back)'); render();
+}
 async function correctAll(id) {
-  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return; const c = a.currency || home();
-  const ps = reconPeriods(a).filter(p => p.diff), tot = ps.reduce((s2, p) => s2 + p.diff, 0); if (!ps.length) return;
-  if (!await ask(`Add ${ps.length} correction${ps.length > 1 ? 's' : ''} (${tot > 0 ? '+' : '−'}${money(Math.abs(tot), c)} in all), one in each period that is off, so every balance matches the bank? You can delete any of them later.`, 'Correct all')) return;
-  db.exec('BEGIN');
-  try { for (const p of ps) addCorrection(id, p.check.date, p.diff, `Reconcile: the ${a.type === 'cash' ? 'count' : 'bank'} showed ${money(Math.abs(p.bank), c)} on ${fmtDate(p.check.date)}`, (p.check.created || 0) - 1); db.exec('COMMIT'); }
-  catch (e) { db.exec('ROLLBACK'); return bad('Could not add: ' + e.message); }
-  save(); toast(ps.length + ' correction' + (ps.length > 1 ? 's' : '') + ' added'); render();
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
+  if (!reconPeriods(a).some(p => p.diff)) return;
+  const D = dryRun(() => fixPeriods(a), [id]), ch = balChanges([id], D);
+  if (!await ask(`Add ${D.r} correction${D.r > 1 ? 's' : ''}, under "Balance corrections", so every balance check agrees? ${ch.length ? 'Today\'s balance changes: ' + ch.join('; ') + '.' : 'Today\'s balance stays as it is.'} You can delete any of them later.`, 'Correct all')) return;
+  db.exec('BEGIN'); let n = 0; try { n = fixPeriods(a); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); return bad('Could not add: ' + e.message); }
+  save(); toast(n + ' correction' + (n > 1 ? 's' : '') + ' added'); render();
 }
 /* the Reconcile page: all accounts, or one */
 function renderRecon(id) {
@@ -5191,6 +5304,17 @@ function renderRecon(id) {
       h += `<div class="rtr tap" data-act="recon-month" data-id="${a.id}" data-ym="${m.ym}"><span>${new Date(m.ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long' })}</span><span>${show(m.bank)}</span><span class="${m.diff ? 'down' : 'up'}">${m.diff ? sgn(m.diff) : '✓'}</span></div>`; }
     h += `<div class="rty tot"><span>All</span><span></span><span class="${tot ? 'down' : 'up'}">${tot ? sgn(tot) : '✓'}</span></div></div>
       <p class="sub" style="margin:8px 0 0">${cr ? 'A plus means you owe less than your transactions say' : 'A plus means the bank shows more than your transactions add up to'}; a minus, ${cr ? 'more' : 'less'}.</p></div>`;
+  }
+  {   /* 2.0: why the balance is what it is: every balance check, whether it is a starting point or only compared, and what it did */
+    const all = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date DESC, COALESCE(created,0) DESC, id DESC', [id]), pm = Object.fromEntries(ps.map(p => [p.check.id, p]));
+    if (all.length) { const lastStart = all.find(x => !x.compare);
+      h += `<h2 class="sect">Why the balance is what it is <span class="sub">${all.length} balance check${all.length > 1 ? 's' : ''}</span></h2><div class="card"><p class="sub" style="margin-top:0">Your balance today = the latest <b>starting point</b>${lastStart ? ` (${fmtDate(lastStart.date)}: ${show(cr ? -lastStart.balance : lastStart.balance)})` : ''} + every transaction after it. A balance marked <b>compare only</b> (what a bank file said) never changes your balance: if it differs, it shows here and in 🔔 To check.</p>
+      <div class="txns">${all.slice(0, state.chkAll === id ? 500 : 12).map(x => { const p = pm[x.id], src = x.note || (isCash ? 'Your count' : 'Balance');
+        return `<div class="txn${x.compare === 2 ? ' off' : ''}"><div class="txn-top"><span class="txn-date">${fmtDate(x.date)}</span><span class="txn-desc">${esc(src)}</span></div>
+        <div class="txn-body"><div class="sub">${x.compare ? (x.compare === 2 ? '👁 compare only · difference accepted' : '👁 compare only') : '⚓ starting point'}${p && p.diff ? ` · <b class="down">${x.compare ? 'the app counts ' + show(p.expected) + ', ' : 'it moved the balance by '}${sgn(p.diff)}</b>` : p ? ' · ✓ agrees' : ''}</div>
+        <div class="r"><div class="strongv">${show(cr ? -x.balance : x.balance)}</div></div></div>
+        <div class="btns" style="margin:4px 0 0"><button class="btn light small" data-act="chk-mode" data-id="${x.id}">${x.compare ? '⚓ Make it a starting point' : '👁 Compare only'}</button>${x.compare === 1 && p && p.diff ? `<button class="btn light small" data-act="chk-accept" data-id="${x.id}">Difference is fine</button>` : ''}<button class="btn light small" data-act="edit-bal" data-id="${a.id}" data-bid="${x.id}">Edit</button></div></div>`; }).join('')}</div>
+      ${all.length > 12 && state.chkAll !== id ? `<button class="btn light small" data-act="chk-all" data-id="${id}">Show all ${all.length}</button>` : ''}</div>`; }
   }
   const pf0 = pendFrom(id), waits = pf0 ? q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND date>=? ORDER BY date DESC, id DESC', [id, id, pf0]).filter(t => isWaiting(t, id)) : [];
   if (waits.length) { const A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x]));
@@ -5590,7 +5714,7 @@ async function syncNow(manual) {
     const l = await native('syncList', {}); if (l.error) { SYNC.err = l.error; if (manual) toast('Sync folder: ' + l.error); return; }
     const files = l.files || [], main = files.find(f => f.name === SYNC_FILE);
     const conflicts = files.filter(f => /^KJT Finance data\.sync-conflict-.*\.kjtf$/.test(f.name));
-    let needWrite = !main || dataStamp() > +getSetting('sync_wrote', '0'), got = null;
+    let needWrite = !main || dataStamp() > +getSetting('sync_wrote', '0'), got = null; const merged = [];
     const sig = main ? main.mtime + ':' + main.size : '';
     for (const f of (main && sig !== getSetting('sync_seen', '') ? [main] : []).concat(conflicts)) {
       const rd = await native('syncRead', { name: f.name }); if (!rd.b64) continue;
@@ -5598,10 +5722,10 @@ async function syncNow(manual) {
       const s = mergeDb(c, false); c.close();
       got = got || { added: 0, updated: 0, deleted: 0 }; got.added += s.added; got.updated += s.updated; got.deleted += s.deleted;
       if (s.theirsOlder || f !== main) needWrite = true;
-      if (f !== main) await native('syncDelete', { name: f.name });
+      if (f !== main) merged.push(f.name);   /* 2.0: moved away only once your data with it is saved */
     }
     if (main && sig) setSetting('sync_seen', sig);
-    if (got && (got.added || got.updated || got.deleted)) { await saveNow(); const st = view().scrollTop; render(); view().scrollTop = st;
+    if (got && (got.added || got.updated || got.deleted)) { const sv = await saveNow(); if (sv && sv.error) { SYNC.err = 'not saved: ' + sv.error; return; } const st = view().scrollTop; render(); view().scrollTop = st;
       if (manual || got.added + got.updated + got.deleted) toast(`Synced: ${got.added} added, ${got.updated} updated, ${got.deleted} removed`); }
     if (needWrite) {
       const w = await native('syncWrite', { name: SYNC_FILE, b64: bytesToB64(await fileBytes()) });
@@ -5610,6 +5734,7 @@ async function syncNow(manual) {
       const l2 = await native('syncList', {}); const m2 = (l2.files || []).find(f => f.name === SYNC_FILE); if (m2) setSetting('sync_seen', m2.mtime + ':' + m2.size);
       await saveNow();
     }
+    if (merged.length) { const sv = await saveNow(); if (!(sv && sv.error)) for (const n of merged) await native('syncDelete', { name: n }); }   /* kept in sync-archive, never lost */
     SYNC.err = null; SYNC.last = Date.now();
     if (manual && !got) toast('Everything is in sync');
   } catch (e) { SYNC.err = String(e.message || e); if (manual) toast('Sync failed: ' + SYNC.err); }
@@ -6187,7 +6312,7 @@ function mmexDo(m, info, map, opt) {
   BALC = {};
   for (const [id, want] of Object.entries(opt.keep || {})) { const b = acctBalance(+id), now = b ? b.balance : 0, diff = +(want - now).toFixed(2); if (Math.abs(diff) < 0.005) continue;
     const firstNew = (q("SELECT MIN(date) d FROM transactions WHERE (account_id=? OR to_account_id=?) AND created=? AND import_id LIKE ?", [+id, +id, B, PX + '%'])[0] || {}).d || today();
-    const chk = (q('SELECT MAX(date) d FROM account_balances WHERE account_id=?', [+id])[0] || {}).d, d = chk && chk > firstNew ? chk : firstNew;
+    const chk = (q('SELECT MAX(date) d FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0)', [+id])[0] || {}).d, d = chk && chk > firstNew ? chk : firstNew;
     addCorrection(+id, d, diff, `Opening difference from the ${SRC} import`, B + 1); st.adj[id] = diff; BALC = {}; }
   return st;
 }
@@ -6543,6 +6668,7 @@ function assetReportHtml(only) {
         ...kinds.map(([kk, v]) => [kk === 'other_linked' ? 'Other payments linked to it' : esc(pmeta(kk)[0]), -v * k, c, 'down', 0, p.id + '|' + kk]),
         taxes ? ['<i>of which taxes</i>', -taxes * k, c, 'sub', 0, p.id + '|taxes'] : null,
         ['<b>Net money in and out</b>', net * k, c, signCls(net), 1, p.id + '|net'],
+        st.owner && Math.abs(st.owner.rest) >= 0.5 ? [st.owner.rest > 0 ? 'Still owed to ' + esc(p.coowner || 'the other owner') : esc(p.coowner || 'The other owner') + ' owes you', Math.abs(st.owner.rest), c, st.owner.rest > 0 ? 'down' : 'up'] : null,
         ['Paid for it' + (p.purchase_costs ? ' (with buying costs)' : ''), paid * k, c, '', 0, p.id + '|paid'], ['Value today', st.value * k, c, '', 0, p.id + '|value'],
         ['<b>Capital gain</b>', cap * k, c, signCls(cap), 1, p.id + '|value'], ['<b>All together</b>', (net + cap) * k, c, signCls(net + cap), 1, p.id + '|net']].filter(Boolean))}
       ${st.annual != null ? `<p class="sub" style="margin:4px 0 0">About <b class="${signCls(st.annual)}">${pct(st.annual)}</b> a year on what it cost, all included.</p>` : ''}
@@ -6620,13 +6746,20 @@ function checkItems() {
     out.push({ key: 'rec:' + a.id + ':' + ps[ps.length - 1].check.date, ico: '⚖️', title: `${esc(a.name)}: the balance does not match ${ps.length > 1 ? 'in ' + ps.length + ' periods' : 'on ' + fmtDate(ps[0].check.date)}`,
       sub: `${tot > 0 ? 'Missing money in' : 'Missing money out'}: ${money(Math.abs(tot), c)}. Perhaps a transaction is missing, doubled or has the wrong amount.`,
       btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at it</button><button class="btn light small" data-act="chk-recon" data-id="${a.id}">Record as an error</button>` }); }
-  for (const t of q("SELECT * FROM transactions WHERE (import_id LIKE 'rent:%' OR import_id LIKE 'coown:%' OR import_id LIKE 'pitem:%') AND nobal=1 AND amount>0 AND date<=? ORDER BY date", [dstr(dnum(today()) - 7)])) {   /* 1.62/1.64: expected entries not confirmed after a week */
-    const out1 = t.kind === 'out', m = money(t.amount, (q('SELECT currency FROM accounts WHERE id=?', [t.account_id])[0] || {}).currency || H);
+  for (const a of q('SELECT * FROM accounts').filter(acctOpen)) {   /* 2.0: before 2.0, a bank file's balance reset yours: show where it moved it */
+    const jumps = reconPeriods(a).filter(p => !p.compare && p.diff && p.check.note === 'From the bank file'); if (!jumps.length) continue;
+    const c = a.currency || H, tot = jumps.reduce((x, p) => x + p.diff, 0);
+    out.push({ key: 'bankjump:' + a.id + ':' + jumps.length, ico: '⚓', title: `${esc(a.name)}: ${jumps.length} bank file${jumps.length > 1 ? 's' : ''} reset your balance`, sub: `Before version 2.0, the balance in a bank file became your new balance. ${jumps.length > 1 ? 'Together they moved' : 'It moved'} it by ${tot > 0 ? '+' : '−'}${money(Math.abs(tot), c)}. Look at each one: keep it as a starting point, or make it compare only (you see today's balance before and after, and choose).`,
+      btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at them</button>` }); }
+  for (const t of q("SELECT * FROM transactions WHERE (import_id LIKE 'rent:%' OR import_id LIKE 'coown:%' OR import_id LIKE 'pitem:%') AND nobal=1 AND amount>0 AND date<=? AND COALESCE(note,'') NOT LIKE 'Forgiven%' ORDER BY date", [dstr(dnum(today()) - 7)])) {   /* expected entries not confirmed after a week */
+    const out1 = t.kind === 'out', m = money(t.amount, (q('SELECT currency FROM accounts WHERE id=?', [t.account_id])[0] || {}).currency || H), co = /^coown:/.test(t.import_id);
     const title = /^rent:/.test(t.import_id) ? `Rent from ${esc(t.payee || '')}, due ${fmtDate(t.date)}: has it arrived?`
-      : /^coown:/.test(t.import_id) ? `The other owner's share (${esc(t.payee || '')}), due ${fmtDate(t.date)}: did you pay it?`
+      : co && out1 ? `${esc(t.payee || 'The other owner')}: their share, due ${fmtDate(t.date)}: did you pay it?`
+      : co ? `${esc(t.payee || 'The other owner')} owes you their part of the costs (${fmtDate(t.date)}): did they pay?`
       : `${esc(t.payee || '')}, due ${fmtDate(t.date)}: ${out1 ? 'was it paid?' : 'did it arrive?'}`;
-    out.push({ key: 'rent:' + t.id, ico: '🔁', title, sub: `${m} expected. It is counted for the property but not in your balance yet. Your next bank file confirms it by itself.`,
-      btns: `<button class="btn small" data-act="rent-got" data-id="${t.id}">✓ ${out1 ? 'Paid' : 'It arrived'}</button><button class="btn light small" data-act="rent-none" data-id="${t.id}">✗ Not paid</button><button class="btn light small" data-act="edit-tx" data-id="${t.id}">Open</button>` }); }
+    out.push({ key: 'rent:' + t.id, ico: co ? '🤝' : '🔁', title, sub: `${m} expected. It is counted for the property but not in your balance yet. Your next bank file confirms it by itself.${co && !out1 ? ' If it is small, you can forgive it: it then counts as settled, and your balance does not change.' : ''}`,
+      btns: `<button class="btn small" data-act="rent-got" data-id="${t.id}">✓ ${out1 ? 'Paid' : co ? 'They paid' : 'It arrived'}</button><button class="btn light small" data-act="rent-none" data-id="${t.id}">✗ Not paid${co && !out1 ? ' yet' : ''}</button>${co && !out1 ? `<button class="btn light small" data-act="rent-forgive" data-id="${t.id}">Forgive</button>` : ''}<button class="btn light small" data-act="edit-tx" data-id="${t.id}">Open</button>` }); }
+  { const xm = expMatches(); if (xm.length) out.push({ key: 'xm:' + xm.length, ico: '🔗', title: `${xm.length} expected entr${xm.length > 1 ? 'ies look' : 'y looks'} like a payment you entered`, sub: 'Same account, about the same amount, within a week (whatever the name). Same payment, or both real? You choose; your balance does not change.', btns: '<button class="btn small" data-act="xmatch">Look at them</button>' }); }
   const dp = dupPairs(); if (dp.length) out.push({ key: 'dup:' + dp.length, ico: '👯', title: `${dp.length} possible duplicate${dp.length > 1 ? 's' : ''}`, sub: 'Same account, same amount, a few days apart.', btns: '<button class="btn light small" data-act="find-dups">Look at them</button>' });
   const nc = q("SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer'")[0].n;
   if (nc) out.push({ key: 'nocat:' + nc, ico: '🏷️', title: `${nc} transaction${nc > 1 ? 's' : ''} without a category`, sub: 'They count as spending or income, but not under any heading.', btns: '<button class="btn light small" data-act="chk-nocat">Show them</button><button class="btn light small" data-go="tidy">Tidy up</button>' });
@@ -6648,7 +6781,7 @@ function renderCheck() {
    It becomes real when the bank file brings the deposit (it is matched: one transaction, not two) or when you tap "It arrived".
    "Not paid" keeps the month at 0 rent. Each month is added once (also with several devices: its number is the same everywhere). */
 const ordinal = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
-const isExpRent = t => t && /^(rent|coown|pitem):/.test(String(t.import_id || '')) && !!t.nobal;   /* 1.64: rent, the other owner's share, and costs */
+const isExpRent = t => t && /^(rent|coown|pitem):/.test(String(t.import_id || '')) && !!t.nobal && !/^Forgiven/.test(t.note || '');   /* 1.64: rent, the other owner's share, and costs */
 function rentCat() { let c = cats().rows.find(x => x.kind === 'in' && !x.parent_id && /^rent( received)?$/i.test(x.name)); if (!c) { run("INSERT INTO categories(name,kind) VALUES('Rent received','in')"); clearCats(); c = cats().rows.find(x => x.name === 'Rent received'); } return c.id; }
 /* a category for property costs: "Property costs › Condo fees" (or "Property income › …") */
 function propCat(name, inc) { const top = inc ? 'Property income' : 'Property costs', kind = inc ? 'in' : 'out'; let C = cats(), t = C.rows.find(x => !x.parent_id && x.kind === kind && x.name === top);
@@ -6659,41 +6792,53 @@ function rentAuto() {
   const nextYm = ym => { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
   const dueIn = (ym, day) => { const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate(); return ym + '-' + String(Math.min(day || 1, dim)).padStart(2, '0'); };
   const have = iid => q('SELECT 1 FROM transactions WHERE import_id=? OR import_id2=?', [iid, iid]).length > 0;
-  const okAcct = id => id && q('SELECT 1 FROM accounts WHERE id=?', [id]).length;
-  for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL AND (main_home IS NULL OR main_home=0)')) {
-    const per = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date', [p.id]), k = shareOf(p), link = 'property:' + p.id + ':rent';
-    /* rent, and the other owners' share of it */
-    if (okAcct(p.rent_account)) {
+  const acctOf = id => id ? q('SELECT * FROM accounts WHERE id=?', [id])[0] : null;
+  /* 2.0: amounts are in the property's currency: put into the account's currency (no rate yet: it waits and is added later) */
+  const inAcct = (v, p, a) => { const c = conv(v, p.currency || home(), a.currency || home()); return c == null ? null : Math.round(c * 100) / 100; };
+  for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL')) {
+    const per = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date', [p.id]), k = shareOf(p), caretaker = k < 1 && p.rent_mode !== 'mine', link = 'property:' + p.id + ':rent';
+    /* rent (the whole rent when you manage it for all the owners; your share otherwise) */
+    const ra = !p.main_home ? acctOf(p.rent_account) : null;
+    if (ra) {
       let ym = p.rent_last && p.rent_last >= p.rent_from.slice(0, 7) ? nextYm(p.rent_last) : p.rent_from.slice(0, 7), last = p.rent_last;
       for (let g = 0; g < 240 && ym <= T.slice(0, 7); g++, ym = nextYm(ym)) {
-        const d = dueIn(ym, p.rent_day); if (d > T) break; last = ym; if (d < p.rent_from) continue;
-        const rp = per.find(r => r.start_date <= d && (!r.end_date || r.end_date >= d)); if (!rp || !(rp.monthly_rent > 0)) continue;
-        const mine = k < 1 && p.rent_mode === 'mine', amt = Math.round(rp.monthly_rent * (mine ? k : 1) * 100) / 100, iid = 'rent:' + p.id + ':' + ym;
+        const d = dueIn(ym, p.rent_day); if (d > T) break; if (d < p.rent_from) { last = ym; continue; }
+        const rp = per.find(r => r.start_date <= d && (!r.end_date || r.end_date >= d)); if (!rp || !(rp.monthly_rent > 0)) { last = ym; continue; }
+        const amt = inAcct(rp.monthly_rent * (k < 1 && !caretaker ? k : 1), p, ra), iid = 'rent:' + p.id + ':' + ym; if (amt == null) break; last = ym;
         if (!have(iid) && !q("SELECT 1 FROM transactions WHERE link=? AND kind='in' AND substr(date,1,7)=?", [link, ym]).length) {
           run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,'in',?,?,?,?,?,?,1,?)",
-            [p.rent_account, d, amt, rp.tenant ? rp.tenant : 'Rent: ' + p.name, rentCat(), 'Expected rent for ' + p.name + (mine ? ' (your share)' : ''), link, iid, Date.now()]); made++; }
-        /* 1.64: all the rent comes to you and you pay the other owners their share */
-        const ci = 'coown:' + p.id + ':' + ym;
-        if (k < 1 && p.rent_mode !== 'mine' && !have(ci)) {
-          run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,'out',?,?,?,?,?,?,1,?)",
-            [p.rent_account, d, Math.round(rp.monthly_rent * (1 - k) * 100) / 100, p.coowner || 'Other owner', rentCat(), `Expected: the other owner's share of the rent (${+((1 - k) * 100).toFixed(2)}%) for ${p.name}`, link, ci, Date.now() + 1]); made++; }
+            [ra.id, d, amt, rp.tenant ? rp.tenant : 'Rent: ' + p.name, rentCat(), 'Expected rent for ' + p.name + (k < 1 && !caretaker ? ' (your share)' : ''), link, iid, Date.now()]); made++; }
       }
       if (last && last !== p.rent_last) run('UPDATE properties SET rent_last=? WHERE id=?', [last, p.id]);
     }
-    /* 1.64: costs: monthly on their day, yearly on their date */
+    /* costs: monthly on their day, yearly on their date (also for your own home, and without rent) */
     for (const it of q("SELECT * FROM property_items WHERE property_id=? AND auto_account IS NOT NULL AND freq IN ('monthly','yearly')", [p.id])) {
-      if (!okAcct(it.auto_account) || !(it.amount > 0)) continue;
+      const ia = acctOf(it.auto_account); if (!ia || !(it.amount > 0)) continue;
       const kl = 'property:' + p.id + ':' + it.kind, meta = PITEMS[it.kind] || PITEMS.other_cost, inc = meta[1] === 'income';
       let ym = it.auto_last && it.auto_last >= p.rent_from.slice(0, 7) ? nextYm(it.auto_last) : p.rent_from.slice(0, 7), last = it.auto_last;
       for (let g = 0; g < 240 && ym <= T.slice(0, 7); g++, ym = nextYm(ym)) {
         let d; if (it.freq === 'monthly') d = dueIn(ym, it.auto_day); else { const md = it.auto_due || (it.start_date || '').slice(5, 10) || '01-01'; if (ym.slice(5, 7) !== md.slice(0, 2)) { if (dueIn(ym, 1) <= T) last = ym; continue; } d = dueIn(ym, +md.slice(3, 5)); }
-        if (d > T) break; last = ym; if (d < p.rent_from || (it.start_date && d < it.start_date) || (it.end_date && d > it.end_date)) continue;
-        const iid = 'pitem:' + it.id + ':' + (it.freq === 'yearly' ? ym.slice(0, 4) : ym); if (have(iid)) continue;
-        const amt = Math.round(it.amount * k * 100) / 100;   /* your share */
+        if (d > T) break; if (d < p.rent_from || (it.start_date && d < it.start_date) || (it.end_date && d > it.end_date)) { last = ym; continue; }
+        const iid = 'pitem:' + it.id + ':' + (it.freq === 'yearly' ? ym.slice(0, 4) : ym); if (have(iid)) { last = ym; continue; }
+        const amt = inAcct(it.amount * (k < 1 && !caretaker ? k : 1), p, ia); if (amt == null) break; last = ym;
         run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,?,?,?,?,?,?,?,1,?)",
-          [it.auto_account, d, inc ? 'in' : 'out', amt, it.note || meta[0], propCat(meta[0], inc), `Expected ${meta[0].toLowerCase()} for ${p.name}${k < 1 ? ' (your share)' : ''}`, kl, iid, Date.now() + 2]); made++;
+          [ia.id, d, inc ? 'in' : 'out', amt, it.note || meta[0], propCat(meta[0], inc), `Expected ${meta[0].toLowerCase()} for ${p.name}${k < 1 && !caretaker ? ' (your share)' : ''}`, kl, iid, Date.now() + 2]); made++;
       }
       if (last && last !== it.auto_last) run('UPDATE property_items SET auto_last=? WHERE id=?', [last, it.id]);
+    }
+    /* 2.0: you manage it: each month, once the rent and the costs are in, the other owner gets their share of what is left
+       (or, when the costs were more than the rent, they owe you their part). Until it is confirmed it follows any change. */
+    if (caretaker && ra) {
+      const st = propertyStats(p), plink = 'property:' + p.id + ':payout', pd = p.payout_day || 31, from = p.rent_from.slice(0, 7);
+      for (const yr of st.rows) yr.months.forEach((f, m) => {
+        const ym = `${yr.year}-${String(m + 1).padStart(2, '0')}`, d = dueIn(ym, pd); if (ym < from || d > T || f.future) return;
+        const iid = 'coown:' + p.id + ':' + ym, v = inAcct(Math.abs(f.net) * (1 - k), p, ra); if (v == null) return;
+        const kind = f.net >= 0 ? 'out' : 'in', ex = q('SELECT * FROM transactions WHERE import_id=? OR import_id2=?', [iid, iid])[0];
+        const note = f.net >= 0 ? `Expected: the other owner's share (${+((1 - k) * 100).toFixed(2)}%) of what is left for ${p.name} in ${MONTHS[m]} (rent less costs)` : `Expected: the other owner's part (${+((1 - k) * 100).toFixed(2)}%) of the costs for ${p.name} in ${MONTHS[m]} (costs were more than the rent)`;
+        if (!ex) { if (v < 0.005) return;
+          run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,?,?,?,?,?,?,?,1,?)", [ra.id, d, kind, v, p.coowner || 'Other owner', propCat(kind === 'out' ? "Other owner's share" : "Other owner's part of costs", kind === 'in'), note, plink, iid, Date.now() + 3]); made++; }
+        else if (ex.nobal && ex.amount > 0 && (Math.abs(ex.amount - v) >= 0.005 || ex.kind !== kind)) run('UPDATE transactions SET amount=?, kind=?, note=?, category_id=? WHERE id=?', [v, kind, note, propCat(kind === 'out' ? "Other owner's share" : "Other owner's part of costs", kind === 'in'), ex.id]);
+      });
     }
   }
   if (made) save('auto');
@@ -6701,10 +6846,46 @@ function rentAuto() {
 }
 function rentGot(id, yes) {
   const t = q('SELECT * FROM transactions WHERE id=?', [id])[0]; if (!isExpRent(t)) return;
-  const out = t.kind === 'out';
-  if (yes) run("UPDATE transactions SET nobal=NULL, note=? WHERE id=?", [(t.note || '').replace(/^Expected:? ?/, '').replace(/^rent/, 'Rent').replace(/^\w/, c => c.toUpperCase()), id]);
+  const out = t.kind === 'out', owed = /^coown:/.test(t.import_id) && t.kind === 'in';
+  if (yes === 'forgive') run("UPDATE transactions SET note=? WHERE id=?", ['Forgiven: ' + (t.note || '').replace(/^Expected:? ?/, ''), id]);   /* stays out of the balance, and counts as settled with the other owner */
+  else if (yes) run("UPDATE transactions SET nobal=NULL, note=? WHERE id=?", [(t.note || '').replace(/^Expected:? ?/, '').replace(/^rent/, 'Rent').replace(/^\w/, c => c.toUpperCase()), id]);
   else run("UPDATE transactions SET amount=0, note=? WHERE id=?", ['Not paid: ' + (t.note || '').replace(/^Expected:? ?/, ''), id]);
-  save(); closeSheet(); toast(yes ? (out ? 'Paid: it now counts in the balance' : 'Received: it now counts in the balance') : 'Marked as not paid: 0 for that month'); render();
+  save(); closeSheet(); toast(yes === 'forgive' ? 'Forgiven: they owe nothing for that month' : yes ? (out ? 'Paid: it now counts in the balance' : 'Received: it now counts in the balance') : owed ? 'Marked as not paid yet' : 'Marked as not paid: 0 for that month'); render();
+}
+/* 2.0: an expected entry (rent, a cost, the other owner's share) and a payment you typed yourself, in the same account,
+   the same way, about the same amount (2%), within a week: probably the same money. Names do not matter. */
+function expMatches() {
+  if (BALC.__xm) return BALC.__xm; let no = []; try { no = JSON.parse(getSetting('xm_no', '[]')); } catch (e) {} const NO = new Set(no), used = new Set(), out = [];
+  const exps = q("SELECT * FROM transactions WHERE (import_id LIKE 'rent:%' OR import_id LIKE 'coown:%' OR import_id LIKE 'pitem:%') AND nobal=1 AND amount>0 AND COALESCE(note,'') NOT LIKE 'Forgiven%' ORDER BY date");
+  for (const e of exps) {
+    const pid = (e.link || '').split(':')[1];
+    const c = q("SELECT * FROM transactions WHERE account_id=? AND kind=? AND id<>? AND (nobal IS NULL OR nobal=0) AND amount>0 AND date>=? AND date<=? AND (import_id IS NULL OR (import_id NOT LIKE 'rent:%' AND import_id NOT LIKE 'coown:%' AND import_id NOT LIKE 'pitem:%')) AND (link IS NULL OR link='' OR link LIKE ?)",
+      [e.account_id, e.kind, e.id, dstr(dnum(e.date) - 7), dstr(dnum(e.date) + 7), 'property:' + pid + '%'])
+      .filter(t => !used.has(t.id) && !NO.has(e.id + ':' + t.id) && Math.abs(t.amount - e.amount) <= Math.max(1, e.amount * 0.02))
+      .sort((x, y) => Math.abs(dnum(x.date) - dnum(e.date)) - Math.abs(dnum(y.date) - dnum(e.date)))[0];
+    if (c) { used.add(c.id); out.push([e, c]); }
+  }
+  return (BALC.__xm = out);
+}
+function expMatchSheet() {
+  const L = expMatches(); if (!L.length) return toast('Nothing to match ✓');
+  const A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a])), cu = t => (A[t.account_id] || {}).currency || home();
+  openSheet(`<h2>Same payment?</h2><p class="sub" style="margin-top:0">Each expected entry (added by the property) next to a payment you entered yourself: same account, about the same amount, within a week. Ticked ones become one: your payment stays (your balance does not change), it is linked to the property, and the expected entry goes. Unticked ones are both kept, and not asked again.</p>
+    ${L.map(([e, t], i) => `<label class="card xmrow" style="display:flex;gap:10px;margin:0 0 8px;padding:10px"><input type="checkbox" name="x${i}" checked style="flex:none">
+      <span style="flex:1"><b>${esc(e.payee || '')}</b> <span class="sub">expected ${fmtDate(e.date)} · ${money(e.amount, cu(e))}</span><br>
+      <span class="sub">yours:</span> <b>${esc(t.payee || cats().label(t.category_id) || '—')}</b> <span class="sub">${fmtDate(t.date)} · ${money(t.amount, cu(t))}${t.note ? ' · ' + esc(String(t.note).slice(0, 50)) : ''}</span></span></label>`).join('')}
+    <div class="btns"><button class="btn" data-f="ok">Merge the ticked ones</button><button class="btn light" data-f="cancel">Later</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      let no = []; try { no = JSON.parse(getSetting('xm_no', '[]')); } catch (x) {} let n = 0, k = 0;
+      db.exec('BEGIN'); try {
+        L.forEach(([ex, t], i) => { if (box.querySelector(`[name=x${i}]`).checked) {
+            run('UPDATE transactions SET link=?, category_id=COALESCE(category_id, ?), import_id2=COALESCE(import_id2, ?) WHERE id=?', [t.link && t.link !== '' ? t.link : ex.link, ex.category_id, ex.import_id, t.id]);
+            if (q('SELECT import_id2 FROM transactions WHERE id=?', [t.id])[0].import_id2 !== ex.import_id) run('UPDATE transactions SET import_id=COALESCE(import_id, ?) WHERE id=?', [ex.import_id, t.id]);
+            run('DELETE FROM transactions WHERE id=?', [ex.id]); n++; }
+          else { no.push(ex.id + ':' + t.id); k++; } });
+        setSetting('xm_no', JSON.stringify(no.slice(-2000))); db.exec('COMMIT'); } catch (x) { db.exec('ROLLBACK'); return bad('Nothing was changed: ' + x.message); }
+      save(); closeSheet(); toast(`${n ? n + ' merged' : ''}${n && k ? ' · ' : ''}${k ? k + ' kept as both real' : ''} · balances unchanged`); render(); };
+  });
 }
 function rentAutoForm(pid) {
   const p = q('SELECT * FROM properties WHERE id=?', [pid])[0]; if (!p) return;
@@ -6716,12 +6897,12 @@ function rentAutoForm(pid) {
     <label class="f"><span>Paid into</span><select name="acct">${aopt(p.rent_account, 'Not added by itself')}</select></label>
     <div class="f2">${field('day', 'Due on day', p.rent_day || 1, 'inputmode="numeric"')}${field('from', 'Starting from', p.rent_from || first, 'type="date"')}</div>
     ${k < 1 ? `<div class="card note" style="margin:6px 0"><b>You own ${shareLbl(p)}.</b> How does the rent reach you?
-      <label class="freqo nbo"><input type="radio" name="mode" value="all"${p.rent_mode !== 'mine' ? ' checked' : ''}><span><b>All of it comes to me</b>, and I pay the other owner their share (${+((1 - k) * 100).toFixed(2)}%)<small style="display:block">Each month, a payment to them is added as expected too: you confirm it paid or not paid.</small></span></label>
-      <label class="freqo nbo"><input type="radio" name="mode" value="mine"${p.rent_mode === 'mine' ? ' checked' : ''}><span><b>Only my share comes to me</b><small style="display:block">The expected rent is your share only.</small></span></label>
-      ${field('coowner', 'Other owner (name, as it shows on the bank statement)', p.coowner || '', 'autocomplete="off"')}</div>` : ''}
+      <label class="freqo nbo"><input type="radio" name="mode" value="all"${p.rent_mode !== 'mine' ? ' checked' : ''}><span><b>I manage it for both of us</b> (recommended): all the rent comes to me, I pay all the costs, and I pay the other owner their share (${+((1 - k) * 100).toFixed(2)}%) of what is left<small style="display:block">Each month, after the rent and the costs, their share is added as expected: you confirm it paid. When the costs are more than the rent, their part of the costs is added as money they owe you (you can forgive a small one).</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="mode" value="mine"${p.rent_mode === 'mine' ? ' checked' : ''}><span><b>Each of us gets and pays our own share</b><small style="display:block">The expected rent and costs are your share only.</small></span></label>
+      <div class="f2">${field('coowner', 'Other owner (name, as it shows on the bank statement)', p.coowner || '', 'autocomplete="off"')}${field('pday', 'Pay their share on day', p.payout_day || 31, 'inputmode="numeric"')}</div><p class="hint" style="margin:0">31 = the last day of each month.</p></div>` : ''}
     <h3 class="ieh">Costs</h3>
     ${items.length ? items.map(it => { const meta = PITEMS[it.kind] || PITEMS.other_cost;
-      return `<div class="card" style="margin:0 0 8px;padding:10px"><b>${esc(it.note || meta[0])}</b> <span class="sub">${money(it.amount, p.currency || home())} ${FREQ[it.freq]}${k < 1 ? ` · your share ${money(it.amount * k, p.currency || home())}` : ''}</span>
+      return `<div class="card" style="margin:0 0 8px;padding:10px"><b>${esc(it.note || meta[0])}</b> <span class="sub">${money(it.amount, p.currency || home())} ${FREQ[it.freq]}${k < 1 && p.rent_mode === 'mine' ? ` · your share ${money(it.amount * k, p.currency || home())}` : ''}</span>
         <div class="f2"><label class="f" style="margin:4px 0 0"><span>Paid from</span><select name="ia${it.id}">${aopt(it.auto_account, 'Not added by itself')}</select></label>
         ${it.freq === 'monthly' ? field('id' + it.id, 'Due on day', it.auto_day || 1, 'inputmode="numeric"') : field('iu' + it.id, 'Due each year on', today().slice(0, 4) + '-' + (it.auto_due || (it.start_date || '').slice(5, 10) || '01-01'), 'type="date"')}</div></div>`; }).join('')
       : '<p class="sub">No monthly or yearly costs on this property yet. Add them on the property page (condo fees, insurance, taxes…).</p>'}
@@ -6731,7 +6912,8 @@ function rentAutoForm(pid) {
       if (f === 'off') { run('UPDATE properties SET rent_account=NULL WHERE id=?', [pid]); run('UPDATE property_items SET auto_account=NULL WHERE property_id=?', [pid]); save(); closeSheet(); toast('Nothing is added by itself any more (what is there stays)'); return render(); }
       const d = formData(box), day = Math.round(num(d.day)); if (!(day >= 1 && day <= 31)) return bad('The rent day is a number from 1 to 31.'); if (!d.from) return bad('Choose a starting date.');
       const reset = d.from !== p.rent_from;
-      run('UPDATE properties SET rent_account=?, rent_day=?, rent_from=?, rent_mode=?, coowner=?' + (reset ? ', rent_last=NULL' : '') + ' WHERE id=?', [+d.acct || null, day, d.from, d.mode || p.rent_mode || 'all', (d.coowner || '').trim() || p.coowner || null, pid]);
+      const pday = d.pday != null && d.pday !== '' ? Math.round(num(d.pday)) : (p.payout_day || 31); if (!(pday >= 1 && pday <= 31)) return bad('The day to pay their share is a number from 1 to 31.');
+      run('UPDATE properties SET rent_account=?, rent_day=?, rent_from=?, rent_mode=?, coowner=?, payout_day=?' + (reset ? ', rent_last=NULL' : '') + ' WHERE id=?', [+d.acct || null, day, d.from, d.mode || p.rent_mode || 'all', (d.coowner || '').trim() || p.coowner || null, pday, pid]);
       for (const it of items) { const ia = +d['ia' + it.id] || null; let dd = it.auto_day, du = it.auto_due;
         if (it.freq === 'monthly') { dd = Math.round(num(d['id' + it.id])); if (ia && !(dd >= 1 && dd <= 31)) return bad('A due day is a number from 1 to 31.'); }
         else if (d['iu' + it.id]) du = d['iu' + it.id].slice(5, 10);
