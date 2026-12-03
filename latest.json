@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "1.65",
+  "version": "2.0",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "740ae4b03c854434ab9d61cf60a6b5352131df3ed0e08fec3c8dff1a48dab1a7",
-  "notes": "Printed, PDF, spreadsheet and copied transaction lists show each day, category or payee heading with its total. The full report marks accounts left out of the totals."
+  "sha256": "69c61724c08fb6c977f066d762b1655d55c83c00b7134e8f2957faa6ea4d1bbb",
+  "notes": "A new money core: balances in exact cents from one place; a bank file's balance is only compared, never resets yours; transfers keep the amount received; cards can be in credit; monthly payments keep their day; safer saving and files. Properties: the other owner gets their share after the costs. Matching by amount and date, not by the bank's names."
  },
  "linux": {
-  "version": "1.65",
+  "version": "2.0",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Printed, PDF, spreadsheet and copied transaction lists show each day, category or payee heading with its total. The full report marks accounts left out of the totals.",
+  "notes": "A new money core: balances in exact cents from one place; a bank file's balance is only compared, never resets yours; transfers keep the amount received; cards can be in credit; monthly payments keep their day; safer saving and files. Properties: the other owner gets their share after the costs. Matching by amount and date, not by the bank's names.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "357338e411dfdc428bec0ab1a1bd3d2ebc7f41bdcde3b7f7190a7b5494d55f0e"
+   "sha256": "9671c05301f241c2cea204459b3245b72b52e9372723ed5d9a26a17c65d26be0"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "20ea1deb1c111fbfb8eb7ca3d7750fa1ea01649e52705bd77f837fe988441420"
+   "sha256": "64596e959eb34eede091b86158a5a02a68a6fdb88db4777f097c36c6ac3391b3"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "badfd0fc42c393015a75cad5f474874b94faee8093035193154cc6a5363e3aa0"
+   "sha256": "493e472d04f55f81d614c77f0a9fc9bb4d2b8d622c642e9c9fe34d2bf946914a"
   }
  }
 }
