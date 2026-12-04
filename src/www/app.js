@@ -1,9 +1,9 @@
-/* KJT Finance 2.3 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 2.4 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '2.3';
+const APP_VERSION = '2.4';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -264,6 +264,13 @@ function prepareDb() { BALC = {};
     /* amounts received between currencies that no bank file confirmed (and not from MMEX): may have been worked out from a rate */
     run("UPDATE transactions SET to_est=1 WHERE kind='transfer' AND to_amount>0 AND import_id2 IS NULL AND COALESCE(import_id,'') NOT LIKE 'mmex:%' AND to_account_id IN (SELECT b.id FROM accounts b, accounts a WHERE a.id=transactions.account_id AND COALESCE(a.currency,'')<>COALESCE(b.currency,''))");
   }
+  if (!q('PRAGMA table_info(account_balances)').some(r => r.name === 'cov_from')) { run('ALTER TABLE account_balances ADD COLUMN cov_from TEXT');   /* 2.4: the first day the bank file covered */
+    try { for (const bt of q('SELECT * FROM import_batches')) { let ch = {}; try { ch = JSON.parse(bt.changes || '{}'); } catch (e) {}
+      for (const b of ch.bal || []) { const bid = typeof b === 'object' ? b.id : b; if (bt.a) run('UPDATE account_balances SET cov_from=? WHERE id=? AND cov_from IS NULL AND compare IS NOT NULL', [bt.a, bid]); } } } catch (e) {} }
+  if (getSetting('est_v24', '') !== '1') {   /* 2.4: amounts the 2.3 update only SUSPECTED of being estimates (it could not tell typed from rate-filled) stay counted, and are listed to check */
+    const g = getSetting('dbgen', ''), t0 = g ? parseInt(g.slice(-8), 36) : 0;
+    if (t0 > 1.6e12) run('UPDATE transactions SET to_est=2 WHERE to_est=1 AND COALESCE(created,0)<?', [t0]); else run('UPDATE transactions SET to_est=2 WHERE to_est=1');
+    setSetting('est_v24', '1'); }
   if (!getSetting('dbgen', '')) setSetting('dbgen', Math.random().toString(36).slice(2) + Date.now().toString(36));   /* this database's own name: an undo never reaches another one */
   run('CREATE TABLE IF NOT EXISTS bank_lines (id INTEGER PRIMARY KEY, batch_id INTEGER, account_id INTEGER, iid TEXT, raw TEXT, status TEXT, tx_uid TEXT, created INTEGER)');   /* 2.3: every line of every bank file, as it was, with what was done with it */
   run('CREATE TABLE IF NOT EXISTS tx_sources (id INTEGER PRIMARY KEY, tx_uid TEXT, raw TEXT, why TEXT, created INTEGER)');   /* 2.3: an entry joined into another (a transfer), kept as it was */
@@ -455,7 +462,8 @@ const fmtCache = {};
 function money(v, cur, opts) {
   cur = cur || home();
   if (v == null || isNaN(v)) return '—';
-  if (opts && opts.dec === 0 && !opts.round) opts = Object.assign({}, opts, { dec: 2 });   /* 1.51: no rounding (cents shown) unless a place asks for round:true */
+  if (opts && opts.dec === 0 && !opts.round) opts = Object.assign({}, opts, { dec: decOf(cur) });   /* 1.51: no rounding (cents shown) unless a place asks for round:true */
+  if ((!opts || opts.dec == null) && decOf(cur) !== 2) opts = Object.assign({}, opts || {}, { dec: decOf(cur) });   /* 2.4: 3 decimals for dinars, none for yen */
   const key = cur + (opts && opts.dec);
   if (!fmtCache[key]) {
     try { fmtCache[key] = new Intl.NumberFormat('en-CA', { style: 'currency', currency: cur, currencyDisplay: 'narrowSymbol',
@@ -2823,7 +2831,7 @@ view().addEventListener('click', e => {
     case 'edit-tx': txForm(+d.id); break;
     case 'xmatch': expMatchSheet(); break;
     case 'cutfix': cutFixSheet(); break;
-    case 'fxok': ask('Mark every estimated amount received (between currencies) as right, as they are now?', 'They are right').then(y => { if (!y) return; run("UPDATE transactions SET to_est=NULL WHERE to_est=1"); save(); render(); }); break;
+    case 'fxok': ask('Mark every estimated amount received (between currencies) as right, as they are now?', 'They are right').then(y => { if (!y) return; run("UPDATE transactions SET to_est=NULL WHERE to_est IN (1,2)"); save(); render(); }); break;
     case 'bankgap': bankBalanceAsk(q('SELECT id FROM accounts').map(a => a.id)); break;
     case 'chk-all': state.chkAll = +d.id; render(); break;
     case 'edit-bal': balanceForm(+d.id, +d.bid); break;
@@ -3246,7 +3254,8 @@ function txEffect(t, accountId, cur) {   /* what one transaction does to one acc
   if (t.nobal) return 0;   /* 1.57: added for the detail only */
   if (t.kind === 'transfer') {
     if (t.account_id === accountId) return -t.amount;
-    if (t.to_account_id === accountId) { if (t.to_amount != null && t.to_amount > 0) return t.to_amount; const AC = BALC.__acur || (BALC.__acur = Object.fromEntries(q('SELECT id, currency FROM accounts').map(r => [r.id, r.currency]))); const fc = AC[t.account_id] || home(); return fc === cur ? t.amount : null; }   /* 2.3: between two currencies only the amount received counts: without it the balance is UNKNOWN (never today's rate, never 0, never 1:1) */
+    if (t.to_account_id === accountId) { if (t.to_est === 1) return null;   /* 2.4: an estimate is not money that arrived: unknown (—) until confirmed (2 = from before 2.3, not known to be an estimate: counted, and listed to check) */
+      if (t.to_amount != null && t.to_amount > 0) return t.to_amount; const AC = BALC.__acur || (BALC.__acur = Object.fromEntries(q('SELECT id, currency FROM accounts').map(r => [r.id, r.currency]))); const fc = AC[t.account_id] || home(); return fc === cur ? t.amount : null; }   /* 2.3: between two currencies only the amount received counts: without it the balance is UNKNOWN (never today's rate, never 0, never 1:1) */
     return 0;
   }
   if (t.account_id !== accountId) return 0;
@@ -3260,7 +3269,11 @@ function txEffect(t, accountId, cur) {   /* what one transaction does to one acc
 const cents = v => Math.round((+v || 0) * 100);
 /* 2.3: each currency in its own smallest unit: 3 decimals for the dinars and rials (KWD 1.234 stays 1.234), 2 for the others */
 const U3 = new Set(['KWD', 'BHD', 'OMR', 'JOD', 'TND', 'LYD', 'IQD']);
-const minorOf = cur => U3.has(cur) ? 1000 : 100;
+/* 2.4: and none for the yen and the others without decimals (ISO 4217) */
+const U0 = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK', 'PYG', 'UGX', 'XAF', 'XOF', 'XPF', 'BIF', 'DJF', 'GNF', 'KMF', 'RWF', 'VUV']);
+const minorOf = cur => U3.has(cur) ? 1000 : U0.has(cur) ? 1 : 100;
+const decOf = cur => U3.has(cur) ? 3 : U0.has(cur) ? 0 : 2;
+const roundCur = (v, cur) => { const m = minorOf(cur); return Math.round((+v || 0) * m) / m; };
 /* 2.2: the day a transaction counts in one account: a transfer reaches the other account on its own day (to_date) */
 const txDay = (t, id) => t.kind === 'transfer' && t.to_account_id === id && t.account_id !== id && t.to_date ? t.to_date : t.date;
 /* 2.2: a balance check is the balance at the END of its day: everything dated that day is in it, whenever it was typed or
@@ -3271,7 +3284,7 @@ function ledgerOf(id) {
   const key = 'L' + id; if (BALC[key]) return BALC[key];
   const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return (BALC[key] = null);
   const cur = a.currency || home(), cr = a.type === 'credit', sc = minorOf(cur), mn = v => Math.round((+v || 0) * sc);
-  const txs = q('SELECT id, date, to_date, created, kind, amount, to_amount, account_id, to_account_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])
+  const txs = q('SELECT id, date, to_date, created, kind, amount, to_amount, to_est, account_id, to_account_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])
     .map(t => [ckKey(txDay(t, id), t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1].id - y[1].id);
   const P = [0], U = [0], keys = [], dates = [];
   for (const [k, t] of txs) { const v = txEffect(t, id, cur); P.push(P[P.length - 1] + (v == null ? 0 : mn(v))); U.push(U[U.length - 1] + (v == null ? 1 : 0)); keys.push(k); dates.push(k.slice(0, 10)); }
@@ -3587,7 +3600,7 @@ function txForm(id, copyOf, preset) {
       <label class="freqo nbo"><input type="radio" name="nobal" value="1"${!id || t.nobal ? ' checked' : ''}><span><b>Only add the detail</b> · the balance stays as it is<small>It is already counted in the balance (you are filling in the history)</small></span></label>
       <label class="freqo nbo"><input type="radio" name="nobal" value="0"${id && !t.nobal ? ' checked' : ''}><span><b>Change the balance too</b><small>This money is not in the balance yet</small></span></label></div>
     <div class="f2"><label class="f"><span id="acct-l">Account</span><select name="account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-    <label class="f" id="to-wrap"><span>To account</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label><label class="f" id="toamt-wrap"><span>Received (in the other account's currency)</span><input name="to_amount" inputmode="decimal" autocomplete="off" value="${t.to_amount != null ? fmtNum(t.to_amount) : ''}" placeholder="as on your statement"></label></div>
+    <label class="f" id="to-wrap"><span>To account</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label><label class="f" id="toamt-wrap"><span>Received (in the other account's currency)</span><input name="to_amount" inputmode="decimal" autocomplete="off" value="${t.to_amount != null ? fmtNum(t.to_amount) : ''}" placeholder="as on your statement"></label>${t.to_est ? '<label class="switch" style="grid-column:1/-1"><span>This amount is an estimate: tick when it is the real amount from your statement</span><input type="checkbox" name="to_confirm"></label>' : ''}</div>
     <div id="cat-wrap"><label class="f"><span>Category</span><select name="category_id"></select></label>
     ${field('payee', 'Paid to / received from (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
@@ -3669,9 +3682,9 @@ function txForm(id, copyOf, preset) {
       /* 1.27: between two currencies, what arrived (when given) */
       const cuOf = x => ((accts.find(a => a.id === x) || {}).currency || home()), ta0 = num(d.to_amount);
       /* 2.0: the amount received is always kept, so a rate change later never moves either balance */
-      let toAmount = null, toEst = null; if (kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7])) { if (ta0 > 0) toAmount = ta0; else { const cv = conv(vals[3], cuOf(vals[0]), cuOf(vals[7]));
+      let toAmount = null, toEst = null; if (kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7])) { if (ta0 > 0) { toAmount = ta0; if (t.to_est && t.to_amount > 0 && Math.abs(ta0 - t.to_amount) < 0.0005 && !box.querySelector('[name=to_confirm]')?.checked) toEst = 1; } else { const cv = conv(vals[3], cuOf(vals[0]), cuOf(vals[7]));
         if (cv == null) return bad(`There is no ${cuOf(vals[0])} to ${cuOf(vals[7])} rate yet: enter what arrived in the other account (see your statement).`);
-        if (!await ask(`What arrived in the other account is not entered. Use ${money(cv, cuOf(vals[7]))} (today's rate) as an ESTIMATE? It stays marked as an estimate in To check until a bank file or you confirm the real amount.`, 'Use the estimate')) return;
+        if (!await ask(`What arrived in the other account is not entered. Save it with ${money(cv, cuOf(vals[7]))} (today's rate) as an ESTIMATE? An estimate is not counted: the other account shows — until a bank file or you give the real amount (To check reminds you).`, 'Save with the estimate')) return;
         toAmount = Math.round(cv * 100) / 100; toEst = 1; } }
       const nbw0 = box.querySelector('#nobal-wrap'), nb0 = isExpRent(t) ? 1 : nbw0 && !nbw0.hidden && d.nobal === '1' ? 1 : null;
       let spl = null; if (d.link === 'split') { const P = spRead().filter(x => x.l || x.a);
@@ -4398,7 +4411,7 @@ function parseOfx(t) {
     const b = m[1], amt = num(ofxTag(b, 'TRNAMT')), date = ofxDate(ofxTag(b, 'DTPOSTED') || ofxTag(b, 'DTUSER'));
     const name = ofxTag(b, 'NAME') || '', memo = ofxTag(b, 'MEMO') || '';
     if (amt == null || Number.isNaN(amt) || !date) { out.rejected.push({ date: ofxTag(b, 'DTPOSTED') || ofxTag(b, 'DTUSER') || '', amount: ofxTag(b, 'TRNAMT') || '', payee: name || memo, why: !date ? 'date not valid' : 'amount not valid' }); continue; }   /* 2.3: never dropped silently */
-    out.txs.push({ date, amount: amt, payee: name || memo, memo: name && memo && memo !== name ? memo : '', ref: ofxTag(b, 'FITID') });
+    out.txs.push({ date, amount: amt, payee: name || memo, memo: name && memo && memo !== name ? memo : '', ref: ofxTag(b, 'FITID'), line: m[0].slice(0, 2000), row: out.txs.length + out.rejected.length });
   }
   return out;
 }
@@ -4424,6 +4437,9 @@ function toIso(v, dayFirst) {
 function moneyNum(s) {   /* 2.2: 1,234.56 · 1.234,56 · 1 234,56 · 12,50 · (12.50) · 12.50- · 12.50 DR. Not a number, or two meanings: null */
   if (s == null) return null; let t = String(s).trim(); if (!t) return null;
   const neg = /^\(.*\)$/.test(t) || /-$/.test(t) || /^-/.test(t.replace(/^[^\d-]*/, '')) || /\bDR\b/i.test(t);
+  /* 2.4: only a currency sign or code, CR/DR, brackets and a sign may be around the number: "12x34" is not a number */
+  const bare = t.replace(/[()]/g, '').replace(/\b(CR|DR)\b/ig, '').replace(/^\s*[A-Z]{3}\s*|\s*[A-Z]{3}\s*$/g, '').replace(/[$€£¥₹₩\u00a0\u202f\s'+-]/g, '');
+  if (/[^\d.,]/.test(bare) || (t.match(/-/g) || []).length > 1) return null;
   t = t.replace(/[()]/g, '').replace(/\bCR\b|\bDR\b/ig, '').replace(/[\s  ']/g, '').replace(/[^\d.,-]/g, '').replace(/-/g, '');
   if (!t || !/\d/.test(t)) return null;
   const lc = t.lastIndexOf(','), ld = t.lastIndexOf('.');
@@ -4492,13 +4508,13 @@ function csvToTxs(rows, map) {
   for (const r of body) {   /* 2.3: a line that cannot be read is listed (never dropped silently) */
     const date = toIso(r[map.date], map.dayFirst); if (!date) { if (r.some(c => String(c || '').trim())) rej(r, 'date not valid'); continue; }
     let amt = null;
-    if (map.amount >= 0) { const raw = String(r[map.amount] || '').trim(); amt = moneyNum(raw); if (amt == null && raw) { rej(r, 'amount not valid'); continue; } }
+    if (map.amount >= 0) { const raw = String(r[map.amount] || '').trim(); amt = moneyNum(raw); if (amt == null) { rej(r, raw ? 'amount not valid' : 'no amount'); continue; } }
     else { const ro = String(map.out >= 0 ? r[map.out] || '' : '').trim(), ri = String(map.inn >= 0 ? r[map.inn] || '' : '').trim(), o = ro ? moneyNum(ro) : null, i = ri ? moneyNum(ri) : null;
-      if ((ro && o == null) || (ri && i == null)) { rej(r, 'amount not valid'); continue; } if (o == null && i == null) continue; amt = (i ? Math.abs(i) : 0) - (o ? Math.abs(o) : 0); }
+      if ((ro && o == null) || (ri && i == null)) { rej(r, 'amount not valid'); continue; } if (o == null && i == null) { rej(r, 'no amount'); continue; } amt = (i ? Math.abs(i) : 0) - (o ? Math.abs(o) : 0); }
     if (amt == null || amt === 0) continue;
     if (map.flip) amt = -amt;
     const extra = (map.desc2 >= 0 && r[map.desc2]) ? r[map.desc2] : '';
-    txs.push({ date, amount: amt, payee: r[map.desc] || extra || '', memo: r[map.desc] && extra ? extra : '' });
+    txs.push({ date, amount: amt, payee: r[map.desc] || extra || '', memo: r[map.desc] && extra ? extra : '', line: r.join(' | ').slice(0, 2000), row: body.indexOf(r) + (map.hasHeader ? 2 : 1) });
     if (map.bal >= 0) { const b = moneyNum(r[map.bal]); if (b != null) txs[txs.length - 1].bal = b; }
   }
   /* 2.2: the closing balance is on the LAST line of the newest day, whichever way the file is sorted: found by the running
@@ -4550,7 +4566,8 @@ function prepareImport(parsed, accountId, opts) {
   const a = q('SELECT * FROM accounts WHERE id=?', [accountId])[0], credit = a && a.type === 'credit';
   const have = q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=?', [accountId, accountId]);
   /* 2.3: a bank id belongs to ONE leg of ONE account: this account's own lines (import_id), and the arriving side of transfers into it (import_id2) */
-  const legOf = new Map(); for (const t of have) { const e = t.kind === 'transfer' && t.to_account_id === accountId && t.account_id !== accountId ? t.import_id2 : t.import_id; if (e) legOf.set(e, t); }
+  const legOf = new Map(); for (const t of have) { const inLeg = t.kind === 'transfer' && t.to_account_id === accountId && t.account_id !== accountId;
+    for (const e of inLeg ? [t.import_id2] : t.kind === 'transfer' ? [t.import_id] : [t.import_id, t.import_id2]) if (e) legOf.set(e, t); }
   const refs = new Set(legOf.keys()), used = new Set(), mem = payeeMemory(), cardPay = transferCat(), rules = payeeRules(), cash = cashAccount(accountId);
   const seen = {}, rows = [];
   /* 1.19: the same amount going the other way in another of your accounts within 3 days = a transfer */
@@ -4558,10 +4575,14 @@ function prepareImport(parsed, accountId, opts) {
   const others = ds.length ? q("SELECT t.*, COALESCE(o.currency, ?) acur FROM transactions t JOIN accounts o ON o.id=t.account_id WHERE t.account_id<>? AND t.kind IN ('in','out') AND t.date>=? AND t.date<=?",
     [home(), accountId, dstr(dnum(ds[0]) - 3), dstr(dnum(ds[ds.length - 1]) + 3)]) : [];
   const xlike = t => XFER_RE.test((t.payee || '') + ' ' + (t.note || t.memo || '')) && !ETR_RE.test((t.payee || '') + ' ' + (t.note || t.memo || ''));
-  const inFile = new Set(), lastOwn = lastOwnDate(accountId);
+  const inFile = new Map(), lastOwn = lastOwnDate(accountId);
   /* 2.2: a leg already confirmed by a bank line (its own id) is a different bank record: never matched with another one */
   const legEvid = t => t.kind === 'transfer' && t.to_account_id === accountId && t.account_id !== accountId ? t.import_id2 : t.import_id;
-  const ownLeg = t => { const e = legEvid(t); return !e || String(e).startsWith('mmex:') || /^(rent|coown|pitem):/.test(String(e)); };
+  const isBankId = e => !!e && /^(ref|f|h):/.test(String(e));
+  /* 2.4: an entry already confirmed by a bank line (a bank id on this leg, or marked confirmed) is never matched with another bank line */
+  const ownLeg = t => { const inLeg = t.kind === 'transfer' && t.to_account_id === accountId && t.account_id !== accountId;
+    if (inLeg) return !isBankId(t.import_id2); if (t.bank_ok === 2 || isBankId(t.import_id) || isBankId(t.import_id2)) return false; return true; };
+  const legSigned = t => { const inLeg = t.kind === 'transfer' && t.to_account_id === accountId && t.account_id !== accountId; const v = legAmt(t); return v == null ? null : (inLeg || t.kind === 'in' ? v : -v); };
   const legAmt = t => { if (t.kind === 'transfer' && t.to_account_id === accountId && t.account_id !== accountId) { if (t.to_amount > 0) return t.to_amount; const fc = (q('SELECT currency FROM accounts WHERE id=?', [t.account_id])[0] || {}).currency || home(); return fc === acur ? t.amount : conv(t.amount, fc, acur); } return t.amount; };
   for (const x0 of parsed.txs) {
     const x = Object.assign({}, x0, { payee0: x0.payee });   /* 2.2: the file's lines are never changed (preview after preview gives the same answer) */
@@ -4571,15 +4592,22 @@ function prepareImport(parsed, accountId, opts) {
     seen[base] = (seen[base] || 0) + 1; seen['0' + base0] = (seen['0' + base0] || 0) + 1;
     const iid = x.ref ? `ref:${parsed.inst ? parsed.inst + '/' : ''}${parsed.acctId || ''}:${x.ref}` : `f:${base}|${seen[base]}`;
     const olds = x.ref ? [iid, `ref:${parsed.acctId || ''}:${x.ref}`] : [iid, `h:${base0}|${seen['0' + base0]}`];
-    const hit = olds.map(k => legOf.get(k)).find(Boolean);
+    /* every line already here under this id (or a second real one you kept: id~2, ~3…): the one that agrees, if any */
+    const same = ls0 => ls0 != null && Math.abs(ls0 - x.amount) < 0.0005;
+    const hits = []; for (const [k, t] of legOf) if (olds.includes(k) || olds.some(o => k.startsWith(o + '~'))) hits.push(t);
+    const hit = hits.find(t => !used.has(t.id) && same(legSigned(t)) && (Math.abs(dnum(txDay(t, accountId)) - dnum(x.date)) <= 3 || t.plan_date === x.date)) || hits.find(t => !used.has(t.id)) || null;
     let dup = false;
-    if (inFile.has(iid)) dup = 'dup';   /* the same bank id twice in one file is one transaction */
+    if (inFile.has(iid)) {   /* the same bank id twice in one file: one transaction, unless the two lines disagree (then you are asked) */
+      const f0 = inFile.get(iid); if (f0.date === x.date && Math.abs(f0.amount - x.amount) < 0.0005) dup = 'dup';
+      else { dup = 'maybe'; x.conflict = true; x.inFileConflict = true; x.maybe = null; x.why = `the file has this bank id twice, with ${money(f0.amount, acur)} on ${fmtDate(f0.date)} and ${money(x.amount, acur)} on ${fmtDate(x.date)}: one line, or two real ones?`; } }
     else if (hit && !used.has(hit.id)) { used.add(hit.id);
-      const la = legAmt(hit), sameDay = txDay(hit, accountId) === x.date || hit.plan_date === x.date || (hit.date === x.date);
-      if (x.ref && la != null && Math.abs(la - Math.abs(x.amount)) < 0.0005 && (sameDay || Math.abs(dnum(txDay(hit, accountId)) - dnum(x.date)) <= 3)) dup = 'dup';   /* already imported, unchanged */
-      else if (x.ref) { dup = 'maybe'; x.maybe = hit; x.conflict = true; x.why = `this bank id was imported before as ${money(la, acur)} on ${fmtDate(txDay(hit, accountId))}; the file now says ${money(Math.abs(x.amount), acur)} on ${fmtDate(x.date)}. The same (use the file's version), or both real?`; }
-      else { dup = 'maybe'; x.maybe = hit; x.fp = true; x.why = 'a line with the same date, amount and name came in before from a file without bank ids: the same line again, or a second real one?'; } }
-    inFile.add(iid);
+      /* 2.4: compared WITH its sign: -100 and +100 under the same bank id are not the same line */
+      const ls = legSigned(hit), near = Math.abs(dnum(txDay(hit, accountId)) - dnum(x.date)) <= 3 || hit.plan_date === x.date;
+      if (x.ref && ls != null && Math.abs(ls - x.amount) < 0.0005 && near) dup = 'dup';   /* already imported, unchanged */
+      else if (x.ref) { dup = 'maybe'; x.maybe = hit; x.conflict = true; x.signFlip = ls != null && Math.sign(ls) !== Math.sign(x.amount);
+        x.why = `this bank id was imported before as ${ls == null ? '?' : (ls < 0 ? '−' : '+') + money(Math.abs(ls), acur)} on ${fmtDate(txDay(hit, accountId))}; the file now says ${(x.amount < 0 ? '−' : '+') + money(Math.abs(x.amount), acur)} on ${fmtDate(x.date)}${x.signFlip ? ' (the other way round)' : ''}. The same (use the file's version), or both real?`; }
+      else if (ls != null && Math.abs(ls - x.amount) < 0.0005) { dup = 'maybe'; x.maybe = hit; x.fp = true; x.why = 'a line with the same date, amount and name came in before from a file without bank ids: the same line again, or a second real one?'; } }
+    if (!inFile.has(iid)) inFile.set(iid, x);
     if (lastOwn && x.date <= lastOwn) x.older = true;
     if (!dup && x.amount) {   /* 1.62: the expected rent (1.64: or cost, or the other owner's share) this line confirms (amount within 2%, within 20 days) */
       const xk = x.amount > 0 ? 'in' : 'out', xa = Math.abs(x.amount);
@@ -4630,12 +4658,12 @@ function commitImport(parsed, id, prep) {
   const a = prep.account, now = Date.now(), dates = parsed.txs.map(x => x.date).sort(); let n = 0, newCash = null;
   /* 2.2/2.3: every row this import adds, changes or removes is written down, with its stable id (uid) and how it looked right
      after the import, so "Undo" can put back exactly what was there, and leaves alone anything changed since. */
-  const LOG = { ins: [], upd: {}, del: [], bal: [] }, run0 = run, lines = [];
+  const LOG = { ins: [], upd: {}, del: [], bal: [], grp: {} }, run0 = run, lines = []; let curGrp = null;   /* 2.4: changes that belong together (a joined transfer) are undone together or not at all */
   const runL = (sql, params) => { const m = /^\s*(UPDATE|DELETE FROM) transactions SET?[\s\S]*WHERE id=\?/i.exec(sql) || /^\s*DELETE FROM transactions WHERE id=\?/i.exec(sql);
     if (m && params && params.length) { const tid = params[params.length - 1], old = q('SELECT * FROM transactions WHERE id=?', [tid])[0];
-      if (old) { if (/^\s*DELETE/i.test(sql)) { if (!LOG.ins.includes(tid)) LOG.del.push(old); } else if (!(tid in LOG.upd) && !LOG.ins.includes(tid)) LOG.upd[tid] = old; } }
+      if (old) { if (/^\s*DELETE/i.test(sql)) { if (!LOG.ins.includes(tid)) { LOG.del.push(old); if (curGrp) LOG.grp['d' + old.uid] = curGrp; } } else if (!(tid in LOG.upd) && !LOG.ins.includes(tid)) { LOG.upd[tid] = old; if (curGrp) LOG.grp['u' + old.uid] = curGrp; } } }
     const r = run0(sql, params);
-    if (/^\s*INSERT INTO transactions/i.test(sql)) LOG.ins.push(q('SELECT last_insert_rowid() id')[0].id);
+    if (/^\s*INSERT INTO transactions/i.test(sql)) { const nid = q('SELECT last_insert_rowid() id')[0].id; LOG.ins.push(nid); if (curGrp) LOG.grp['i' + nid] = curGrp; }
     if (/^\s*INSERT INTO account_balances/i.test(sql)) LOG.bal.push(q('SELECT last_insert_rowid() id')[0].id);
     return r; };
   /* 2.3: a bank line confirms one leg: that leg takes the bank's day (your typed day is kept in plan_date) and, when you said
@@ -4644,12 +4672,16 @@ function commitImport(parsed, id, prep) {
     if (t.kind === 'transfer' && t.to_account_id === id && t.account_id !== id) {
       const cur0 = t.to_amount > 0 ? t.to_amount : null;
       runL('UPDATE transactions SET import_id2=?, to_date=?, to_amount=?, to_est=NULL WHERE id=?', [r.iid, r.date !== t.date ? r.date : null, takeAmount || cur0 == null || Math.abs(cur0 - abs) >= 0.0005 ? abs : cur0, t.id]); return; }
-    const notes = []; if (takeAmount && Math.abs(t.amount - abs) >= 0.0005) notes.push('amount from the bank (you had ' + money(t.amount, C) + ')');
-    runL(`UPDATE transactions SET ${t.import_id ? '' : 'import_id=?, '}bank_ok=2, date=?, plan_date=?, amount=?, note=? WHERE id=?`,
-      (t.import_id ? [] : [r.iid]).concat([r.date, r.date !== t.date ? (t.plan_date || t.date) : t.plan_date, takeAmount ? abs : t.amount, notes.length ? ((t.note ? t.note + ' · ' : '') + notes.join(' · ')).slice(0, 200) : t.note, t.id])); };
+    const notes = [], kind = t.kind === 'transfer' ? t.kind : takeAmount ? (r.amount < 0 ? 'out' : 'in') : t.kind;   /* 2.4: the bank's direction too */
+    if (takeAmount && Math.abs(t.amount - abs) >= 0.0005) notes.push('amount from the bank (you had ' + money(t.amount, C) + ')');
+    if (kind !== t.kind) notes.push('direction from the bank (you had ' + (t.kind === 'in' ? 'money in' : 'money out') + ')');
+    /* the bank id is always kept: in import_id, or beside an MMEX / expected-entry id in import_id2 */
+    const idCol = !t.import_id ? 'import_id' : (t.kind !== 'transfer' && !t.import_id2 ? 'import_id2' : null);
+    runL(`UPDATE transactions SET ${idCol ? idCol + '=?, ' : ''}bank_ok=2, kind=?, date=?, plan_date=?, amount=?, note=? WHERE id=?`,
+      (idCol ? [r.iidUsed || r.iid] : []).concat([kind, r.date, r.date !== t.date ? (t.plan_date || t.date) : t.plan_date, takeAmount ? abs : t.amount, notes.length ? ((t.note ? t.note + ' · ' : '') + notes.join(' · ')).slice(0, 200) : t.note, t.id])); };
   if (!+getSetting('sim_since', '0')) setSetting('sim_since', String(now));   /* 1.35: then ask about look-alike payee names */
   for (const r of prep.rows) {
-    const rawLine = { date: r.date, amount: r.amount, payee: r.payee0 || r.payee, memo: r.memo || '', ref: r.ref || null, num: r.num || null }; let status = '', tid = null;
+    const rawLine = { date: r.date, amount: r.amount, payee: r.payee0 || r.payee, memo: r.memo || '', ref: r.ref || null, num: r.num || null, text: r.line || null, row: r.row != null ? r.row : null, file: parsed.digest || null, format: parsed.format || null }; let status = '', tid = null;
     if (r.dup === 'match' && r.rentExp) {   /* 1.62: the expected rent arrived: it becomes the real one, with the bank's date and amount */
       const t = q('SELECT note FROM transactions WHERE id=?', [r.matchId])[0] || {};
       runL('UPDATE transactions SET nobal=NULL, bank_ok=2, import_id2=?, date=?, amount=?, note=? WHERE id=?', [r.iid, r.date, Math.abs(r.amount), String(t.note || '').replace(/^Expected:? ?/, '').replace(/^\w/, ch => ch.toUpperCase()), r.matchId]);
@@ -4657,20 +4689,31 @@ function commitImport(parsed, id, prep) {
     if (r.dup === 'match') {   /* your own entry, now confirmed by the bank */
       const t = q('SELECT * FROM transactions WHERE id=?', [r.matchId])[0]; if (t) confirmLeg(t, r, false);
       lines.push([rawLine, 'confirmed yours', r.matchId, r.iid]); continue; }
+    if (r.dup === 'maybe' && r.same === true && r.inFileConflict) { lines.push([rawLine, 'one line (you said): the other line with this bank id was used', null, r.iid]); continue; }
+    if (r.dup === 'maybe' && r.same === true && r.maybe && r.signFlip && r.maybe.kind === 'transfer') r.same = false;   /* a transfer cannot turn the other way: kept as its own line */
     if (r.dup === 'maybe' && r.same === true && r.maybe) {   /* only when YOU said it is the same */
       const t = q('SELECT * FROM transactions WHERE id=?', [r.maybe.id])[0];
       if (t && !r.fp) confirmLeg(t, r, true);   /* yours, or a bank line whose bank now gives another version: the file's version */
       lines.push([rawLine, r.fp ? 'same as before (no bank id)' : r.conflict ? 'new version of a bank line' : 'same as yours', r.maybe.id, r.iid]); continue; }
     if (r.dup && r.dup !== 'maybe') { lines.push([rawLine, 'already imported', null, r.iid]); continue; }
     /* a possible duplicate you did not call "the same" is kept: a bank line is never dropped without your say */
-    const iid = r.dup === 'maybe' && (r.conflict || r.fp) ? r.iid + '~' + now : r.iid;
+    /* 2.4: a second real line gets the next free occurrence of the same id (stable: the same file later finds both), and the choice is recorded */
+    const taken = k => q('SELECT 1 FROM transactions WHERE (account_id=? OR to_account_id=?) AND (import_id=? OR import_id2=?)', [id, id, k, k]).length || prep.rows.some(o => o !== r && o.iidUsed === k);
+    let iid = r.iid;
+    if (r.dup === 'maybe' && r.fp) { const m = /^(.*\|)(\d+)$/.exec(r.iid); let k = m ? +m[2] : 1; while (taken(m ? m[1] + k : r.iid + '|' + k)) k++; iid = m ? m[1] + k : r.iid + '|' + k; }
+    else if (r.dup === 'maybe' && r.conflict) { let k = 2; while (taken(r.iid + '~' + k)) k++; iid = r.iid + '~' + k; }
+    r.iidUsed = iid;
     let from = id, to = null;
     if (r.transferTo) {
       const dest = r.transferTo;
+      const dc = dest && dest !== 'new' ? (q('SELECT currency FROM accounts WHERE id=?', [dest])[0] || {}).currency || home() : null;
       if (!dest || dest === 'new') { r.kind = r.amount < 0 ? 'out' : 'in'; r.transferTo = null; }   /* 1.15: never makes a cash account by itself */
+      else if (dc !== ((a && a.currency) || home())) {   /* 2.4: another currency: only THIS side is known (the bank's line, its real amount); the other side is linked when it shows up */
+        r.kind = r.amount < 0 ? 'out' : 'in'; r.cat = transferCat(); r.memo = ((r.memo ? r.memo + ' · ' : '') + `transfer ${r.amount < 0 ? 'to' : 'from'} ${(q('SELECT name FROM accounts WHERE id=?', [dest])[0] || {}).name || 'another account'}: the other side is not linked yet`).slice(0, 200); r.transferTo = null; }
       else if (r.amount < 0) { from = id; to = dest; } else { from = dest; to = id; }
     }
     if (r.pair && r.linkPair) {   /* 1.19: one transfer instead of two entries */
+      curGrp = 'g' + r.iid;
       const note = [r.payee, r.pair.payee].filter(Boolean).filter((v, k, arr) => arr.indexOf(v) === k).join(' · ').slice(0, 200);
       /* each side keeps its own day and its own bank evidence (to_date, import_id2); the joined entry is kept as it was (tx_sources) */
       if (r.amount < 0) {
@@ -4681,7 +4724,7 @@ function commitImport(parsed, id, prep) {
         if (pr) run0('INSERT INTO tx_sources(tx_uid,raw,why,created) VALUES((SELECT uid FROM transactions WHERE id=?),?,?,?)', [tid, JSON.stringify(pr), 'joined into a transfer by a bank import', now]);
         runL('DELETE FROM transactions WHERE id=?', [r.pair.id]);
       } else { runL("UPDATE transactions SET kind='transfer', to_account_id=?, to_date=?, to_amount=?, category_id=NULL, note=?, import_id2=? WHERE id=?", [id, r.date !== r.pair.date ? r.date : null, Math.abs(r.pair.amount - Math.abs(r.amount)) >= 0.0005 ? Math.abs(r.amount) : null, note, iid, r.pair.id]); tid = r.pair.id; }
-      lines.push([rawLine, 'transfer joined', tid, iid]); n++; continue;
+      curGrp = null; lines.push([rawLine, 'transfer joined', tid, iid]); n++; continue;
     }
     const toSide = to === id;   /* money came in from a remembered account: the bank line belongs to the receiving side */
     runL('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,import_id,import_id2,bank_ok) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -4691,8 +4734,8 @@ function commitImport(parsed, id, prep) {
   if (newCash) toastLater = 'A "Cash in hand" account was made for your ATM withdrawals.';
   /* 2.3: the file's OPENING balance starts a new account (or one with nothing before the file): never a guessed 0. If the account
      already has a starting balance or older entries, it is not used (no double counting). */
-  if (parsed.opening != null && dates.length) {
-    const first = dates[0], od = parsed.openDate && parsed.openDate < first ? parsed.openDate : dstr(dnum(first) - 1);
+  if (parsed.opening != null && (dates.length || parsed.openDate)) {   /* 2.4: also a file with only balances */
+    const first = dates[0] || dstr(dnum(parsed.openDate) + 1), od = parsed.openDate && parsed.openDate < first ? parsed.openDate : dstr(dnum(first) - 1);
     const older = q('SELECT COUNT(*) n FROM transactions WHERE (account_id=? OR to_account_id=?) AND date<? AND created<>?', [id, id, first, now])[0].n;
     const start = q('SELECT COUNT(*) n FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) AND date<=?', [id, first])[0].n;
     if (!older && !start) runL('INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(?,?,?,?,?)', [id, od, a.type === 'credit' ? -parsed.opening : parsed.opening, 'Opening balance (from the bank file)', now - 1]);
@@ -4701,12 +4744,16 @@ function commitImport(parsed, id, prep) {
     /* signed as the bank gives it (minus = owed on a card): a card's check holds what is owed, so a card in credit (+) is kept as credit */
     const bd = parsed.balDate || dates[dates.length - 1] || today(), bv = a.type === 'credit' ? (parsed.balance ? -parsed.balance : 0) : parsed.balance;
     if (!q('SELECT id FROM account_balances WHERE account_id=? AND date=? AND ABS(balance-?)<0.0005', [id, bd, bv]).length)
-      runL('INSERT INTO account_balances(account_id,date,balance,note,created,compare) VALUES(?,?,?,?,?,1)', [id, bd, bv, 'From the bank file', now + 1]);   /* compared only, never resets your balance */
+      runL('INSERT INTO account_balances(account_id,date,balance,note,created,compare,cov_from) VALUES(?,?,?,?,?,1,?)', [id, bd, bv, 'From the bank file', now + 1, dates[0] || parsed.openDate || bd]);   /* compared only, never resets your balance */
   }
   for (const rj of parsed.rejected || []) lines.push([rj, 'could not be read: ' + (rj.why || ''), null, null]);
   const snapRow = i => q('SELECT * FROM transactions WHERE id=?', [i])[0] || null;
-  const ins = LOG.ins.map(i => ({ id: i, after: snapRow(i) })).filter(x => x.after), upd = Object.values(LOG.upd).map(o => ({ before: o, after: snapRow(o.id) }));
-  run0('INSERT INTO import_batches(created,account_id,file,n,a,b,changes,gen) VALUES(?,?,?,?,?,?,?,?)', [now, id, parsed.format || '', n, dates[0] || null, dates[dates.length - 1] || null, JSON.stringify({ v: 3, ins, upd, del: LOG.del, bal: LOG.bal }), getSetting('dbgen', '')]);
+  const ins = LOG.ins.map(i => ({ id: i, after: snapRow(i) })).filter(x => x.after).map(x => Object.assign(x, { g: LOG.grp['i' + x.id] || null }));
+  const upd = Object.values(LOG.upd).map(o => ({ before: o, after: snapRow(o.id), g: LOG.grp['u' + o.uid] || null }));
+  const del = LOG.del.map(o => Object.assign({}, o, { __g: LOG.grp['d' + o.uid] || null }));
+  const bal = LOG.bal.map(i => q('SELECT * FROM account_balances WHERE id=?', [i])[0]).filter(Boolean);   /* 2.4: balance checks by uid, with how they looked */
+  const accts = [...new Set([id].concat(ins.map(x => x.after.to_account_id), ins.map(x => x.after.account_id), upd.map(x => x.before.account_id), upd.map(x => x.before.to_account_id), del.map(o => o.account_id), del.map(o => o.to_account_id)).filter(Boolean))];
+  run0('INSERT INTO import_batches(created,account_id,file,n,a,b,changes,gen) VALUES(?,?,?,?,?,?,?,?)', [now, id, parsed.format || '', n, dates[0] || null, dates[dates.length - 1] || null, JSON.stringify({ v: 4, ins, upd, del, bal, accts, digest: parsed.digest || null }), getSetting('dbgen', '')]);
   const bid = q('SELECT last_insert_rowid() id')[0].id;
   for (const [raw, st, txid, iid] of lines) run0('INSERT INTO bank_lines(batch_id,account_id,iid,raw,status,tx_uid,created) VALUES(?,?,?,?,?,(SELECT uid FROM transactions WHERE id=?),?)', [bid, id, iid, JSON.stringify(raw), st, txid, now]);
   return n;
@@ -4800,11 +4847,12 @@ async function bankImport(accountId) {
   let parsed;
   if (/camt\.05[234]|<BkToCstmrStmt|<BkToCstmrAcctRpt/i.test(t)) { let parts; try { parts = parseCamt(t); } catch (e) { return bad('Could not read this CAMT file: ' + e.message); }   /* 1.60: CAMT.053 */
     parts = parts.filter(p => p.txs.length || p.balance != null); if (!parts.length) return toast('No transactions found in this file.'); if (parts.length > 1) return multiReview(parts); parsed = parts[0]; }
-  else if (/^:20:/m.test(t) && /^:61:/m.test(t)) { const parts = parseMt940(t); if (!parts.length) return toast('No transactions found in this file.'); if (parts.length > 1) return multiReview(parts); parsed = parts[0]; }   /* 1.60: MT940 */
+  else if (/^:20:/m.test(t) && /^:6[012]/m.test(t)) { const parts = parseMt940(t); if (!parts.length) return toast('No transactions found in this file.'); if (parts.length > 1) return multiReview(parts); parsed = parts[0]; }   /* 1.60: MT940 */
   else if (/<OFX>|OFXHEADER/i.test(t)) { const parts = parseOfxAll(t).filter(p => p.txs.length || p.balance != null); if (parts.length > 1) return multiReview(parts); parsed = parts[0] || parseOfx(t); }
   else if (/^\s*!Type:/i.test(t)) parsed = parseQif(t);
   else { const rows = csvRows(t); if (rows.length < 1) return toast('This file has no transactions in it.'); return csvMapForm(rows, accountId); }
-  if (!parsed.txs.length) return toast('No transactions found in this file.');
+  if (!parsed.txs.length && parsed.balance == null && parsed.opening == null && !(parsed.rejected || []).length) return toast('No transactions found in this file.');   /* 2.4: a file with only a balance is fine */
+  try { const d = await crypto.subtle.digest('SHA-256', bytes); parsed.digest = [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, '0')).join(''); } catch (e) {}   /* 2.4: the file's own fingerprint, kept with the import */
   importReview(parsed, accountId);
 }
 function csvMapForm(rows, accountId, fmt) {
@@ -5230,7 +5278,7 @@ function corrCat() {
 /* every balance check after the first, with what your transactions say */
 function reconPeriods(a) { const k = '__rp' + a.id; return BALC[k] || (BALC[k] = reconPeriods0(a)); }
 /* 2.2: a check needing attention: a difference, or one that cannot be worked out */
-const pOff = p => !!p && (p.unknown || Math.abs(p.gap || 0) >= 0.0005);   /* 2.3: flagged while the WHOLE gap is open, not only when it is new */
+const pOff = p => !!p && (p.unknown || p.status === 'nostart' || Math.abs(p.gap || 0) >= 0.0005);   /* 2.4: "no starting balance" is flagged as not verified, never as agreeing */   /* 2.3: flagged while the WHOLE gap is open, not only when it is new */
 function reconPeriods0(a) {   /* 2.3: every balance check against what the app counts at the end of that day (or at its cut).
      gap  = the whole difference at that check (what is still open);
      diff = only what is NEW since the check before (so sums by month or year never count one gap twice, whether the
@@ -5238,7 +5286,7 @@ function reconPeriods0(a) {   /* 2.3: every balance check against what the app c
      status: 'unknown' (cannot be worked out), 'nostart' (no starting balance before it: checked against the sum of all
             transactions only), 'mismatch', 'ok'. Unknown and nostart are never "verified". */
   const bs = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare<2) ORDER BY date, id', [a.id]), out = [], cur = a.currency || home(), sc = minorOf(cur), mn = v => Math.round((+v || 0) * sc);
-  const all = q('SELECT id, date, to_date, created, kind, amount, to_amount, account_id, to_account_id, category_id, nobal FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id])
+  const all = q('SELECT id, date, to_date, created, kind, amount, to_amount, to_est, account_id, to_account_id, category_id, nobal, bank_ok, import_id, import_id2, payee FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id])
     .map(t => [ckKey(txDay(t, a.id), t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1].id - y[1].id);
   const sg = b => a.type === 'credit' ? -b : b, cc = (cats().rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id;
   const rows = bs.map(r => ({ r, key: chkKey(r) })).sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : x.r.id - y.r.id);
@@ -5248,9 +5296,15 @@ function reconPeriods0(a) {   /* 2.3: every balance check against what the app c
     while (j < all.length && all[j][0] <= base.key) j++;
     const txs = []; let jj = j, e = 0, fix = 0, unk = false;
     while (jj < all.length && all[jj][0] <= key) { const t = all[jj][1]; txs.push(t); const v = txEffect(t, a.id, cur); if (v == null) unk = true; else { e += mn(v); if (cc && t.category_id === cc) fix += mn(v); } jj++; }
-    const exp = base.c + e, gap = unk ? null : mn(sg(r.balance)) - exp, diff = gap == null ? null : gap - lastGap;
+    /* 2.4: a bank balance is compared with what the bank has CLEARED: your entries the bank has not shown yet (no bank line for
+       them, dated inside what the file covered) are "not in the bank yet" and listed, not counted as a difference */
+    const pending = []; let pe = 0;
+    if (r.compare) { const conf = t => { const inLeg = t.kind === 'transfer' && t.to_account_id === a.id && t.account_id !== a.id; return inLeg ? /^(ref|f|h):/.test(t.import_id2 || '') : (t.bank_ok === 2 || /^(ref|f|h):/.test(t.import_id || '') || /^(ref|f|h):/.test(t.import_id2 || '')); };
+      const confD = txs.filter(t => conf(t) && !t.nobal).map(t => txDay(t, a.id)).sort()[0], from = r.cov_from || confD;
+      if (from) for (const t of txs) { if (t.nobal || conf(t) || (cc && t.category_id === cc) || txDay(t, a.id) < from) continue; const v = txEffect(t, a.id, cur); if (v == null) continue; pending.push(t); pe += mn(v); } }
+    const exp = base.c + e - pe, gap = unk ? null : mn(sg(r.balance)) - exp, diff = gap == null ? null : gap - lastGap;
     const status = unk ? 'unknown' : Math.abs(gap) > 0 ? 'mismatch' : !base.row ? 'nostart' : 'ok';
-    out.push({ check: r, prev: base.row, compare: !!r.compare, noStart: !base.row, unknown: unk, status, bank: sg(r.balance), expected: unk ? null : exp / sc, gap: gap == null ? null : gap / sc, diff: diff == null ? null : diff / sc, fix: fix / sc, n: txs.length, txs, ym: r.date.slice(0, 7) });
+    out.push({ check: r, prev: base.row, compare: !!r.compare, noStart: !base.row, unknown: unk, status, bank: sg(r.balance), expected: unk ? null : exp / sc, book: unk ? null : (exp + pe) / sc, pending, pendingNet: pe / sc, gap: gap == null ? null : gap / sc, diff: diff == null ? null : diff / sc, fix: fix / sc, n: txs.length, txs, ym: r.date.slice(0, 7) });
     if (gap != null) lastGap = gap;
     if (!r.compare) { base = { row: r, key, c: mn(sg(r.balance)) }; j = jj; lastGap = 0; }
   }
@@ -5289,7 +5343,7 @@ function findTransfers0(since) {
 function linkTransfer(o, i) {   /* the money-out entry becomes the transfer; the money-in entry is folded into it (2.3: and kept as it was, in tx_sources) */
   try { const raw = q('SELECT * FROM transactions WHERE id=?', [i.id])[0]; if (raw) run('INSERT INTO tx_sources(tx_uid,raw,why,created) VALUES((SELECT uid FROM transactions WHERE id=?),?,?,?)', [o.id, JSON.stringify(raw), 'joined into a transfer', Date.now()]); } catch (e) {}
   const note = [o.note, o.payee && o.payee !== i.payee ? o.payee : '', i.payee].filter(Boolean).filter((v, k, arr) => arr.indexOf(v) === k).join(' · ').slice(0, 200);
-  run("UPDATE transactions SET kind='transfer', to_account_id=?, to_date=?, to_amount=?, category_id=NULL, note=?, import_id2=COALESCE(import_id2, ?) WHERE id=?", [i.account_id, i.date !== o.date ? i.date : null, Math.abs(i.amount - o.amount) >= 0.005 ? i.amount : null, note, i.import_id || null, o.id]);   /* 2.2: the money arrives on its own day */
+  run("UPDATE transactions SET kind='transfer', to_account_id=?, to_date=?, to_amount=?, category_id=NULL, note=?, import_id2=COALESCE(import_id2, ?) WHERE id=?", [i.account_id, i.date !== o.date ? i.date : null, Math.abs(i.amount - o.amount) >= 0.0005 ? i.amount : null, note, i.import_id || null, o.id]);   /* 2.2: the money arrives on its own day */
   run('DELETE FROM transactions WHERE id=?', [i.id]);
 }
 let xferTimer = null;
@@ -5377,7 +5431,7 @@ function settingsNav() {
 /* 1.20: an error you cannot trace: recorded as a balance correction (not spending, not income), so the balance matches the bank */
 function addCorrection(id, date, diff, note, created) {
   run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,created,bank_ok) VALUES(?,?,?,?,?,?,?,?,1)',
-    [id, date, diff > 0 ? 'in' : 'out', +Math.abs(diff).toFixed(2), corrCat(), 'Balance correction', note, created]);
+    [id, date, diff > 0 ? 'in' : 'out', roundCur(Math.abs(diff), (q('SELECT currency FROM accounts WHERE id=?', [id])[0] || {}).currency || home()), corrCat(), 'Balance correction', note, created]);   /* 2.4: at the currency's own precision (0.003 stays 0.003) */
 }
 function errorForm(id) {
   const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return; const c = a.currency || home(), cr = a.type === 'credit';
@@ -5395,7 +5449,7 @@ function errorForm(id) {
 /* 2.0: corrections one at a time, earliest first, working it out again after each: a missing payment seen by
    several bank comparisons is corrected once, not once per comparison. */
 function fixPeriods(a) { const c = a.currency || home(); let n = 0;
-  for (let k = 0; k < 2000; k++) { BALC = {}; const p = reconPeriods(a).find(x => !x.unknown && Math.abs(x.diff || 0) >= 0.5 / minorOf(c)); if (!p) break;
+  for (let k = 0; k < 2000; k++) { BALC = {}; const p = reconPeriods(a).find(x => !x.unknown && Math.abs(x.diff || 0) >= 0.5 / minorOf(c)); if (!p || roundCur(Math.abs(p.diff), c) === 0) break;   /* 2.4: never a loop of zero corrections */
     addCorrection(a.id, p.check.date, p.diff, `Reconcile: the ${a.type === 'cash' ? 'count' : 'bank'} showed ${money(Math.abs(p.bank), c)} on ${fmtDate(p.check.date)}`, (p.check.created || 0) - 1); n++; }
   BALC = {}; return n; }
 /* what today's balances would become, worked out and then taken back */
@@ -5442,30 +5496,39 @@ function bankGaps(ids) {
     const p = reconPeriods(a).find(x => x.check.id === last.id);
     const appC = p ? p.expected : (balanceFn(a)(last.date));
     const bankV = a.type === 'credit' ? -last.balance : last.balance;
-    if (appC == null || Math.abs(bankV - appC) >= 0.005) out.push({ a, chk: last, bank: bankV, app: appC, diff: appC == null ? null : bankV - appC }); }
+    if (appC == null || Math.abs(bankV - appC) >= 0.5 / minorOf(a.currency || home())) out.push({ a, chk: last, bank: bankV, app: appC, diff: appC == null ? null : bankV - appC, pend: p ? p.pending : [], pendNet: p ? p.pendingNet : 0 }); }
   return out;
 }
 function bankBalanceAsk(ids) {
   const G = bankGaps(ids); if (!G.length) return toast('Balances agree with the bank ✓');
   openSheet(`<h2>The bank's balance is different</h2><p class="sub" style="margin-top:0">Your bank file gives the balance on its date. Your transactions add up to something else. Choose for each account:</p>
     ${G.map((g, i) => { const c = g.a.currency || home(); return `<div class="card" style="margin:0 0 10px;padding:10px"><b>${esc(g.a.name)}</b> <span class="sub">on ${fmtDate(g.chk.date)}</span>
-      <table class="artab"><tbody><tr><td>The bank says</td><td class="n"><b>${money(g.bank, c)}</b></td></tr><tr><td>Your transactions add up to</td><td class="n">${g.app == null ? '—' : money(g.app, c)}</td></tr>${g.diff != null ? `<tr><td>Difference</td><td class="n ${g.diff < 0 ? 'down' : 'up'}">${g.diff > 0 ? '+' : '−'}${money(Math.abs(g.diff), c)}</td></tr>` : ''}</tbody></table>
-      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>Use the bank's balance</b> (recommended)<small style="display:block">Your balance becomes the bank's from ${fmtDate(g.chk.date)} on. The difference stays listed under Reconcile, to find later or to record as an error.</small></span></label>
+      <table class="artab"><tbody><tr><td>The bank says</td><td class="n"><b>${money(g.bank, c)}</b></td></tr><tr><td>Your transactions the bank has${g.pend && g.pend.length ? '' : ' (all of them)'}</td><td class="n">${g.app == null ? '—' : money(g.app, c)}</td></tr>${g.pend && g.pend.length ? `<tr><td class="sub">Not in the bank yet (${g.pend.length}): kept on top</td><td class="n sub">${money(g.pendNet, c)}</td></tr>` : ''}${g.diff != null ? `<tr><td>Difference</td><td class="n ${g.diff < 0 ? 'down' : 'up'}">${g.diff > 0 ? '+' : '−'}${money(Math.abs(g.diff), c)}</td></tr>` : ''}</tbody></table>
+      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>Use the bank's balance</b> (recommended)<small style="display:block">Your balance becomes the bank's from ${fmtDate(g.chk.date)} on${g.pend && g.pend.length ? `, plus the ${g.pend.length} not in the bank yet` : ''}. The difference stays listed under Reconcile, to find later or to record as an error.</small></span></label>
       ${g.a.type === 'credit' ? `<label class="freqo nbo"><input type="radio" name="g${i}" value="flip"><span><b>The bank's number is the other way round</b><small style="display:block">Some card files show what you owe as a plus. Then your balance becomes ${money(-g.bank, c)} (${g.bank > 0 ? 'owed' : 'in credit'}).</small></span></label>` : ''}
       <label class="freqo nbo"><input type="radio" name="g${i}" value="keep"><span><b>Keep my count</b> for now<small style="display:block">Nothing changes; it stays in 🔔 To check until it is sorted out.</small></span></label></div>`; }).join('')}
     <div class="btns"><button class="btn" data-f="ok">Done</button></div>`, box => {
     box.onclick = e => { if (e.target.dataset.f !== 'ok') return; let n = 0;
       G.forEach((g, i) => { const v = (box.querySelector(`[name=g${i}]:checked`) || {}).value;
-        if (v === 'bank') { run('UPDATE account_balances SET compare=NULL WHERE id=?', [g.chk.id]); n++; }
-        else if (v === 'flip') { run('UPDATE account_balances SET compare=NULL, balance=-balance WHERE id=?', [g.chk.id]); n++; } });
+        if (v === 'bank') { bankToStart(g.chk.id); n++; }
+        else if (v === 'flip') { bankToStart(g.chk.id, true); n++; } });
       save(); closeSheet(); toast(n ? `${n} balance${n > 1 ? 's' : ''} now as the bank shows (Undo ↶ takes it back)` : 'Kept as it was'); render(); };
   });
 }
+/* 2.4: a bank balance becomes a starting point: your entries the bank has not shown yet stay counted on top of it
+   (book balance = the bank's cleared balance + what is not in the bank yet), so nothing you entered disappears */
+function bankToStart(bid, flip) {
+  const x = q('SELECT * FROM account_balances WHERE id=?', [bid])[0]; if (!x) return;
+  const a = q('SELECT * FROM accounts WHERE id=?', [x.account_id])[0], p = reconPeriods(a).find(y => y.check.id === bid);
+  const cr = a.type === 'credit', bank = (flip ? -1 : 1) * (cr ? -x.balance : x.balance), pend = p && p.pending.length ? p.pendingNet : 0, book = bank + pend;
+  run('UPDATE account_balances SET compare=NULL, balance=?, note=? WHERE id=?', [cr ? -book : book, pend ? `From the bank file: ${money(bank, a.currency || home())} + ${p.pending.length} not in the bank yet` : x.note, bid]);
+}
 async function chkMode(bid) {
   const x = q('SELECT * FROM account_balances WHERE id=?', [bid])[0]; if (!x) return; const to = x.compare ? null : 1;
-  const D = dryRun(() => run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]), [x.account_id]), ch = balChanges([x.account_id], D);
+  const D = dryRun(() => { if (to || x.note !== 'From the bank file') run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]); else bankToStart(bid); }, [x.account_id]), ch = balChanges([x.account_id], D);
   if (!await ask(`${to ? 'Compare only: your balance will no longer start again from this one.' : 'Starting point: your balance will start again from this one, from ' + fmtDate(x.date) + ' on.'} ${ch.length ? 'Today\'s balance: ' + ch.join('; ') + '.' : 'Today\'s balance stays as it is.'}`, to ? 'Compare only' : 'Make it a starting point')) return;
-  run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]); save(); toast('Done (Undo ↶ takes it back)'); render();
+  if (to || x.note !== 'From the bank file') run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]); else bankToStart(bid);
+  save(); toast('Done (Undo ↶ takes it back)'); render();
 }
 async function correctAll(id) {
   const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
@@ -5540,8 +5603,9 @@ function reconMonth(id, ym) {
   for (const t of all) for (const u of all) if (t.id < u.id && Math.abs(t.amount - u.amount) < 0.005 && t.kind === u.kind && Math.abs(dnum(t.date) - dnum(u.date)) <= 3) { dupIds.add(t.id); dupIds.add(u.id); }
   const blocks = ps.map((p, k) => `<div class="rblock"><div class="rrow"><span>${p.prev ? fmtDate(p.prev.date) : 'From your first transaction'} → ${fmtDate(p.check.date)}${p.compare ? ' · compared only' : ''}</span></div>
     <div class="rrow"><span>${a.type === 'cash' ? 'You counted' : cr ? 'Statement says you owe' : 'The bank says'}</span><b>${show(p.bank)}</b></div>
-    <div class="rrow"><span>Your transactions say</span><b>${p.unknown ? '— (a transfer between currencies has no amount received)' : show(p.expected)}</b></div>
-    <div class="rrow"><span>Difference</span><b class="${pOff(p) ? 'down' : 'up'}">${p.unknown ? 'not known yet' : p.gap ? sgn(p.gap) + (p.compare && Math.abs((p.gap || 0) - (p.diff || 0)) >= 0.005 ? ` (${sgn(p.diff)} new since the comparison before)` : '') : '✓ none'}</b></div>
+    <div class="rrow"><span>Your transactions say${p.pending && p.pending.length ? ' (what the bank has)' : ''}</span><b>${p.unknown ? '— (a transfer between currencies has no amount received)' : show(p.expected)}</b></div>
+    ${p.pending && p.pending.length ? `<div class="rrow"><span class="sub">Not in the bank yet: ${p.pending.length} (${p.pending.slice(0, 3).map(t => esc(t.payee || '') + ' ' + fmtDate(txDay(t, id))).join(', ')}${p.pending.length > 3 ? '…' : ''})</span><b class="sub">${show(p.pendingNet)}</b></div>` : ''}
+    <div class="rrow"><span>Difference</span><b class="${pOff(p) ? 'down' : 'up'}">${p.unknown ? 'not known yet' : p.status === 'nostart' ? 'matches, but not verified: there is no starting balance before it' : p.gap ? sgn(p.gap) + (p.compare && Math.abs((p.gap || 0) - (p.diff || 0)) >= 0.005 ? ` (${sgn(p.diff)} new since the comparison before)` : '') : '✓ none'}</b></div>
     ${!p.unknown && Math.abs(p.diff || 0) >= 0.005 ? `<div class="btns"><button class="btn" data-f="fix" data-k="${k}">Add a correction of ${sgn(p.diff)}</button></div>` : ''}</div>`).join('');
   const dups = all.filter(t => dupIds.has(t.id)), waits = all.filter(t => isWaiting(t, id) && !dupIds.has(t.id));
   openSheet(`<h2>${ymLabel(ym)} · ${esc(a.name)}</h2>${blocks}
@@ -5748,7 +5812,7 @@ function enhanceView() {
    The sync folder is any folder your devices share, for example with Syncthing: the app keeps one file there,
    "KJT Finance data.kjtf" (encrypted when you use a passcode), and merges the copies other devices write. */
 const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', 'other_assets', 'loans', 'investments', 'recurring', 'transactions',
-  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades'];
+  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades', 'bank_lines', 'tx_sources'];   /* 2.4: the bank lines and joined entries go to every device too */
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
 const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
@@ -5783,6 +5847,8 @@ function qd(dbx, sql, params) { const st = dbx.prepare(sql), out = []; try { if 
 const LINKS = { property: 'properties', metal: 'metal_holdings', asset: 'other_assets', loan: 'loans' };
 const low = v => String(v == null ? '' : v).trim().toLowerCase();
 const SYNC_SPEC = {
+  bank_lines: { fk: { account_id: 'accounts' }, nat: r => [r.account_id, r.iid, r.created, r.status] },
+  tx_sources: { nat: r => [r.tx_uid, r.created, r.why] },
   categories: { fk: { parent_id: 'categories' }, nat: r => [r.kind, low(r.name), r.parent_id || 0] },
   accounts: { nat: r => [low(r.name), r.type, r.currency] },
   properties: { nat: r => [low(r.name)] },
@@ -5829,6 +5895,7 @@ function mergeDb(rdb, firstTime) {
         let skip = false;
         for (const [c, ref] of Object.entries(spec.fk || {})) if (r[c] != null) { const m = (idmap[ref] || {})[r[c]]; r[c] = m == null ? null : m; }
         if (REQUIRED[t] && r[REQUIRED[t]] == null) skip = true;
+        if (t === 'transactions' && r.kind === 'transfer' && (r.to_account_id == null || r.to_account_id === r.account_id)) skip = true;   /* 2.4: never a transfer to nowhere (the database refuses it) */
         if (spec.link && r.link) { const [k, n] = String(r.link).split(':'); const m = LINKS[k] && (idmap[LINKS[k]] || {})[n]; r.link = m == null ? null : k + ':' + m; }
         if (skip) continue;
         let loc = byUid.get(r0.uid), adopt = null;
@@ -6165,7 +6232,7 @@ function parseCamt(t) {
         const name = pty ? (([...pty.getElementsByTagName('*')].find(e => e.localName === 'Nm') || {}).textContent || '').trim() : '';
         const ustr = scope ? [...scope.getElementsByTagName('*')].filter(e => e.localName === 'Ustrd').map(e => e.textContent.trim()).join(' ') : '';
         const info = ktext(n, 'AddtlNtryInf'), ref = (scope && ([...scope.getElementsByTagName('*')].find(e => e.localName === 'AcctSvcrRef' || e.localName === 'EndToEndId') || {}).textContent) || ktext(n, 'AcctSvcrRef') || ktext(n, 'NtryRef');
-        out.txs.push({ date, amount: Math.round(amt * sign * 100) / 100, payee: name || ustr || info || 'Bank entry', memo: [name ? ustr : '', info && info !== ustr ? info : ''].filter(Boolean).join(' · '), ref: ref && ref !== 'NOTPROVIDED' ? ref : null }); };
+        out.txs.push({ date, amount: Math.round(amt * sign * 1e6) / 1e6, payee: name || ustr || info || 'Bank entry', memo: [name ? ustr : '', info && info !== ustr ? info : ''].filter(Boolean).join(' · '), ref: ref && ref !== 'NOTPROVIDED' ? ref : null }); };
       const total = +ktext(n, 'Amt'), dsum = details.reduce((t0, x) => t0 + +((x.querySelector('*|Amt') || {}).textContent || 0), 0);
       if (details.length > 1 && Math.abs(dsum - total) < 0.005) { for (const x of details) { const a = +((x.querySelector('*|Amt') || {}).textContent || 0); one(a || 0, x); } }   /* 2.2: split only when the parts add up */
       else one(total, details[0] || n);
@@ -6177,17 +6244,20 @@ function parseCamt(t) {
 function parseMt940(t) {
   const parts = [], lines = t.replace(/\r/g, '').split('\n'), tags = []; let cur = null;
   for (const l of lines) { const m = /^:(\d{2}[A-Z]?):(.*)$/.exec(l); if (m) { cur = { tag: m[1], v: m[2] }; tags.push(cur); } else if (cur && l.trim() && !/^-}?$/.test(l.trim())) cur.v += '\n' + l; }
-  let out = null; const yy = y => (+y > 69 ? 1900 : 2000) + +y, amt = s => +String(s).replace(',', '.');
+  let out = null; const yy = y => (+y > 69 ? 1900 : 2000) + +y, amt = s => +String(s).replace(',', '.'), dOk = (y, m, d) => toIso(`${yy(y)}-${m}-${d}`, false);   /* 2.4: real days only, every decimal kept */
   for (const x of tags) {
     if (x.tag === '20' || (x.tag === '25' && !out)) { if (x.tag === '20') { out = { format: 'MT940', credit: false, txs: [] }; parts.push(out); } else { out = { format: 'MT940', credit: false, txs: [] }; parts.push(out); } }
     if (!out) continue;
     if (x.tag === '25') out.acctId = x.v.trim();
     else if (/^6[02][FM]$/.test(x.tag)) { const m = /^([CD])(\d{2})(\d{2})(\d{2})([A-Z]{3})([\d,\.]+)/.exec(x.v.trim()); if (!m) continue; out.currency = m[5];
       const v = amt(m[6]) * (m[1] === 'D' ? -1 : 1);   /* 2.2: :62F: (final booked closing) is the balance; :62M: only without one; :64: (available) never; :60F: opening, to check the file */
-      if (x.tag === '62F' || (x.tag === '62M' && !out.final)) { out.balance = v; out.balDate = `${yy(m[2])}-${m[3]}-${m[4]}`; if (x.tag === '62F') out.final = true; }
-      else if (x.tag[1] === '0' && out.opening == null) { out.opening = v; out.openDate = `${yy(m[2])}-${m[3]}-${m[4]}`; } }
+      const dd = dOk(m[2], m[3], m[4]); if (!dd) { (out.rejected = out.rejected || []).push({ date: m[2] + m[3] + m[4], amount: m[6], payee: ':' + x.tag + ':', why: 'balance date not valid' }); continue; }
+      if (x.tag === '62F' || (x.tag === '62M' && !out.final)) { out.balance = v; out.balDate = dd; if (x.tag === '62F') out.final = true; }
+      else if (x.tag[1] === '0' && out.opening == null) { out.opening = v; out.openDate = dd; } }
     else if (x.tag === '61') { const m = /^(\d{2})(\d{2})(\d{2})(\d{4})?(R?[CD])([A-Z])?([\d,]+)(.*)$/s.exec(x.v.replace(/\n/g, ' ').trim()); if (!m) continue;
-      const sign = m[5] === 'D' || m[5] === 'RC' ? -1 : 1; out.txs.push({ date: `${yy(m[1])}-${m[2]}-${m[3]}`, amount: Math.round(amt(m[7]) * sign * 100) / 100, payee: '', memo: '', ref: (m[8].split('//')[1] || '').trim().split(/\s/)[0] || null, raw: m[8] }); }
+      const sign = m[5] === 'D' || m[5] === 'RC' ? -1 : 1, dd = dOk(m[1], m[2], m[3]);
+      if (!dd) { (out.rejected = out.rejected || []).push({ date: m[1] + m[2] + m[3], amount: m[7], payee: m[8].trim().slice(0, 40), why: 'date not valid' }); out.txs.push({ bad: true }); continue; }
+      out.txs.push({ date: dd, amount: Math.round(amt(m[7]) * sign * 1e6) / 1e6, payee: '', memo: '', ref: (m[8].split('//')[1] || '').trim().split(/\s/)[0] || null, raw: m[8], line: ':61:' + x.v }); }
     else if (x.tag === '86' && out.txs.length) { const tx = out.txs[out.txs.length - 1], v = x.v.replace(/\n/g, '');
       if (/^\d{3}[?\/]/.test(v) || /\?\d{2}/.test(v)) { /* structured (German style): ?20-?29 purpose, ?32-?33 name */
         const f = {}; for (const m of v.matchAll(/\?(\d{2})([^?]*)/g)) (f[m[1]] = f[m[1]] || []).push(m[2]);
@@ -6196,14 +6266,14 @@ function parseMt940(t) {
       else if (/\/(NAME|REMI)\//.test(v)) { const g = k => (new RegExp('/' + k + '/([^/]*)').exec(v) || [])[1] || ''; tx.payee = g('NAME') || g('REMI'); tx.memo = g('NAME') ? g('REMI') : ''; }
       else { tx.payee = v.trim().slice(0, 120); } }
   }
-  for (const p of parts) { for (const tx of p.txs) { if (!tx.payee) tx.payee = (tx.raw || '').replace(/\/\/.*/, '').replace(/^N[A-Z]{3}/, '').trim() || 'Bank entry'; delete tx.raw; } delete p.final; stmtCheck(p); }
-  return parts.filter(p => p.txs.length || p.balance != null);
+  for (const p of parts) { p.txs = p.txs.filter(tx => !tx.bad); for (const tx of p.txs) { if (!tx.payee) tx.payee = (tx.raw || '').replace(/\/\/.*/, '').replace(/^N[A-Z]{3}/, '').trim() || 'Bank entry'; delete tx.raw; } delete p.final; stmtCheck(p); }
+  return parts.filter(p => p.txs.length || p.balance != null || (p.rejected || []).length || p.stmtGap != null);   /* 2.4: a file with unreadable lines is shown (with them), not dropped */
 }
 /* 2.2: opening + every line = closing? If not, the file is incomplete or read wrongly: its closing balance is not used, and you are told */
 function stmtCheck(p) {
   if (p.opening == null || p.balance == null) return;
-  const sum = Math.round((p.opening + p.txs.reduce((t0, x) => t0 + x.amount, 0)) * 100), cl = Math.round(p.balance * 100);
-  if (sum !== cl) { p.stmtGap = (cl - sum) / 100; p.balance = null; p.balDate = null; }
+  const sum = Math.round((p.opening + p.txs.reduce((t0, x) => t0 + x.amount, 0)) * 1000), cl = Math.round(p.balance * 1000);   /* 2.4: to the thousandth */
+  if (sum !== cl) { p.stmtGap = (cl - sum) / 1000; p.balance = null; p.balDate = null; }
 }
 
 /* ---- other programs to one ledger model, then to an MMEX-shaped database ---- */
@@ -6568,7 +6638,8 @@ async function undoImport(key) {
     const bt = q('SELECT * FROM import_batches WHERE id=?', [+key.slice(1)])[0]; if (!bt || bt.undone) return;
     if (bt.gen && bt.gen !== getSetting('dbgen', '')) return bad('This import belongs to another database (or to before "Start fresh"): it cannot be undone here.');
     const ch = Object.assign(JSON.parse(bt.changes || '{}'), { created: bt.created });
-    const D = dryRun(() => undoBatch(ch), [bt.account_id]), bc = balChanges([bt.account_id], D), r = D.r || { done: 0, kept: 0 };
+    const ids = (ch.accts && ch.accts.length ? ch.accts : [bt.account_id]).filter(i => q('SELECT 1 FROM accounts WHERE id=?', [i]).length);
+    const D = dryRun(() => undoBatch(ch), ids), bc = balChanges(ids, D), r = D.r || { done: 0, kept: 0 };
     if (!r.done && !(ch.bal || []).length) return toast('Nothing left to undo: everything from this import was changed since.');
     if (!await ask(`Undo this import: ${r.done} change${r.done === 1 ? '' : 's'} put back${r.kept ? `; ${r.kept} entr${r.kept === 1 ? 'y was' : 'ies were'} changed after the import and ${r.kept === 1 ? 'is' : 'are'} left as ${r.kept === 1 ? 'it is' : 'they are'}` : ''}; the bank balance it brought is removed. ${bc.length ? 'Today\'s balance: ' + bc.join('; ') + '.' : 'Today\'s balance stays as it is.'}`, 'Undo the import')) return;
     db.exec('BEGIN'); try { undoBatch(ch); run('UPDATE import_batches SET undone=1 WHERE id=?', [bt.id]); run("UPDATE bank_lines SET status='undone: ' || status WHERE batch_id=?", [bt.id]); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); return bad('Nothing was changed: ' + e.message); }
@@ -6582,16 +6653,23 @@ async function undoImport(key) {
 /* 2.3: undo, safely: a row is only removed or put back if it is still exactly as the import left it (same uid, nothing changed
    since); anything you changed afterwards, or that is not there any more, is left alone and counted as "kept". */
 function undoBatch(ch) {
-  const out = { done: 0, kept: 0 }, same = (x, y) => { if (!x || !y) return false; for (const k of Object.keys(y)) { if (k === 'mod') continue; if (String(x[k] ?? '') !== String(y[k] ?? '')) return false; } return true; };
-  const byUid = u => u ? q('SELECT * FROM transactions WHERE uid=?', [u])[0] : null;
-  if (ch.v !== 3) {   /* a batch from 2.2: no record of how rows looked after the import: only rows created by that import and untouched are removed */
+  const out = { done: 0, kept: 0 }, same = (x, y) => { if (!x || !y) return false; for (const k of Object.keys(y)) { if (k === 'mod' || k === '__g') continue; if (String(x[k] ?? '') !== String(y[k] ?? '')) return false; } return true; };
+  const byUid = u => u ? q('SELECT * FROM transactions WHERE uid=?', [u])[0] : null, balUid = u => u ? q('SELECT * FROM account_balances WHERE uid=?', [u])[0] : null;
+  if (ch.v !== 3 && ch.v !== 4) {   /* a batch from 2.2: no record of how rows looked after the import: only rows created by that import and untouched are removed */
     for (const i of ch.ins || []) { const t = q('SELECT * FROM transactions WHERE id=?', [i])[0]; if (t && t.created && (t.import_id || t.import_id2) && t.created === ch.created) { run('DELETE FROM transactions WHERE id=?', [i]); out.done++; } else out.kept++; }
-    out.kept += (ch.upd || []).length + (ch.del || []).length; for (const b of ch.bal || []) run('DELETE FROM account_balances WHERE id=?', [b]); return out; }
-  for (const x of ch.ins || []) { const cur = byUid(x.after.uid); if (cur && same(cur, x.after)) { run('DELETE FROM transactions WHERE id=?', [cur.id]); out.done++; } else out.kept++; }
-  for (const x of ch.upd || []) { const cur = byUid(x.after && x.after.uid); if (cur && same(cur, x.after)) { const o = x.before, cols = Object.keys(o).filter(k => k !== 'id' && k !== 'mod');
-      run(`UPDATE transactions SET ${cols.map(c => c + '=?').join(',')} WHERE id=?`, cols.map(c => o[c]).concat([cur.id])); out.done++; } else out.kept++; }
-  for (const o of ch.del || []) { if (byUid(o.uid)) { out.kept++; continue; } const cols = Object.keys(o).filter(k => k !== 'mod' && (k !== 'id' || !q('SELECT 1 FROM transactions WHERE id=?', [o.id]).length)); run(`INSERT INTO transactions(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, cols.map(c => o[c])); out.done++; }
-  for (const b of ch.bal || []) run('DELETE FROM account_balances WHERE id=?', [b]);
+    out.kept += (ch.upd || []).length + (ch.del || []).length;
+    for (const b of ch.bal || []) { const x = q('SELECT * FROM account_balances WHERE id=?', [b])[0]; if (x && x.created && Math.abs(x.created - (ch.created || 0)) <= 1 && x.note === 'From the bank file') run('DELETE FROM account_balances WHERE id=?', [b]); else out.kept++; }
+    return out; }
+  /* 2.4: a group (a joined transfer: the new transfer, the entry folded into it) is undone only if EVERY part is still as the import left it */
+  const okIns = x => { const c = byUid(x.after.uid); return c && same(c, x.after); }, okUpd = x => { const c = byUid(x.after && x.after.uid); return c && same(c, x.after); }, okDel = o => !byUid(o.uid);
+  const bad = new Set(); for (const x of ch.ins || []) if (x.g && !okIns(x)) bad.add(x.g); for (const x of ch.upd || []) if (x.g && !okUpd(x)) bad.add(x.g); for (const o of ch.del || []) if (o.__g && !okDel(o)) bad.add(o.__g);
+  for (const x of ch.ins || []) { if ((x.g && bad.has(x.g)) || !okIns(x)) { out.kept++; continue; } run('DELETE FROM transactions WHERE uid=?', [x.after.uid]); out.done++; }
+  for (const x of ch.upd || []) { if ((x.g && bad.has(x.g)) || !okUpd(x)) { out.kept++; continue; } const cur = byUid(x.after.uid), o = x.before, cols = Object.keys(o).filter(k => k !== 'id' && k !== 'mod');
+    run(`UPDATE transactions SET ${cols.map(c => c + '=?').join(',')} WHERE id=?`, cols.map(c => o[c]).concat([cur.id])); out.done++; }
+  for (const o0 of ch.del || []) { if ((o0.__g && bad.has(o0.__g)) || !okDel(o0)) { out.kept++; continue; } const o = Object.assign({}, o0); delete o.__g;
+    const cols = Object.keys(o).filter(k => k !== 'mod' && (k !== 'id' || !q('SELECT 1 FROM transactions WHERE id=?', [o.id]).length)); run(`INSERT INTO transactions(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, cols.map(c => o[c])); out.done++; }
+  for (const b of ch.bal || []) { if (typeof b !== 'object') { const x = q('SELECT * FROM account_balances WHERE id=?', [b])[0]; if (x && x.note === 'From the bank file' && x.created === (ch.created || 0) + 1) run('DELETE FROM account_balances WHERE id=?', [b]); else out.kept++; continue; }
+    const c = balUid(b.uid); if (c && same(c, b)) { run('DELETE FROM account_balances WHERE id=?', [c.id]); out.done++; } else out.kept++; }
   return out;
 }
 
@@ -6992,9 +7070,12 @@ function assetReport(only) {
 function checkItems() {
   if (BALC.__chk) return BALC.__chk; const H = home(), out = []; let later = []; try { later = JSON.parse(getSetting('chk_later', '[]')); } catch (e) {} const L = new Set(later);
   for (const a of q('SELECT * FROM accounts').filter(acctOpen)) { const ps0 = reconPeriods(a), ps = ps0.filter(pOff); if (!ps.length) continue; const tot = ps0.reduce((x, p) => x + (p.diff || 0), 0), c = a.currency || H;
-    out.push({ key: 'rec:' + a.id + ':' + ps[ps.length - 1].check.date, ico: '⚖️', title: `${esc(a.name)}: the balance does not match ${ps.length > 1 ? 'in ' + ps.length + ' periods' : 'on ' + fmtDate(ps[0].check.date)}`,
+    const mis = ps.filter(p => p.status === 'mismatch'), unv = ps.filter(p => p.status === 'nostart'), unk = ps.filter(p => p.status === 'unknown');
+    if (mis.length) out.push({ key: 'rec:' + a.id + ':' + mis[mis.length - 1].check.date, ico: '⚖️', title: `${esc(a.name)}: the balance does not match ${mis.length > 1 ? 'in ' + mis.length + ' periods' : 'on ' + fmtDate(mis[0].check.date)}`,
       sub: `${tot > 0 ? 'Missing money in' : 'Missing money out'}: ${money(Math.abs(tot), c)}. Perhaps a transaction is missing, doubled or has the wrong amount.`,
-      btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at it</button><button class="btn light small" data-act="chk-recon" data-id="${a.id}">Record as an error</button>` }); }
+      btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at it</button><button class="btn light small" data-act="chk-recon" data-id="${a.id}">Record as an error</button>` });
+    if (unv.length || unk.length) out.push({ key: 'unv:' + a.id + ':' + unv.length + ':' + unk.length, ico: '❔', title: `${esc(a.name)}: ${unv.length + unk.length} bank balance${unv.length + unk.length > 1 ? 's' : ''} not verified`,
+      sub: `${unv.length ? 'There is no starting balance before ' + (unv.length > 1 ? 'them' : 'it') + ': add the opening balance (a statement, or a bank file with one) so it can be checked. ' : ''}${unk.length ? 'A transfer between currencies has no amount received yet. ' : ''}`, btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at it</button>` }); }
   for (const a of q('SELECT * FROM accounts').filter(acctOpen)) {   /* 2.0: before 2.0, a bank file's balance reset yours: show where it moved it */
     const jumps = reconPeriods(a).filter(p => !p.compare && p.gap && p.check.note === 'From the bank file'); if (!jumps.length) continue;
     const c = a.currency || H, tot = jumps.reduce((x, p) => x + p.gap, 0);
@@ -7012,7 +7093,7 @@ function checkItems() {
     const AC = Object.fromEntries(q('SELECT id, currency, name FROM accounts').map(r => [r.id, r]));
     const fx = q("SELECT * FROM transactions WHERE kind='transfer' AND to_account_id IS NOT NULL AND (nobal IS NULL OR nobal=0) ORDER BY date DESC").filter(t => { const f = (AC[t.account_id] || {}).currency || H, to = (AC[t.to_account_id] || {}).currency || H; return f !== to && (!(t.to_amount > 0) || t.to_est); });
     if (fx.length) { const unk = fx.filter(t => !(t.to_amount > 0)).length;
-      out.push({ key: 'fxleg:' + fx.length + ':' + unk, ico: '💱', title: `${fx.length} transfer${fx.length > 1 ? 's' : ''} between currencies: what really arrived?`, sub: `${unk ? `${unk} with no amount received (the balance there shows — until it is entered). ` : ''}${fx.length - unk ? `${fx.length - unk} only estimated from a rate. ` : ''}Open each and type the amount from your statement; a bank file confirms it by itself.`,
+      out.push({ key: 'fxleg:' + fx.length + ':' + unk, ico: '💱', title: `${fx.length} transfer${fx.length > 1 ? 's' : ''} between currencies: what really arrived?`, sub: `${unk ? `${unk} with no amount received (the balance there shows — until it is entered). ` : ''}${fx.filter(t => t.to_amount > 0 && t.to_est === 1).length ? `${fx.filter(t => t.to_amount > 0 && t.to_est === 1).length} only estimated from a rate (shows — until confirmed). ` : ''}${fx.filter(t => t.to_amount > 0 && t.to_est === 2).length ? `${fx.filter(t => t.to_amount > 0 && t.to_est === 2).length} from before 2.3 that may be an estimate (still counted). ` : ''}Open each and type the amount from your statement; a bank file confirms it by itself.`,
         btns: fx.slice(0, 3).map(t => `<button class="btn light small" data-act="edit-tx" data-id="${t.id}">${fmtDate(t.date)} ${money(t.amount, (AC[t.account_id] || {}).currency || H)}</button>`).join('') + (fx.length - unk ? '<button class="btn light small" data-act="fxok">The estimates are right</button>' : '') }); } }
   { const badT = q("SELECT COUNT(*) n FROM transactions WHERE kind NOT IN ('in','out','transfer') OR amount IS NULL OR amount<0 OR account_id NOT IN (SELECT id FROM accounts) OR (kind='transfer' AND (to_account_id IS NULL OR to_account_id=account_id OR to_account_id NOT IN (SELECT id FROM accounts)))")[0].n;
     if (badT) out.push({ key: 'badtx:' + badT, ico: '⛔', title: `${badT} transaction${badT > 1 ? 's' : ''} that cannot be right`, sub: 'An account that no longer exists, a transfer to nowhere, or a minus amount (from an older import or version). They are kept as they are; open them under Cash flow and put them right, or delete them.', btns: '' }); }
