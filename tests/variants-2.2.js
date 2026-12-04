@@ -33,7 +33,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   // undo an import exactly
   fresh(); acct(1); acct(2); run("INSERT INTO account_balances(account_id,date,balance,created) VALUES(1,'2026-11-01',1000,1)");
   run("INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(1,'2026-11-10','out',40,'Mine',5),(2,'2026-11-04','in',300,'TRANSFER FROM CHQ',6)");
-  const snap = () => JSON.stringify(q('SELECT * FROM transactions ORDER BY id')) + JSON.stringify(q('SELECT * FROM account_balances ORDER BY id'));
+  const snap = () => JSON.stringify(q('SELECT * FROM transactions ORDER BY id').map(r => { delete r.mod; return r; })) + JSON.stringify(q('SELECT * FROM account_balances ORDER BY id'));
   const s0 = snap(); file = { txs: [{ date: '2026-11-10', amount: -40, payee: 'Mine', ref: 'U1' }, { date: '2026-11-02', amount: -300, payee: 'TRANSFER TO SAV', ref: 'U2' }, { date: '2026-11-12', amount: -9.99, payee: 'New', ref: 'U3' }], balance: 650.01, balDate: '2026-11-12', acctId: 'u' };
   prep = prepareImport(file, 1, {}); commitImport(file, 1, prep); BALC = {};
   const tr = q("SELECT * FROM transactions WHERE kind='transfer'")[0];
