@@ -1126,3 +1126,5 @@ details.pdm>summary::-webkit-details-marker{display:none}
 #savest.ok{opacity:.85;background:var(--card,#fff);color:var(--up,#2a7);border:1px solid var(--line,#ddd)}
 #savest.bad{opacity:1;background:#b3261e;color:#fff}
 @media print{#savest{display:none}}
+.maybe.mbq{display:block}.maybe.mbq .mbch{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:13px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
