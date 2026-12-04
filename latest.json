@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "2.3",
+  "version": "2.4",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "85888af33e9dd69122276e35779a8a8548330c3028f44b539ec71721b040ca8c",
-  "notes": "Follow-up audit fixes: amounts between currencies never guessed from a rate, bank lines give confirmed entries their real day and amount, reconciliation gaps counted once and flagged until closed, opening balances from bank files, safer import undo, every bank line kept as it was, three-decimal currencies."
+  "sha256": "bedeedbd33e4657c91f46a343b862f8165a97b00804c9b79ebcbf20d54a2f3b0",
+  "notes": "Third audit fixes: estimated amounts between currencies show \u2014 until confirmed, bank balances compared only with what the bank has seen (your pending entries listed apart), sign checks on bank ids, all-or-nothing import undo, whole-unit yen, stricter amounts, exact MT940/CAMT."
  },
  "linux": {
-  "version": "2.3",
+  "version": "2.4",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Follow-up audit fixes: amounts between currencies never guessed from a rate, bank lines give confirmed entries their real day and amount, reconciliation gaps counted once and flagged until closed, opening balances from bank files, safer import undo, every bank line kept as it was, three-decimal currencies.",
+  "notes": "Third audit fixes: estimated amounts between currencies show \u2014 until confirmed, bank balances compared only with what the bank has seen (your pending entries listed apart), sign checks on bank ids, all-or-nothing import undo, whole-unit yen, stricter amounts, exact MT940/CAMT.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "96219df759782223714c51637a526b2481a1f6e3736835873cb844db12e0996d"
+   "sha256": "e283da90caee965d895a8e571f8db26c9b0f1fa7faa59edba697e4bbde83a5a7"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "ac94836fdbe591351744d117394e7d849ecdca7bc229ce1cbad1800a73f4ded4"
+   "sha256": "15925118a7258c398fa15e4e8d1c01aac1e38a7b569f22e86f58cae1f2d5df3d"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "02baca9e86c91ad1818eb25a464ebeb9779731417fbd673c9d0c430fc133d9b5"
+   "sha256": "2072b49fa9958316710d67e1684319b9bc47ff534bf34379756ff3f283087f71"
   }
  }
 }
