@@ -1,9 +1,9 @@
-/* KJT Finance 2.4 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 2.5 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.5';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2307,7 +2307,7 @@ function renderMore() {
   let h = `<h2 class="sect">Look</h2><div class="card">${PALS.map(([g, list]) => `<p class="palg">${g}</p><div class="pals">${list.map(([k, l, a, b, c]) => `<button class="pal${(PREFS.palette || 'purple') === k ? ' on' : ''}" data-pal="${k}"><span class="pv" style="background:${c}"><i style="background:${a}"></i><b style="background:${b}"></b></span>${l}</button>`).join('')}</div>`).join('')}
     <p class="sub" style="margin:6px 0 10px">Every theme has a light and a dark side: choose below. For long evenings, Dim on its dark side is the gentlest on the eyes.</p>
     <div class="f2"><label class="f"><span>Light or dark</span><select id="set-theme">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}"${(PREFS.theme || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label class="f"><span>Text size</span><select id="set-size">${[['', 'Normal'], ['large', 'Large'], ['larger', 'Larger']].map(([v, l]) => `<option value="${v}"${(PREFS.size || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <label class="f"><span>Text size</span><select id="set-size">${[['', 'Normal'], ['large', 'Large'], ['larger', 'Larger']].map(([v, l]) => `<option value="${v}"${(PREFS.size || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label><label class="f"><span>Spacing</span><select id="set-density">${[['', 'Compact (more on screen)'], ['roomy', 'Roomy (as before 2.5)']].map(([v, l]) => `<option value="${v}"${(PREFS.density || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="switch"><span>Show totals in section headings and folded cards</span><input type="checkbox" id="set-ftot"${getSetting('fold_totals', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide those totals, for privacy.</p>
     <div class="switch"><span>Negative amounts in red, everywhere</span><input type="checkbox" id="set-negred"${getSetting('neg_red', '1') === '1' ? ' checked' : ''}></div></div>`;
@@ -2373,6 +2373,7 @@ function renderMore() {
   on('set-auto', e => { setSetting('auto_prices', e.target.checked ? '1' : '0'); save(); });
   on('set-theme', e => { PREFS.theme = e.target.value; applyLook(); savePrefs(); });
   on('set-size', e => { PREFS.size = e.target.value; applyLook(); savePrefs(); });
+  on('set-density', e => { PREFS.density = e.target.value; applyLook(); savePrefs(); });
   on('set-txcolor', e => { setSetting('txcolor', e.target.value); save(); });
   on('set-verses', e => { setSetting('verses', e.target.checked ? '1' : '0'); save(); });
   on('set-ftot', e => { setSetting('fold_totals', e.target.checked ? '1' : '0'); save(); });
@@ -2959,6 +2960,7 @@ function applyLook() {
   de.dataset.mode = dark ? 'dark' : 'light';
   setTimeout(() => { const cs = getComputedStyle(de); native('statusBar', { color: cs.getPropertyValue('--head').trim(), nav: cs.getPropertyValue('--card').trim(), dark }); }, 0);
   if (PREFS.size === 'large' || PREFS.size === 'larger') de.dataset.size = PREFS.size; else delete de.dataset.size;
+  de.dataset.density = PREFS.density === 'roomy' ? 'roomy' : 'compact';   /* 2.5: compact by default: more on each screen */
   de.classList.toggle('hideamt', !!PREFS.hideAmt); const eb = document.getElementById('eye'); if (eb) eb.classList.toggle('on', !!PREFS.hideAmt);
 }
 

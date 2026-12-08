@@ -1128,3 +1128,69 @@ details.pdm>summary::-webkit-details-marker{display:none}
 @media print{#savest{display:none}}
 .maybe.mbq{display:block}.maybe.mbq .mbch{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:13px}
 .btn:disabled{opacity:.55;cursor:not-allowed}
+
+/* ---- 2.5: Compact spacing (default). Settings > Spacing > Roomy gives back the look from before 2.5 ---- */
+:root[data-density="compact"] { --cg: 8px; }
+:root[data-density="compact"] main#view { padding: 8px 8px 24px; }
+:root[data-density="compact"] main#view > .balbar { top: -8px; margin-top: -8px; padding: 6px 2px 5px; }
+:root[data-density="compact"] main#view > h2.sect { top: -8px; padding: 6px 4px 5px; }
+:root[data-density="compact"] header#top { padding: calc(6px + var(--safe-top)) 10px 6px; }
+:root[data-density="compact"] .card { padding: 10px 11px; margin-bottom: var(--cg); border-radius: 12px; }
+:root[data-density="compact"] .acard h2.gh { margin: 0 -11px 4px; padding: 8px 11px; }
+:root[data-density="compact"] .cfc .hero-scroll { margin: 0 -11px; } :root[data-density="compact"] .cfpage { padding: 0 11px 4px; }
+:root[data-density="compact"] .card h2 { margin-bottom: 6px; }
+:root[data-density="compact"] .hero { padding: 10px 10px; }
+:root[data-density="compact"] .hero .big { font-size: 1.8rem; line-height: 1.15; }
+:root[data-density="compact"] .hpage { padding: 8px 10px 4px; }
+:root[data-density="compact"] .hdots { padding: 0 0 6px; }
+:root[data-density="compact"] h2.sect { margin: 10px 4px 5px; }
+:root[data-density="compact"] .btn { padding: 8px 12px; min-height: 38px; border-radius: 10px; }
+:root[data-density="compact"] .btn.small { padding: 4px 9px; min-height: 0; }
+:root[data-density="compact"] .btns { gap: 6px; margin-top: 8px; }
+:root[data-density="compact"] .row { padding: 4px 0; gap: 10px; }
+:root[data-density="compact"] .arow { padding: 4px 0; }
+:root[data-density="compact"] .arowx { padding: 6px 2px; }
+:root[data-density="compact"] .list .item { padding: 7px 0; }
+:root[data-density="compact"] .txrow { padding: 5px 2px; gap: 8px; }
+:root[data-density="compact"] .txl .sub { line-height: 1.25; }
+:root[data-density="compact"] .txday { padding: 4px 9px; margin: 6px 0 2px; }
+:root[data-density="compact"] .txday.small { padding: 3px 9px; margin: 6px 0 1px; }
+:root[data-density="compact"] .txns { gap: 6px; margin-top: 6px; }
+:root[data-density="compact"] .txn { padding: 6px 9px; }
+:root[data-density="compact"] .txn-top { padding-bottom: 4px; margin-bottom: 4px; }
+:root[data-density="compact"] .txfoot { margin-top: 6px; padding: 7px 4px 2px; }
+:root[data-density="compact"] .ctr { min-height: 38px; } :root[data-density="compact"] .ctr.csub { min-height: 34px; }
+:root[data-density="compact"] .tidyrow { padding: 6px 0; }
+:root[data-density="compact"] .stage { padding: 8px 0; gap: 8px; }
+:root[data-density="compact"] .yrow { padding: 7px 10px; } :root[data-density="compact"] .ylist { gap: 6px; }
+:root[data-density="compact"] .grid2, :root[data-density="compact"] .ie3 { gap: 6px; }
+:root[data-density="compact"] .stat, :root[data-density="compact"] .price { padding: 6px 9px; }
+:root[data-density="compact"] .note, :root[data-density="compact"] .warn { padding: 7px 10px; margin-bottom: var(--cg); }
+:root[data-density="compact"] .subnav { padding: 3px; gap: 3px; margin-bottom: 4px; }
+:root[data-density="compact"] .subnav button { flex-direction: row; justify-content: center; gap: 4px; padding: 6px 1px; }
+:root[data-density="compact"] .subnav button svg { width: 17px; height: 17px; }
+:root[data-density="compact"] .segs { margin-bottom: 5px; }
+:root[data-density="compact"] .seg { padding: 4px 11px; }
+:root[data-density="compact"] .ysel { margin: 0 0 5px; gap: 14px; }
+:root[data-density="compact"] .balbar { gap: 6px; padding: 2px 2px 6px; }
+:root[data-density="compact"] .balchip { padding: 5px 10px; }
+:root[data-density="compact"] .stack { margin: 8px 0; }
+:root[data-density="compact"] .catbars, :root[data-density="compact"] .bdbars { gap: 6px; }
+:root[data-density="compact"] .rblock { padding: 6px 10px; margin: 6px 0; }
+:root[data-density="compact"] .rrow { padding: 2px 0; }
+:root[data-density="compact"] table.years td { padding: 6px 3px; }
+:root[data-density="compact"] details.fold { margin-top: 8px; }
+:root[data-density="compact"] h2.foldh { padding: 2px 0; }
+:root[data-density="compact"] .verse { margin-top: 8px; }
+:root[data-density="compact"] .sumh { margin: 8px 0 2px; }
+:root[data-density="compact"] .switch { padding: 5px 0; }
+:root[data-density="compact"] label.f input, :root[data-density="compact"] label.f select { padding: 8px 10px; min-height: 40px; }
+:root[data-density="compact"] input[type="date"] { min-height: 40px; }
+:root[data-density="compact"] .f2 { gap: 8px; }
+:root[data-density="compact"] .sheet-box { padding: 14px 14px calc(14px + var(--safe-bottom)); }
+:root[data-density="compact"] .sheet-box h2 { margin-bottom: 10px; }
+:root[data-density="compact"] .mpart, :root[data-density="compact"] .simg { padding: 8px; margin: 6px 0; }
+:root[data-density="compact"] .unrow, :root[data-density="compact"] .ptx { padding: 6px 10px; }
+:root[data-density="compact"] label.f { margin-bottom: 8px; } :root[data-density="compact"] label.f > span { margin-bottom: 2px; }
+:root[data-density="compact"] .btns .btn { flex: 1 1 28%; font-size: .95rem; }
+:root[data-density="compact"] nav#tabs button { padding: 5px 0 4px; gap: 1px; }
