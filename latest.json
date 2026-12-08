@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "2.4",
+  "version": "2.5",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "bedeedbd33e4657c91f46a343b862f8165a97b00804c9b79ebcbf20d54a2f3b0",
-  "notes": "Third audit fixes: estimated amounts between currencies show \u2014 until confirmed, bank balances compared only with what the bank has seen (your pending entries listed apart), sign checks on bank ids, all-or-nothing import undo, whole-unit yen, stricter amounts, exact MT940/CAMT."
+  "sha256": "8c90af948318fb4a4bdda2302e1a1edd5c4a6366e18d720b695f50095ecc25d8",
+  "notes": "Compact spacing: more fits on each screen. Settings, Look, Spacing: Roomy gives back the old look."
  },
  "linux": {
-  "version": "2.4",
+  "version": "2.5",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Third audit fixes: estimated amounts between currencies show \u2014 until confirmed, bank balances compared only with what the bank has seen (your pending entries listed apart), sign checks on bank ids, all-or-nothing import undo, whole-unit yen, stricter amounts, exact MT940/CAMT.",
+  "notes": "Compact spacing: more fits on each screen. Settings, Look, Spacing: Roomy gives back the old look.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "e283da90caee965d895a8e571f8db26c9b0f1fa7faa59edba697e4bbde83a5a7"
+   "sha256": "f46400d8415a0d3c4cfd88a93efd35d254e0320823c6868c7863afa51579ecca"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "15925118a7258c398fa15e4e8d1c01aac1e38a7b569f22e86f58cae1f2d5df3d"
+   "sha256": "029704f4b5777a2fff9df1cef41c1a2ba033e79139e91da68b8872045994e6ec"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "2072b49fa9958316710d67e1684319b9bc47ff534bf34379756ff3f283087f71"
+   "sha256": "bbeddf189cca9c08b67ea4540b9611d5fca344f270cafde7cdeaf8b1f57540ee"
   }
  }
 }
