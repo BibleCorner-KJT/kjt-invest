@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.0",
+  "version": "3.1",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "88b2eb15e32a6d62286d12135f9aa95b02b457cc81344f42dde0d0b0b6c5de39",
-  "notes": "Double entry: every transaction is in a journal that must add up (the database refuses one that does not); balances from it compared with the app's. Opening balances worked out from what the bank shows, and 'Are my balances right?'."
+  "sha256": "886a2f7cbb6525a9c7c2bb106800426fa68f861fba95b718aaa0c2ef7df4611a",
+  "notes": "Rhodium, iridium and ruthenium prices work for everyone, no key needed (Umicore's daily public price, with price history)."
  },
  "linux": {
-  "version": "3.0",
+  "version": "3.1",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Double entry: every transaction is in a journal that must add up (the database refuses one that does not); balances from it compared with the app's. Opening balances worked out from what the bank shows, and 'Are my balances right?'.",
+  "notes": "Rhodium, iridium and ruthenium prices work for everyone, no key needed (Umicore's daily public price, with price history).",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "88781b49093b94095cad2dc48ea1e5e0afcc50da659f0f3fd4faac1537524e6a"
+   "sha256": "fdb739e351330fddcbc699c3c8ce6f3c67cbea4f8fa8733f7eba6072cc6f8bad"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "13246e5be284f1ae6ffda6967fe7984a380b6fc8fd3ba1167fea6835c4cfdd82"
+   "sha256": "3523c1c2b0476b09b2b9a0edad585a16d23f5273a66df22ad2f3966899222705"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "2fa678e93cf955f99c33dab5e1018ea0f48ab168a1ed6340cfd9cfb2778c7c1f"
+   "sha256": "d2ac869cfecd6560c14988d3480550024e2b0bda35af88e7ab0bb939de49e35f"
   }
  }
 }
