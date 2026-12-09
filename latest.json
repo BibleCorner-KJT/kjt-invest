@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "2.7",
+  "version": "2.8",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "b470c0faaccf333c544022ef000bb60ab5f85274e7aa426a9b3e307077af9dd2",
-  "notes": "Bank files with several accounts: lines that may already be in the app are asked about one by one, instead of leaving that account out."
+  "sha256": "3b3e2dba38e3aff2122ef98bb57686c1b643797ddccf726d07b02373464590f4",
+  "notes": "Fixes 'Import failed: this bank line is already in the app'. Lines already in another of your accounts are shown and skipped (or added if you choose); one line never stops a whole import."
  },
  "linux": {
-  "version": "2.7",
+  "version": "2.8",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Bank files with several accounts: lines that may already be in the app are asked about one by one, instead of leaving that account out.",
+  "notes": "Fixes 'Import failed: this bank line is already in the app'. Lines already in another of your accounts are shown and skipped (or added if you choose); one line never stops a whole import.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "397c9da6e1add03887df44db4650e2db759befbb2cf0d98763c622684f250085"
+   "sha256": "3dc0d154d481d831e9736490a6c462196e3bfda87fd804d9f6c60d94d835c5a6"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "32fbf9b430c5f8c8cf20d5ff15bac0d963b34edfc7812544712cf12edffc7747"
+   "sha256": "077488a7e719bbb05539f7df51e59249c000ca800e4ca8175423ed33a7cff0af"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "f80c1ff69f668c6d96a86f81c0fd103caaec05ee45b6aa05a81c441664c5ad1c"
+   "sha256": "222da2133be617b9cbd36c4b45855d43ff9259f1de3e2f6449e8217006afa7ab"
   }
  }
 }
