@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "2.8",
+  "version": "2.9",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "3b3e2dba38e3aff2122ef98bb57686c1b643797ddccf726d07b02373464590f4",
-  "notes": "Fixes 'Import failed: this bank line is already in the app'. Lines already in another of your accounts are shown and skipped (or added if you choose); one line never stops a whole import."
+  "sha256": "6c33554b8445f5eceaf1a83fc433809683b0b2d07fc8331d702aa5eef11f6123",
+  "notes": "Fixes from the 2.8 audit (strict): safe sync of bank files and bank lines, transfers between currencies and on their way, 'not in the bank yet' only with evidence or your say, strict amounts and files, safe undo."
  },
  "linux": {
-  "version": "2.8",
+  "version": "2.9",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Fixes 'Import failed: this bank line is already in the app'. Lines already in another of your accounts are shown and skipped (or added if you choose); one line never stops a whole import.",
+  "notes": "Fixes from the 2.8 audit (strict): safe sync of bank files and bank lines, transfers between currencies and on their way, 'not in the bank yet' only with evidence or your say, strict amounts and files, safe undo.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "3dc0d154d481d831e9736490a6c462196e3bfda87fd804d9f6c60d94d835c5a6"
+   "sha256": "6eed1b1208569e9f7dc92fbe11b2b3a4bae77c67ec786a169ceb247eddb8067e"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "077488a7e719bbb05539f7df51e59249c000ca800e4ca8175423ed33a7cff0af"
+   "sha256": "605f8a481470a8caecd11db2a93867be29c1aac56cbee1a7bd65e2a04d6ef5ff"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "222da2133be617b9cbd36c4b45855d43ff9259f1de3e2f6449e8217006afa7ab"
+   "sha256": "88d8efb3fa9cea308e8e15618e1052292b91a884490b010c78fdf04a3374c4d5"
   }
  }
 }
