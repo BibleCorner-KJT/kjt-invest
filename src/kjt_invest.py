@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '2.5'
+VERSION = '2.6'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -791,7 +791,7 @@ class Tracker:
             try:
                 if resp == Gtk.ResponseType.ACCEPT:
                     with open(d.get_file().get_path(), 'rb') as f:
-                        self.reply(msg_id, {'b64': base64.b64encode(f.read()).decode()})
+                        self.reply(msg_id, {'b64': base64.b64encode(f.read()).decode(), 'name': os.path.basename(d.get_file().get_path())})
                 else:
                     self.reply(msg_id, {})
             except Exception as e:

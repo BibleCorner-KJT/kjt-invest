@@ -1194,3 +1194,30 @@ details.pdm>summary::-webkit-details-marker{display:none}
 :root[data-density="compact"] label.f { margin-bottom: 8px; } :root[data-density="compact"] label.f > span { margin-bottom: 2px; }
 :root[data-density="compact"] .btns .btn { flex: 1 1 28%; font-size: .95rem; }
 :root[data-density="compact"] nav#tabs button { padding: 5px 0 4px; gap: 1px; }
+/* 2.6: tighter still, and the Assets page */
+:root[data-density="compact"] .sumc .ie3 { grid-template-columns: repeat(auto-fit, minmax(6.2em, 1fr)); }
+:root[data-density="compact"] .sumc .stat .v { font-size: .95rem; }
+:root[data-density="compact"] .stat .k { font-size: .78rem; }
+:root[data-density="compact"] .sumc .alloc { margin-top: 4px; }
+:root[data-density="compact"] .sumc .arow.ie { align-items: baseline; }
+:root[data-density="compact"] .sumc .arow.ie .al .note { display: inline; margin-left: 6px; }
+:root[data-density="compact"] .sumh { margin: 6px 0 0; }
+:root[data-density="compact"] .acard h2.gh { padding: 6px 11px; font-size: 1rem; }
+:root[data-density="compact"] .acard .gbadge { width: 26px; height: 26px; border-radius: 8px; }
+:root[data-density="compact"] .acard .gbadge .gico { width: 16px; height: 16px; }
+:root[data-density="compact"] .arowx { padding: 5px 2px; gap: 0 10px; }
+:root[data-density="compact"] .arowx .an { font-size: .98rem; }
+:root[data-density="compact"] .arowx .av { font-size: 1.02rem; }
+:root[data-density="compact"] .card.hero .label { font-size: .85rem; }
+:root[data-density="compact"] h2.sect { margin: 8px 2px 4px; }
+:root[data-density="compact"] main#view > h2.sect { padding: 4px 4px 3px; }
+:root[data-density="compact"] .pverse, :root[data-density="compact"] .stwfoot { margin: 10px 4px 6px; }
+:root[data-density="compact"] .card .sub + .sub { margin-top: 1px; }
+:root[data-density="compact"] .sumc .stat .v { font-size: .9rem; white-space: nowrap; letter-spacing: -.01em; }
+:root[data-density="compact"] .sumc .stat { padding: 5px 7px; }
+:root[data-density="compact"] .sumc .arow.ie .al .note { display: block; margin: 0; padding: 0; background: none; border: 0; font-size: .74rem; line-height: 1.2; }
+:root[data-density="compact"] .arowx .ar .sub, :root[data-density="compact"] .arowx .sub { line-height: 1.2; }
+.loosego { display: flex; gap: 6px; align-items: center; margin-top: 4px; } .loosego select { flex: 1; min-width: 0; padding: 7px 8px; border: 1.5px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); font: inherit; }
+.loosego select.loosesel { width: auto; flex: 1 1 0; min-width: 0; max-width: 100%; }
+.txns .txn .txn-top .strongv { white-space: nowrap; }
+.txn { min-width: 0; overflow: hidden; }
