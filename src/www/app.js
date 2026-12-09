@@ -1,9 +1,9 @@
-/* KJT Finance 2.9 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.0 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '2.9';
+const APP_VERSION = '3.0';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -287,6 +287,16 @@ function prepareDb() { BALC = {};
     if (t0 > 1.6e12) run('UPDATE transactions SET to_est=2 WHERE to_est=1 AND COALESCE(created,0)<?', [t0]); else run('UPDATE transactions SET to_est=2 WHERE to_est=1');
     setSetting('est_v24', '1'); }
   if (!getSetting('dbgen', '')) setSetting('dbgen', Math.random().toString(36).slice(2) + Date.now().toString(36));   /* this database's own name: an undo never reaches another one */
+  /* 3.0: the double-entry journal. Every entry is postings (in the currency's own whole units) that add up to zero in each currency;
+     the database refuses to seal an entry that does not, and refuses any change to a sealed entry's postings. Built from your
+     transactions and starting balances, kept in step with them, and never synced (each device builds its own from the same data). */
+  run('CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY, kind TEXT, ref TEXT, src TEXT, day TEXT, sealed INTEGER DEFAULT 0, info TEXT)');
+  run('CREATE TABLE IF NOT EXISTS postings (id INTEGER PRIMARY KEY, jid INTEGER, acct TEXT, cur TEXT, amt INTEGER, k TEXT, target INTEGER)');
+  run('CREATE INDEX IF NOT EXISTS postings_jid ON postings(jid)'); run('CREATE INDEX IF NOT EXISTS postings_acct ON postings(acct, k)'); run('CREATE INDEX IF NOT EXISTS journal_ref ON journal(kind, ref)');
+  db.exec(`CREATE TRIGGER IF NOT EXISTS journal_balanced BEFORE UPDATE OF sealed ON journal WHEN NEW.sealed=1 AND EXISTS (SELECT 1 FROM postings WHERE jid=NEW.id AND amt IS NOT NULL GROUP BY cur HAVING SUM(amt)<>0) BEGIN SELECT RAISE(ABORT, 'Journal entry does not balance'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS journal_unseal BEFORE UPDATE OF sealed ON journal WHEN OLD.sealed=1 AND NEW.sealed=0 BEGIN SELECT RAISE(ABORT, 'A sealed journal entry cannot be reopened'); END`);
+  for (const [w, x] of [['INSERT', 'NEW'], ['UPDATE', 'OLD'], ['DELETE', 'OLD']]) db.exec(`CREATE TRIGGER IF NOT EXISTS postings_sealed_${w.toLowerCase()} BEFORE ${w} ON postings WHEN (SELECT sealed FROM journal WHERE id=${x}.jid)=1 BEGIN SELECT RAISE(ABORT, 'A sealed journal entry cannot be changed'); END`);
+  db.exec('CREATE TRIGGER IF NOT EXISTS journal_gone AFTER DELETE ON journal BEGIN DELETE FROM postings WHERE jid=OLD.id; END');
   run('CREATE TABLE IF NOT EXISTS bank_files (id INTEGER PRIMARY KEY, digest TEXT, name TEXT, fmt TEXT, size INTEGER, b64 TEXT, created INTEGER)');   /* 2.6: every bank file you imported, byte for byte (base64), once per file */
   run('CREATE UNIQUE INDEX IF NOT EXISTS bank_files_digest ON bank_files(digest)');
   run('CREATE TABLE IF NOT EXISTS bank_lines (id INTEGER PRIMARY KEY, batch_id INTEGER, account_id INTEGER, iid TEXT, raw TEXT, status TEXT, tx_uid TEXT, created INTEGER)');   /* 2.3: every line of every bank file, as it was, with what was done with it */
@@ -2382,7 +2392,7 @@ function renderMore() {
     <h3 class="ieh">For a spreadsheet (CSV)</h3><p class="sub">Opens in LibreOffice Calc, Excel or Google Sheets. Amounts in each item's own currency, with your share.</p>
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
   h += `<div class="card"><h3 class="ieh" style="margin-top:0">Start fresh</h3><p class="sub">Erases everything on this device (accounts, transactions, assets, loans…) so you can import again cleanly. Your settings stay. Export a backup first.</p>
-    <div class="btns"><button class="btn light" data-act="books">Check the books</button><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
+    <div class="btns"><button class="btn light" data-act="books">The books (double entry)</button><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
   if (appInfo && appInfo.flathub) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION}, installed from Flathub. Software (or <code>flatpak update</code>) keeps it up to date.</p></div>`;
   else h += `<h2 class="sect">Updates</h2><div class="card">
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
@@ -3298,54 +3308,119 @@ function txEffect(t, accountId, cur) {   /* what one transaction does to one acc
   if (t.account_id !== accountId) return 0;
   return t.kind === 'in' ? t.amount : -t.amount;
 }
-/* 2.6: the books, checked by double entry. Every transaction is written as postings that must add up to zero:
-   money in = +account / −income category · money out = −account / +spending category · a transfer = −from account / +to account
-   (between currencies the two sides meet in an exchange line, each in its own currency). Then every account's balance is
-   worked out again, all accounts in one pass, from these postings alone (not with the code that shows balances), and compared. */
+/* 3.0: THE JOURNAL (double entry). Posting rules, each in the account's currency, in whole minor units:
+   money in    A:account +x  /  C:category (or U:in)  −x
+   money out   A:account −x  /  C:category (or U:out) +x
+   transfer    A:from −x  /  A:to +x          (same currency; what arrived differs → the difference goes to D, and is listed)
+               A:from −x, X +x  /  X −y, A:to +y   (two currencies: each side in its own; X = exchange)
+               a side still on its way posts to T (in transit) instead of the account; an amount not known yet (—) is a posting with no amount
+   starting point  A:account reset to the balance / E (opening and corrections) takes the difference */
+const JSRC = t => [t.date, t.to_date || '', t.created || 0, t.kind, t.amount, t.to_amount ?? '', t.to_est ?? '', t.transit ?? '', t.account_id, t.to_account_id ?? '', t.category_id ?? '', t.nobal ? 1 : 0].join('|');
+function jWrite(kind, ref, src, day, posts, info) {
+  run('INSERT INTO journal(kind, ref, src, day, sealed, info) VALUES(?,?,?,?,0,?)', [kind, ref, src, day, info || null]);
+  const jid = q('SELECT last_insert_rowid() id')[0].id;
+  for (const p of posts) run('INSERT INTO postings(jid, acct, cur, amt, k, target) VALUES(?,?,?,?,?,?)', [jid, p[0], p[1], p[2], p[3], p[4] ?? null]);
+  run('UPDATE journal SET sealed=1 WHERE id=?', [jid]);   /* the database checks it adds up */
+  return jid;
+}
+function jPosts(t, A) {   /* the postings of one transaction */
+  if (t.nobal) return null;
+  const a1 = A[t.account_id]; if (!a1) return null;
+  const c1 = a1.currency || home(), U1 = v => Math.round(v * minorOf(c1)), k1 = ckKey(t.date, t.created);
+  if (t.kind === 'in' || t.kind === 'out') { const v = U1(t.amount) * (t.kind === 'in' ? 1 : -1), cat = t.category_id ? 'C:' + t.category_id : (t.kind === 'in' ? 'U:in' : 'U:out');
+    return [['A:' + t.account_id, c1, v, k1], [cat, c1, -v, k1]]; }
+  const a2 = A[t.to_account_id]; if (t.kind !== 'transfer' || !a2) return null;
+  const c2 = a2.currency || home(), U2 = v => Math.round(v * minorOf(c2)), k2 = ckKey(t.to_date || t.date, t.created), out = U1(t.amount);
+  const P = [[t.transit === 2 ? 'T' : 'A:' + t.account_id, c1, -out, k1]];
+  const toAcc = t.transit === 1 ? 'T' : 'A:' + t.to_account_id;
+  if (c1 === c2 && !(t.to_amount > 0)) { P.push([toAcc, c2, out, k2]); return P; }
+  if (c1 === c2) { const got = U2(t.to_amount); P.push([toAcc, c2, got, k2]); if (got !== out) P.push(['D', c1, out - got, k1]); return P; }
+  P.push(['X', c1, out, k1]);
+  if (t.to_est || !(t.to_amount > 0)) { if (t.transit !== 1) P.push([toAcc, c2, null, k2]); return P; }   /* not known yet: a posting with no amount */
+  const got = U2(t.to_amount); P.push(['X', c2, -got, k2], [toAcc, c2, got, k2]); return P;
+}
+/* the starting points of one account: each resets the balance; E takes the difference. Done in time order, from the postings. */
+function jAnchors(aid, A) {
+  for (const r of q("SELECT id FROM journal WHERE kind='anchor' AND ref=?", [String(aid)])) run('DELETE FROM journal WHERE id=?', [r.id]);
+  const a = A[aid]; if (!a) return; const c = a.currency || home(), sc = minorOf(c), cr = a.type === 'credit';
+  const L = ledgerOf(aid), anchors = (L && L.anchors) || []; if (!anchors.length) return;
+  const P = q("SELECT p.k, p.amt FROM postings p JOIN journal j ON j.id=p.jid WHERE p.acct=? AND j.kind='tx' ORDER BY p.k, p.id", ['A:' + aid]);
+  let run0 = 0, unk = false, i = 0;
+  for (const an of anchors) {
+    while (i < P.length && P[i].k <= an.key) { if (P[i].amt == null) unk = true; else run0 += P[i].amt; i++; }
+    const target = an.c, adj = unk ? null : target - run0;
+    jWrite('anchor', String(aid), String(an.id), an.date, [['A:' + aid, c, adj, an.key, target], ['E', c, adj == null ? null : -adj, an.key]], an.carry ? 'carries ' + an.carry : null);
+    run0 = target; unk = false;
+  }
+}
+function journalSync(full) {
+  const A = Object.fromEntries(q('SELECT id, currency, type FROM accounts').map(a => [a.id, a])), ah = JSON.stringify(Object.values(A).map(a => [a.id, a.currency || '', a.type]));
+  const own = !db.getRowsModified || true; let began = false;
+  try { db.exec('BEGIN'); began = true; } catch (e) { began = false; }   /* inside an outer transaction already: part of it */
+  try {
+    if (full || getSetting('jr_accts', '') !== ah) { run('DELETE FROM journal'); setSetting('jr_accts', ah); }
+    const T = q('SELECT id, uid, date, to_date, created, kind, amount, to_amount, to_est, transit, account_id, to_account_id, category_id, nobal FROM transactions');
+    const J = new Map(q("SELECT id, ref, src FROM journal WHERE kind='tx'").map(r => [r.ref, r]));
+    const touched = new Set(), seen = new Set(); let changed = 0;
+    for (const t of T) { const ref = t.uid || 'id:' + t.id, src = JSRC(t); seen.add(ref); const j = J.get(ref); if (j && j.src === src) continue;
+      if (j) { for (const p of q("SELECT acct FROM postings WHERE jid=? AND acct LIKE 'A:%'", [j.id])) touched.add(+p.acct.slice(2)); run('DELETE FROM journal WHERE id=?', [j.id]); }
+      const P = jPosts(t, A); if (P) jWrite('tx', ref, src, t.date, P); touched.add(t.account_id); if (t.to_account_id) touched.add(t.to_account_id); changed++; }
+    for (const [ref, j] of J) if (!seen.has(ref)) { for (const p of q("SELECT acct FROM postings WHERE jid=? AND acct LIKE 'A:%'", [j.id])) touched.add(+p.acct.slice(2)); run('DELETE FROM journal WHERE id=?', [j.id]); changed++; }
+    /* starting points: redone for accounts whose transactions changed, or whose starting balances changed */
+    const AB = {}; for (const b of q('SELECT account_id, id, date, balance, cut, created, compare, cov_from, note FROM account_balances WHERE compare IS NULL OR compare=0 ORDER BY id')) (AB[b.account_id] = AB[b.account_id] || []).push(b);
+    const sig = {}; try { Object.assign(sig, JSON.parse(getSetting('jr_anch', '{}'))); } catch (e) {}
+    for (const id of Object.keys(A).map(Number)) { const h = JSON.stringify(AB[id] || []); if (touched.has(id) || sig[id] !== h) { jAnchors(id, A); sig[id] = h; changed++; } }
+    for (const id of Object.keys(sig)) if (!A[id]) delete sig[id];
+    setSetting('jr_anch', JSON.stringify(sig));
+    if (began) db.exec('COMMIT');
+    return changed;
+  } catch (e) { if (began) db.exec('ROLLBACK'); throw e; }
+}
+/* a balance from the journal alone: the last reset on or before the day, plus every posting after it */
+function jBalance(aid, d) {
+  const a = q('SELECT currency FROM accounts WHERE id=?', [aid])[0]; if (!a) return null; const sc = minorOf(a.currency || home());
+  let v = 0, unk = false, any = false;
+  for (const p of q("SELECT p.amt, p.k, p.target FROM postings p WHERE p.acct=? AND substr(p.k,1,10)<=? ORDER BY p.k, (SELECT kind FROM journal WHERE id=p.jid)='anchor', p.id", ['A:' + aid, d])) { any = true;
+    if (p.target != null) { v = p.target; unk = false; continue; } if (p.amt == null) unk = true; else v += p.amt; }
+  return !any || unk ? null : v / sc;   /* nothing yet on that day: no balance yet (as the app) */
+}
 function booksCheck() {
   if (BALC.__books) return BALC.__books;
-  const H = home(), A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a])), cu = id => (A[id] || {}).currency || H;
-  const sc = c => minorOf(c), mn = (v, c) => Math.round((+v || 0) * sc(c));
-  const post = {}, unk = {}, bad = [], add = (id, key, v) => (post[id] = post[id] || []).push([key, v]);
-  let n = 0;
-  for (const t of q('SELECT id, date, to_date, created, kind, amount, to_amount, to_est, transit, account_id, to_account_id, nobal, payee FROM transactions')) {
-    if (t.nobal) continue; n++;   /* expected entries: not money yet */
-    if (!A[t.account_id]) { bad.push({ t, why: 'its account no longer exists' }); continue; }
-    if (t.kind === 'in' || t.kind === 'out') { const v = mn(t.amount, cu(t.account_id)); add(t.account_id, ckKey(t.date, t.created), t.kind === 'in' ? v : -v); continue; }   /* the other posting is the category: equal and opposite */
-    if (t.kind !== 'transfer' || !A[t.to_account_id] || t.to_account_id === t.account_id) { bad.push({ t, why: 'a transfer with no other account' }); continue; }
-    const c1 = cu(t.account_id), c2 = cu(t.to_account_id), out1 = mn(t.amount, c1), k2 = ckKey(t.to_date || t.date, t.created);
-    if (t.transit !== 2) add(t.account_id, ckKey(t.date, t.created), -out1);   /* 2.9: a side in transit posts to "in transit", not the account */
-    let got;
-    if (c1 === c2) { got = t.to_amount > 0 ? mn(t.to_amount, c2) : out1; if (got !== out1) bad.push({ t, why: `sent ${money(t.amount, c1)} but ${money(t.to_amount, c2)} arrived, in the same currency` }); }
-    else if (t.to_est || !(t.to_amount > 0)) { if (t.transit !== 1) (unk[t.to_account_id] = unk[t.to_account_id] || []).push(k2); continue; }
-    else got = mn(t.to_amount, c2);
-    if (t.transit !== 1) add(t.to_account_id, k2, got);
+  try { journalSync(); } catch (e) { return (BALC.__books = { n: 0, bad: [{ t: { date: today(), payee: '' }, why: 'the journal could not be built: ' + e.message }], accts: [], off: [], unv: [], trial: [], diffs: [] }); }
+  const d = today(), accts = [];
+  for (const a of q('SELECT * FROM accounts')) {
+    if (!q("SELECT 1 FROM postings WHERE acct=? LIMIT 1", ['A:' + a.id]).length) continue;
+    const mine = jBalance(a.id, d), app = acctBalance(a.id), theirs = app ? app.balance : null, c = a.currency || home(), unv = mine == null && theirs == null;
+    accts.push({ a, mine, theirs, unknown: unv, ok: !unv && mine != null && theirs != null && Math.abs(mine - theirs) < 0.5 / minorOf(c) });
   }
-  const accts = [];
-  for (const a of Object.values(A)) {
-    const c = cu(a.id), cr = a.type === 'credit', d = today(), P = (post[a.id] || []).filter(([k]) => k.slice(0, 10) <= d), U = (unk[a.id] || []).filter(k => k.slice(0, 10) <= d);
-    const st = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) AND date<=? ORDER BY date, id', [a.id, d]).pop();
-    const sk = st ? chkKey(st) : '';
-    let v = st ? (cr ? -mn(st.balance, c) : mn(st.balance, c)) : 0; for (const [k, x] of P) if (!st || k > sk) v += x;
-    const unknown = U.some(k => !st || k > sk), app = acctBalance(a.id), has = st || P.length || U.length;
-    if (!has) continue;
-    const mine = unknown ? null : v / sc(c), theirs = app ? app.balance : null;
-    const unv = mine == null && theirs == null;   /* 2.9: both "—": NOT agreement; it cannot be checked until the amount is known */
-    accts.push({ a, mine, theirs, unknown: unv, ok: !unv && mine != null && theirs != null && Math.abs(mine - theirs) < 0.5 / sc(c) });
-  }
-  return (BALC.__books = { n, bad, accts, off: accts.filter(x => !x.ok && !x.unknown), unv: accts.filter(x => x.unknown) });
+  const n = q("SELECT COUNT(*) n FROM journal WHERE kind='tx'")[0].n, np = q('SELECT COUNT(*) n FROM postings')[0].n;
+  const unb = q('SELECT jid FROM postings WHERE amt IS NOT NULL GROUP BY jid, cur HAVING SUM(amt)<>0');   /* the database refuses these: always empty */
+  const trial = q('SELECT cur, SUM(amt) s, COUNT(*) n FROM postings WHERE amt IS NOT NULL GROUP BY cur ORDER BY cur');
+  const diffs = q("SELECT p.amt, p.cur, j.ref FROM postings p JOIN journal j ON j.id=p.jid WHERE p.acct='D'").map(x => ({ x, t: q('SELECT * FROM transactions WHERE uid=?', [x.ref])[0] })).filter(x => x.t);
+  const bad = unb.map(u => ({ t: { date: '', payee: 'entry ' + u.jid }, why: 'does not add up' })).concat(diffs.map(x => ({ t: x.t, why: `sent ${money(x.t.amount, x.x.cur)} but ${money(x.t.to_amount, x.x.cur)} arrived, in the same currency` })));
+  return (BALC.__books = { n, np, bad, accts, off: accts.filter(x => !x.ok && !x.unknown), unv: accts.filter(x => x.unknown), trial, diffs });
+}
+/* 3.0: this transaction in the journal: its two (or four) sides */
+function jEntryHtml(t) {
+  try { const A = Object.fromEntries(q('SELECT id, name, currency, type FROM accounts').map(a => [a.id, a])), P = jPosts(t, A); if (!P) return '';
+    const C = cats(), nm = k => k.startsWith('A:') ? (A[+k.slice(2)] || {}).name || '?' : k.startsWith('C:') ? C.label(+k.slice(2)) || 'Category' : { 'U:in': 'Income (no category)', 'U:out': 'Spending (no category)', X: 'Exchange', T: 'In transit', D: 'Differences', E: 'Opening balances' }[k] || k;
+    return `<details class="fold"><summary class="sub">Double entry: ${P.length} postings, adding up to zero</summary><div class="rblock">${P.map(p => `<div class="rrow"><span>${esc(nm(p[0]))}</span><b>${p[2] == null ? '— (not known yet)' : (p[2] > 0 ? '+' : '−') + money(Math.abs(p[2]) / minorOf(p[1]), p[1])}</b></div>`).join('')}</div></details>`; }
+  catch (e) { return ''; }
 }
 function booksSheet() {
-  const B = booksCheck();
-  openSheet(`<h2>Check the books</h2>
-    <p class="sub">Every transaction is written from both sides: the account and its category, or the two accounts of a transfer. Then every balance is worked out again, from the start, by a separate calculation.</p>
-    <div class="rblock"><div class="rrow"><span>Transactions checked</span><b>${B.n}</b></div>
-      <div class="rrow"><span>Both sides agree</span><b class="${B.bad.length ? 'down' : 'up'}">${B.bad.length ? (B.n - B.bad.length) + ' of ' + B.n : 'all ✓'}</b></div>
-      <div class="rrow"><span>Balances worked out again</span><b class="${B.off.length ? 'down' : 'up'}">${B.accts.length - B.off.length - B.unv.length} of ${B.accts.length} agree${B.off.length || B.unv.length ? '' : ' ✓'}</b></div>
+  const B = booksCheck(), H = home(), nm = k => k === 'E' ? 'Opening balances and corrections' : k === 'X' ? 'Exchange (between currencies)' : k === 'T' ? 'In transit' : k === 'D' ? 'Differences' : k === 'U:in' ? 'Income without a category' : k === 'U:out' ? 'Spending without a category' : k;
+  const tb = q("SELECT acct, cur, SUM(amt) s FROM postings WHERE amt IS NOT NULL AND acct NOT LIKE 'A:%' AND acct NOT LIKE 'C:%' GROUP BY acct, cur HAVING SUM(amt)<>0 ORDER BY acct, cur");
+  openSheet(`<h2>The books (double entry)</h2>
+    <p class="sub" style="margin-top:0">Every transaction is in the journal as postings that add up to zero: the account and its category, or the two accounts of a transfer (between currencies, each in its own, meeting in “Exchange”). The database refuses an entry that does not add up. Your balances are then worked out from the journal alone and compared with the app’s.</p>
+    <div class="rblock"><div class="rrow"><span>Journal entries</span><b>${B.n}</b></div><div class="rrow"><span>Postings</span><b>${B.np || 0}</b></div>
+      <div class="rrow"><span>Every entry adds up (in each currency)</span><b class="${B.bad.length ? 'down' : 'up'}">${B.bad.length ? B.bad.length + ' to look at' : 'yes ✓'}</b></div>
+      ${B.trial.map(t => `<div class="rrow"><span>All postings in ${esc(t.cur)}, added up</span><b class="${t.s ? 'down' : 'up'}">${t.s ? money(t.s / minorOf(t.cur), t.cur) : '0 ✓'}</b></div>`).join('')}
+      <div class="rrow"><span>Balances from the journal = the app’s</span><b class="${B.off.length ? 'down' : 'up'}">${B.accts.length - B.off.length - B.unv.length} of ${B.accts.length}${B.off.length || B.unv.length ? '' : ' ✓'}</b></div>
       ${B.unv.length ? `<div class="rrow"><span>Cannot be checked yet (—)</span><b>${B.unv.map(x => esc(x.a.name)).join(', ')}</b></div>` : ''}</div>
-    <p class="sub">This shows the app adds up the same way twice. It does not show your balances are right: only your bank statements can (Reconcile).</p>
-    ${B.bad.length ? `<h3 class="ieh">Do not add up</h3>${B.bad.slice(0, 30).map(x => `<div class="rrow"><span>${fmtDate(x.t.date)} ${esc(x.t.payee || '')}</span><span class="sub">${esc(x.why)}</span></div>`).join('')}` : ''}
-    ${B.off.length ? `<h3 class="ieh">Balances that differ</h3>${B.off.map(x => `<div class="rrow"><span>${esc(x.a.name)}</span><span>shown ${x.theirs == null ? '—' : money(x.theirs, x.a.currency || home())} · again ${x.mine == null ? '—' : money(x.mine, x.a.currency || home())}</span></div>`).join('')}<p class="sub">Please send a screenshot of this: it is a mistake in the app, not in your data.</p>` : ''}
+    ${tb.length ? `<h3 class="ieh">Other accounts of the books</h3>${tb.map(t => `<div class="rrow"><span>${esc(nm(t.acct))}</span><b>${money(t.s / minorOf(t.cur), t.cur)}</b></div>`).join('')}` : ''}
+    ${B.bad.length ? `<h3 class="ieh">To look at</h3>${B.bad.slice(0, 30).map(x => `<div class="rrow"><span>${x.t.date ? fmtDate(x.t.date) + ' ' : ''}${esc(x.t.payee || '')}</span><span class="sub">${esc(x.why)}</span></div>`).join('')}` : ''}
+    ${B.off.length ? `<h3 class="ieh">Balances that differ</h3>${B.off.map(x => `<div class="rrow"><span>${esc(x.a.name)}</span><span>app ${x.theirs == null ? '—' : money(x.theirs, x.a.currency || H)} · journal ${x.mine == null ? '—' : money(x.mine, x.a.currency || H)}</span></div>`).join('')}<p class="sub">Please send a screenshot of this: it is a mistake in the app, not in your data.</p>` : ''}
+    <p class="sub">The journal proves every amount is recorded on both sides and adds up. Whether your balances are what the bank says is shown in Reconcile, from your statements.</p>
     <div class="btns"><button class="btn" data-f="cancel">Close</button></div>`, box => { box.onclick = e => { if (e.target.dataset.f) closeSheet(); }; });
 }
 /* 2.0: ONE place where a balance is worked out. Everything (lists, Overview, charts, reports, checks) asks here.
@@ -3710,6 +3785,7 @@ function txForm(id, copyOf, preset) {
       <label class="f" id="auto-wrap"><span>Next times</span><select name="auto"><option value="0">Remind me</option><option value="1">Add by itself</option></select></label></div>`}
     ${id && t.account_id && (q('SELECT type FROM accounts WHERE id=?', [t.account_id])[0] || {}).type !== 'cash' ? `<label class="switch"><span>Seen on the bank statement${t.bank_ok === 2 ? ' (from a bank file)' : ''}</span><input type="checkbox" name="bank_ok"${t.bank_ok ? ' checked' : ''}></label>` : ''}
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
+    ${id ? jEntryHtml(t0) : ''}
     ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
     const sync = () => { const k = (box.querySelector('[name=kind]:checked') || {}).value || 'out';
       box.querySelector('#to-wrap').style.display = k === 'transfer' ? '' : 'none';
