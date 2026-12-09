@@ -1,9 +1,9 @@
-/* KJT Finance 2.7 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 2.8 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '2.7';
+const APP_VERSION = '2.8';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -263,9 +263,12 @@ function prepareDb() { BALC = {};
        file's fingerprint), on either side of a transfer. Ids that are already doubled from before stay as they are (listed in To check).
        Not while two devices are merging (their own matching joins those). */
     db.exec('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); db.exec('CREATE INDEX IF NOT EXISTS tx_iid1 ON transactions(import_id)'); db.exec('CREATE INDEX IF NOT EXISTS tx_iid2 ON transactions(import_id2)');
-    const BID = x => `(${x} LIKE 'ref:%' OR ${x} LIKE 'f:%')`, DUP = (x, self) => `EXISTS (SELECT 1 FROM transactions o WHERE (o.import_id=${x} OR o.import_id2=${x})${self ? ' AND o.id<>NEW.id' : ''})`;
-    db.exec(`CREATE TRIGGER IF NOT EXISTS tx_bankid_insert BEFORE INSERT ON transactions WHEN NOT EXISTS (SELECT 1 FROM sync_busy) AND ((${BID('NEW.import_id')} AND ${DUP('NEW.import_id')}) OR (${BID('NEW.import_id2')} AND ${DUP('NEW.import_id2')}) OR (NEW.import_id IS NOT NULL AND NEW.import_id=NEW.import_id2)) BEGIN SELECT RAISE(ABORT, 'This bank line is already in the app (the same bank id).'); END`);
-    db.exec(`CREATE TRIGGER IF NOT EXISTS tx_bankid_update BEFORE UPDATE OF import_id, import_id2 ON transactions WHEN NOT EXISTS (SELECT 1 FROM sync_busy) AND ((NEW.import_id IS NOT OLD.import_id AND ${BID('NEW.import_id')} AND ${DUP('NEW.import_id', 1)}) OR (NEW.import_id2 IS NOT OLD.import_id2 AND ${BID('NEW.import_id2')} AND ${DUP('NEW.import_id2', 1)})) BEGIN SELECT RAISE(ABORT, 'This bank line is already in the app (the same bank id).'); END`);
+    /* 2.8: unique per account SIDE (a fingerprint like "service charge −4" can be the same in two accounts) */
+    for (const tn of ['tx_bankid_insert', 'tx_bankid_update']) db.exec(`DROP TRIGGER IF EXISTS ${tn}`);
+    const BID = x => `(${x} LIKE 'ref:%' OR ${x} LIKE 'f:%')`, L2 = r => `(CASE ${r}.kind WHEN 'transfer' THEN ${r}.to_account_id ELSE ${r}.account_id END)`;
+    const DUP = (x, acc, self) => `EXISTS (SELECT 1 FROM transactions o WHERE ((o.import_id=${x} AND o.account_id=${acc}) OR (o.import_id2=${x} AND ${L2('o')}=${acc}))${self ? ' AND o.id<>NEW.id' : ''})`;
+    db.exec(`CREATE TRIGGER IF NOT EXISTS tx_bankid2_insert BEFORE INSERT ON transactions WHEN NOT EXISTS (SELECT 1 FROM sync_busy) AND ((${BID('NEW.import_id')} AND ${DUP('NEW.import_id', 'NEW.account_id')}) OR (${BID('NEW.import_id2')} AND ${DUP('NEW.import_id2', L2('NEW'))})) BEGIN SELECT RAISE(ABORT, 'This bank line is already in the app (the same bank id).'); END`);
+    db.exec(`CREATE TRIGGER IF NOT EXISTS tx_bankid2_update BEFORE UPDATE OF import_id, import_id2, account_id, to_account_id ON transactions WHEN NOT EXISTS (SELECT 1 FROM sync_busy) AND (((NEW.import_id IS NOT OLD.import_id OR NEW.account_id IS NOT OLD.account_id) AND ${BID('NEW.import_id')} AND ${DUP('NEW.import_id', 'NEW.account_id', 1)}) OR ((NEW.import_id2 IS NOT OLD.import_id2 OR NEW.to_account_id IS NOT OLD.to_account_id OR NEW.account_id IS NOT OLD.account_id) AND ${BID('NEW.import_id2')} AND ${DUP('NEW.import_id2', L2('NEW'), 1)})) BEGIN SELECT RAISE(ABORT, 'This bank line is already in the app (the same bank id).'); END`);
     db.exec(`CREATE TRIGGER IF NOT EXISTS tx_ok_insert BEFORE INSERT ON transactions WHEN ${BAD('NEW')} BEGIN SELECT RAISE(ABORT, 'This transaction is not valid (kind, amount or accounts).'); END`);
     db.exec(`CREATE TRIGGER IF NOT EXISTS tx_ok_update BEFORE UPDATE ON transactions WHEN ${BAD('NEW')} AND NOT ${BAD('OLD')} BEGIN SELECT RAISE(ABORT, 'This change would make the transaction not valid (kind, amount or accounts).'); END`); } catch (e) {}
   if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'to_est')) {   /* 2.3 */
@@ -4731,6 +4734,9 @@ function prepareImport(parsed, accountId, opts) {
     }
     const xc = transferCat(), likely = !!pair && (xlike(x) || xlike(pair) || (xc && (pair.category_id === xc || cat === xc)));   /* 2.2: only with a sign it is a transfer; the same amount alone is not enough */
     const lr = transferTo ? null : [x.payee, nr ? x.memo : null].filter(Boolean).map(raw => linkRule(raw, x.amount, rules)).find(Boolean);   /* 1.56: "=" rules match the exact name, numbers included (unit 112 is not unit 314) */   /* 1.39: a remembered link (a property's condo fees, its taxes…) */
+    if (!dup && x.ref && parsed.acctId) {   /* 2.8: this bank account's line is already in ANOTHER account of yours (the file imported there before): skipped unless you say */
+      const w = q("SELECT a.name FROM transactions o JOIN accounts a ON a.id = (CASE WHEN o.import_id IN (?,?) THEN o.account_id WHEN o.kind='transfer' THEN o.to_account_id ELSE o.account_id END) WHERE (o.import_id IN (?,?) OR o.import_id2 IN (?,?)) AND a.id<>? LIMIT 1", [iid, olds[1], iid, olds[1], iid, olds[1], accountId])[0];
+      if (w) dup = 'elsewhere', x.where = w.name; }
     rows.push(Object.assign({}, x, { iid, dup, kind: transferTo ? 'transfer' : kind, cat: transferTo ? null : cat, transferTo, pair, linkPair: likely, xlike: !pair && !transferTo && xlike(x), link: lr ? lr.link : null }));
   }
   return { rows, account: a };
@@ -4763,7 +4769,13 @@ function commitImport(parsed, id, prep) {
     runL(`UPDATE transactions SET ${idCol ? idCol + '=?, ' : ''}bank_ok=2, kind=?, date=?, plan_date=?, amount=?, note=? WHERE id=?`,
       (idCol ? [r.iidUsed || r.iid] : []).concat([kind, r.date, r.date !== t.date ? (t.plan_date || t.date) : t.plan_date, takeAmount ? abs : t.amount, notes.length ? ((t.note ? t.note + ' · ' : '') + notes.join(' · ')).slice(0, 200) : t.note, t.id])); };
   if (!+getSetting('sim_since', '0')) setSetting('sim_since', String(now));   /* 1.35: then ask about look-alike payee names */
+  let impSkip = 0; const SKIPPED = [];
   for (const r of prep.rows) {
+    if (r.dup === 'elsewhere' && prep.elsewhereOk) r.dup = false;   /* you said: add them here too */
+    if (r.dup === 'elsewhere') { lines.push([{ date: r.date, amount: r.amount, payee: r.payee0 || r.payee, memo: r.memo || '', ref: r.ref || null, text: r.line || null, row: r.row != null ? r.row : null, file: parsed.digest || null, format: parsed.format || null }, 'already in ' + r.where, null, r.iid]); continue; }
+    const SN = { ins: LOG.ins.length, del: LOG.del.length, bal: LOG.bal.length, upd: Object.keys(LOG.upd), grp: Object.keys(LOG.grp), lines: lines.length, n };
+    db.exec('SAVEPOINT impline');
+    try {
     const rawLine = { date: r.date, amount: r.amount, payee: r.payee0 || r.payee, memo: r.memo || '', ref: r.ref || null, num: r.num || null, text: r.line || null, row: r.row != null ? r.row : null, file: parsed.digest || null, format: parsed.format || null }; let status = '', tid = null;
     if (r.dup === 'match' && r.rentExp) {   /* 1.62: the expected rent arrived: it becomes the real one, with the bank's date and amount */
       const t = q('SELECT note FROM transactions WHERE id=?', [r.matchId])[0] || {};
@@ -4813,8 +4825,15 @@ function commitImport(parsed, id, prep) {
     runL('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,import_id,import_id2,bank_ok) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [from, r.date, r.kind, Math.abs(r.amount), r.cat, String(r.payee || '').slice(0, 120), (r.memo || '').slice(0, 200), to, r.kind === 'transfer' ? null : r.link || null, null, now, toSide ? null : iid, toSide ? iid : null, toSide ? null : 2]); n++;
     lines.push([rawLine, 'added', q('SELECT last_insert_rowid() id')[0].id, iid]);
+    } catch (e) {   /* 2.8: this one line is put back as it was; the rest of the file is imported */
+      db.exec('ROLLBACK TO impline'); LOG.ins.length = SN.ins; LOG.del.length = SN.del; LOG.bal.length = SN.bal; lines.length = SN.lines; n = SN.n;
+      for (const k of Object.keys(LOG.upd)) if (!SN.upd.includes(k)) delete LOG.upd[k]; for (const k of Object.keys(LOG.grp)) if (!SN.grp.includes(k)) delete LOG.grp[k];
+      impSkip++; SKIPPED.push((r.payee0 || r.payee || '') + ' ' + r.date + ': ' + e.message);
+      lines.push([{ date: r.date, amount: r.amount, payee: r.payee0 || r.payee, text: r.line || null, file: parsed.digest || null }, 'not saved: ' + e.message, null, r.iid]);
+    } finally { db.exec('RELEASE impline'); }
   }
   if (newCash) toastLater = 'A "Cash in hand" account was made for your ATM withdrawals.';
+  if (impSkip) toastLater = `${impSkip} line${impSkip > 1 ? 's were' : ' was'} not saved (already in the app); the rest is imported.`;
   /* 2.3: the file's OPENING balance starts a new account (or one with nothing before the file): never a guessed 0. If the account
      already has a starting balance or older entries, it is not used (no double counting). */
   if (parsed.opening != null && (dates.length || parsed.openDate)) {   /* 2.4: also a file with only balances */
@@ -4870,8 +4889,8 @@ function multiReview(parts) {
       else { const a = q('SELECT * FROM accounts WHERE id=?', [+v])[0], used2 = parts.filter((p2, k) => k !== i && box.querySelector(`[name=to${k}]`).value === v).length;
         if (!fits(p, a)) { el.innerHTML = `<b class="down">Does not fit: ${p.currency && a.currency && p.currency !== a.currency ? `the file is in ${esc(p.currency)}, the account in ${esc(a.currency)}` : p.credit ? 'this is a credit card, the account is not' : 'this is not a credit card, the account is'}. Choose another.</b>`; return; }
         if (used2) { el.innerHTML = '<b class="down">Two parts of the file cannot go into the same account. Choose another.</b>'; return; }
-        const pr = prepareImport(p, +v, {}), fresh = pr.rows.filter(r => !r.dup).length, mb = pr.rows.filter(r => r.dup === 'maybe').length;
-        el.innerHTML = mb ? `${fresh} new, ${pr.rows.length - fresh - mb} already there. <b>${mb} may already be in the app:</b> after “Import all”, you see ${mb > 1 ? 'them' : 'it'} and choose: the same, or new.` : `${fresh} new, ${pr.rows.length - fresh} already there.`; } });
+        const pr = prepareImport(p, +v, {}), fresh = pr.rows.filter(r => !r.dup).length, mb = pr.rows.filter(r => r.dup === 'maybe').length, els = pr.rows.filter(r => r.dup === 'elsewhere'), ew = els.length ? ` <b class="down">${els.length} already in ${esc(els[0].where)}: skipped. Is ${esc(els[0].where)} the right account for it?</b>` : '';
+        el.innerHTML = mb ? `${fresh} new, ${pr.rows.length - fresh - mb - els.length} already there. <b>${mb} may already be in the app:</b> after “Import all”, you see ${mb > 1 ? 'them' : 'it'} and choose: the same, or new.` + ew : `${fresh} new, ${pr.rows.length - fresh - els.length} already there.` + ew; } });
     box.onchange = show; show();
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
@@ -4996,7 +5015,7 @@ function importReview(parsed, accountId) {
     <label class="f"><span>Into which account?</span><select name="acct">${accts.map(a => `<option value="${a.id}"${a.id === +acc ? ' selected' : ''}>${esc(a.name)}${a.type === 'credit' ? ' (credit card)' : ''}</option>`).join('')}</select></label>
     <div id="imp-sum"></div>
     <div class="btns"><button class="btn" data-f="go">Import</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
-    let prep = null, lastAcct = null, pairChoice = {}, mbChoice = {};
+    let prep = null, lastAcct = null, pairChoice = {}, mbChoice = {}, elseOk = false;
     const show = () => {
       const id = +box.querySelector('[name=acct]').value;
       if (id !== lastAcct) { lastAcct = id; pairChoice = {}; mbChoice = {}; box.querySelectorAll('[data-pairx]').forEach(x => x.remove()); }
@@ -5006,10 +5025,13 @@ function importReview(parsed, accountId) {
       prep.rows.forEach((r, i) => { if (r.pair && i in pairChoice) r.linkPair = pairChoice[i]; });
       prep.rows.forEach((r, i) => { if (r.dup === 'maybe' && mbChoice[i]) { r.same = mbChoice[i] === 'same'; r.include = mbChoice[i] === 'new'; } });
       const maybes = prep.rows.map((r, i) => [r, i]).filter(([r]) => r.dup === 'maybe'), before = 0, open = maybes.filter(([r]) => !r.same && !r.include).length, older = prep.rows.filter(r => !r.dup && r.older).length;
-      const a = prep.account, c = a.currency || home(), fresh = prep.rows.filter(r => !r.dup), dup = prep.rows.length - fresh.length - maybes.length - before;
+      { const ek = box.querySelector('[data-elseok]'); if (ek) elseOk = ek.checked; } prep.elsewhereOk = elseOk;
+      const els = prep.rows.filter(r => r.dup === 'elsewhere'), elsAt = [...new Set(els.map(r => r.where))];
+      const a = prep.account, c = a.currency || home(), fresh = prep.rows.filter(r => !r.dup), dup = prep.rows.length - fresh.length - maybes.length - before - els.length;
       const guessed = fresh.filter(r => r.cat || r.transferTo).length, atm = fresh.filter(r => r.transferTo).length, cashA = cashAccount(id);
       box.querySelector('#imp-sum').innerHTML = `<div class="ie3"><div class="stat"><div class="k">New</div><div class="v">${fresh.length}</div></div><div class="stat"><div class="k">Already here</div><div class="v">${dup}</div></div><div class="stat"><div class="k">Categorised</div><div class="v">${guessed}</div></div></div>
         <p class="sub" style="margin:8px 0">${fmtDate(dates[0])} to ${fmtDate(dates[dates.length - 1])}${parsed.balance != null ? ` · balance in the file: <b>${money(a.type === 'credit' ? Math.abs(parsed.balance) : parsed.balance, c)}</b>${a.type === 'credit' ? (parsed.balance > 0 ? ' in credit (as the file gives it)' : ' owed') : ''} on ${fmtDate(parsed.balDate || dates[dates.length - 1])}` : ''}</p>
+        ${els.length ? `<div class="warn"><b>${els.length} line${els.length > 1 ? 's of this file are' : ' of this file is'} already in ${elsAt.map(esc).join(', ')}</b>: this bank account was imported there before. Is it the right account? If so, choose ${esc(elsAt[0])} above. Otherwise ${els.length > 1 ? 'they are' : 'it is'} skipped here, so nothing is counted twice.<label class="switch" style="padding:6px 0 0"><span>Add ${els.length > 1 ? 'them' : 'it'} here anyway</span><input type="checkbox" data-elseok="1"${elseOk ? ' checked' : ''}></label></div>` : ''}
         ${parsed.currency && a.currency && parsed.currency !== a.currency ? `<div class="warn">The file is in ${esc(parsed.currency)} but this account is in ${esc(a.currency)}.</div>` : ''}
         ${(parsed.rejected || []).length ? `<div class="warn"><b>${parsed.rejected.length} line${parsed.rejected.length > 1 ? 's' : ''} of the file could not be read</b> and ${parsed.rejected.length > 1 ? 'are' : 'is'} not imported: ${parsed.rejected.slice(0, 5).map(r => esc(`${r.date} ${r.payee} ${r.amount} (${r.why})`)).join('; ')}${parsed.rejected.length > 5 ? '…' : ''}. Check ${parsed.rejected.length > 1 ? 'them' : 'it'} against your statement; ${parsed.rejected.length > 1 ? 'they are' : 'it is'} kept in the import's record.</div>` : ''}
         ${parsed.stmtGap != null ? `<div class="warn">The file does not add up: its opening balance plus its lines is ${money(Math.abs(parsed.stmtGap), c)} ${parsed.stmtGap > 0 ? 'less' : 'more'} than its closing balance. Some lines may be missing from it, so its balance is not used. Its lines are still checked one by one.</div>` : ''}
@@ -5024,7 +5046,7 @@ function importReview(parsed, accountId) {
           <label class="mbch"><input type="radio" name="mb${i}" data-mbx="${i}" value="same"${r.same ? ' checked' : ''}> ${r.fp ? 'The same line again: add nothing' : r.conflict ? 'The same: use the file\'s version' : `The same: keep mine (the bank confirms it${Math.abs(r.maybe.amount - Math.abs(r.amount)) >= 0.005 ? ', with the bank\'s amount' : ''})`}</label>
           <label class="mbch"><input type="radio" name="mb${i}" data-mbx="${i}" value="new"${r.include ? ' checked' : ''}> Both are real: add the bank's line</label></div>`).join('')}</div>` : ''}
         <p class="hint">Transactions without a category can be sorted later: tap one under Cash flow. Next time, the same payee gets the same category by itself.</p>`;
-      const nIn = fresh.length + maybes.filter(([r]) => r.include).length, go = box.querySelector('[data-f=go]');
+      const nIn = fresh.length + maybes.filter(([r]) => r.include).length + (elseOk ? els.length : 0), go = box.querySelector('[data-f=go]');
       go.textContent = open ? `Choose for ${open} line${open > 1 ? 's' : ''} first` : nIn ? `Import ${nIn}` : 'Update the balance only'; go.disabled = !!open;
     };
     box.onchange = show; show();
