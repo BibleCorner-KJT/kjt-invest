@@ -16,7 +16,7 @@ const R = await p.evaluate(() => { const res = []; try { const ok = (n, c, i) =>
   run('UPDATE transactions SET to_est=NULL'); BALC = {};
   ok('…confirmed, it counts', acctBalance(2).balance === 73);
   run('UPDATE transactions SET to_est=2'); BALC = {};
-  ok('An amount from before 2.3 that may be an estimate stays counted', acctBalance(2).balance === 73);
+  ok('An amount from before 2.3 that may be an estimate shows — until confirmed (2.9, strict)', acctBalance(2).balance == null);
   // pending vs cleared
   fresh(); acct(1);
   imp(1, [{ date: '2026-11-02', amount: -100, payee: 'A', ref: 'p1' }], { acctId: 'p', balance: 900, balDate: '2026-11-05', opening: 1000, openDate: '2026-11-01' });
