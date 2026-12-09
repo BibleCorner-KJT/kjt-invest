@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "2.5",
+  "version": "2.6",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "8c90af948318fb4a4bdda2302e1a1edd5c4a6366e18d720b695f50095ecc25d8",
-  "notes": "Compact spacing: more fits on each screen. Settings, Look, Spacing: Roomy gives back the old look."
+  "sha256": "cb51361d1a558571b593743879a759d398f439a7ee3b5291d672c455eade441f",
+  "notes": "Transfers between your accounts are never income or spending; bank files kept exactly as they came; the same bank line can't be added twice; Check the books; Reconcile and To check in plain words; tighter screens; Payee; default account; rhodium, iridium, ruthenium."
  },
  "linux": {
-  "version": "2.5",
+  "version": "2.6",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Compact spacing: more fits on each screen. Settings, Look, Spacing: Roomy gives back the old look.",
+  "notes": "Transfers between your accounts are never income or spending; bank files kept exactly as they came; the same bank line can't be added twice; Check the books; Reconcile and To check in plain words; tighter screens; Payee; default account; rhodium, iridium, ruthenium.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "f46400d8415a0d3c4cfd88a93efd35d254e0320823c6868c7863afa51579ecca"
+   "sha256": "4b74171a4cbb9d986bfd77f125776590abd61dc3269cf1df23e46050996bcc45"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "029704f4b5777a2fff9df1cef41c1a2ba033e79139e91da68b8872045994e6ec"
+   "sha256": "a8c609e11035eff117b0b9c6d962034c031a5db095c4ea405132d945be2d4a9f"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "bbeddf189cca9c08b67ea4540b9611d5fca344f270cafde7cdeaf8b1f57540ee"
+   "sha256": "96be35d7a83041f03eac2b0106b9e3757649f2b529c69bc1256cfdcc296d4955"
   }
  }
 }
