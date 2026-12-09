@@ -1,9 +1,9 @@
-/* KJT Finance 2.6 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 2.7 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '2.6';
+const APP_VERSION = '2.7';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -4871,7 +4871,7 @@ function multiReview(parts) {
         if (!fits(p, a)) { el.innerHTML = `<b class="down">Does not fit: ${p.currency && a.currency && p.currency !== a.currency ? `the file is in ${esc(p.currency)}, the account in ${esc(a.currency)}` : p.credit ? 'this is a credit card, the account is not' : 'this is not a credit card, the account is'}. Choose another.</b>`; return; }
         if (used2) { el.innerHTML = '<b class="down">Two parts of the file cannot go into the same account. Choose another.</b>'; return; }
         const pr = prepareImport(p, +v, {}), fresh = pr.rows.filter(r => !r.dup).length, mb = pr.rows.filter(r => r.dup === 'maybe').length;
-        el.innerHTML = mb ? `<b class="down">${mb} line${mb > 1 ? 's look' : ' looks'} like ${mb > 1 ? 'entries' : 'an entry'} already there: this account is not imported here. Import it on its own (choose this file again with only this account) to say which are the same.</b>` : `${fresh} new, ${pr.rows.length - fresh} already there.`; } });
+        el.innerHTML = mb ? `${fresh} new, ${pr.rows.length - fresh - mb} already there. <b>${mb} may already be in the app:</b> after “Import all”, you see ${mb > 1 ? 'them' : 'it'} and choose: the same, or new.` : `${fresh} new, ${pr.rows.length - fresh} already there.`; } });
     box.onchange = show; show();
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
@@ -4881,7 +4881,8 @@ function multiReview(parts) {
         const bads = parts.map((p, i) => { const v = box.querySelector(`[name=to${i}]`).value; if (v === 'skip' || v === 'new') return null; const a = q('SELECT * FROM accounts WHERE id=?', [+v])[0];
           if (!fits(p, a) || parts.some((p2, k) => k !== i && box.querySelector(`[name=to${k}]`).value === v)) return 'fit'; return prepareImport(p, +v, {}).rows.some(r => r.dup === 'maybe') ? 'maybe' : null; });
         if (bads.includes('fit')) { db.exec('ROLLBACK'); return bad('One part does not fit the account chosen for it (see the red line). Nothing was imported.'); }
-        parts.forEach((p, i) => { let v = box.querySelector(`[name=to${i}]`).value; if (v === 'skip' || bads[i] === 'maybe') return;
+        PENDING_PARTS = []; PENDING_ASK = [];
+        parts.forEach((p, i) => { let v = box.querySelector(`[name=to${i}]`).value; if (v === 'skip') return; if (bads[i] === 'maybe') { PENDING_PARTS.push({ p, v: +v }); return; }   /* 2.7: asked line by line right after */
           if (v === 'new') { run('INSERT INTO accounts(name,type,currency,owners,share_pct) VALUES(?,?,?,1,100)', [label(p), p.credit ? 'credit' : p.kindHint === 'SAVINGS' ? 'savings' : 'chequing', p.currency || home()]); v = q('SELECT last_insert_rowid() id')[0].id; }
           n += commitImport(p, +v); accN++; done.push(+v); if (p.acctId) map[mkey(p)] = +v; });
         db.exec('COMMIT');
@@ -4889,7 +4890,8 @@ function multiReview(parts) {
       setSetting('import_map', JSON.stringify(map)); save(); closeSheet(); offerTransfersSoon();
       const diffs = done.map(id => lastReconText(id)).filter(s => s.includes('differs')).length;
       toast(`${n} transaction${n === 1 ? '' : 's'} imported into ${accN} account${accN === 1 ? '' : 's'}`);
-      state.tab = 'accounts'; state.accountId = null; render(); view().scrollTop = 0; setTimeout(() => bankBalanceAsk(done), 500); };
+      state.tab = 'accounts'; state.accountId = null; render(); view().scrollTop = 0;
+      if (PENDING_PARTS.length) { PENDING_ASK = done.slice(); const x = PENDING_PARTS.shift(); setTimeout(() => importReview(x.p, x.v), 500); } else setTimeout(() => bankBalanceAsk(done), 500); };
   });
 }
 /* ---- remembered payees ----
@@ -4982,6 +4984,7 @@ function csvMapForm(rows, accountId, fmt) {
       importReview(p, accountId); };
   });
 }
+let PENDING_PARTS = [], PENDING_ASK = [];   /* 2.7: accounts of a several-account file with lines to ask about, one after the other */
 function importReview(parsed, accountId) {
   let map0 = {}; try { map0 = JSON.parse(getSetting('import_map', '{}')) || {}; } catch (e) { map0 = {}; }
   const accts = q('SELECT * FROM accounts ORDER BY abc(name)').filter(a => acctOpen(a) || a.id === +accountId || a.id === (parsed.acctId && map0[parsed.acctId]));
@@ -5026,7 +5029,7 @@ function importReview(parsed, accountId) {
     };
     box.onchange = show; show();
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
-      if (f === 'cancel') return closeSheet();
+      if (f === 'cancel') { const left = PENDING_PARTS.length; PENDING_PARTS = []; PENDING_ASK = []; closeSheet(); if (left) toast('Stopped: the other accounts of the file with questions were not imported'); return; }
       if (f === 'mball') { box.querySelectorAll(`[data-mbx][value="${e.target.dataset.v}"]`).forEach(x => { x.checked = true; }); return show(); }
       const id = +box.querySelector('[name=acct]').value; let n = 0;
       if (prep.rows.some(r => r.dup === 'maybe' && !r.same && !r.include)) return bad('Choose for each possible duplicate: the same, or both real.');
@@ -5034,7 +5037,7 @@ function importReview(parsed, accountId) {
       db.exec('BEGIN');
       try { n = commitImport(parsed, id, prep); db.exec('COMMIT'); } catch (err) { db.exec('ROLLBACK'); return bad('Import failed: ' + err.message); }
       if (parsed.acctId) { map[(parsed.inst || '') + '/' + parsed.acctId] = id; setSetting('import_map', JSON.stringify(map)); }
-      save(); closeSheet(); offerTransfersSoon(); toast(n ? n + ' transaction' + (n > 1 ? 's' : '') + ' imported' : 'Nothing new to add'); setTimeout(() => bankBalanceAsk([id]), 500); if (toastLater) { const m = toastLater; toastLater = ''; setTimeout(() => toast(m), 2600); }
+      save(); closeSheet(); offerTransfersSoon(); toast(n ? n + ' transaction' + (n > 1 ? 's' : '') + ' imported' : 'Nothing new to add'); setTimeout(() => { if (PENDING_PARTS.length) { PENDING_ASK.push(id); const x = PENDING_PARTS.shift(); importReview(x.p, x.v); } else { const all = PENDING_ASK.concat([id]); PENDING_ASK = []; bankBalanceAsk(all); } }, 500); if (toastLater) { const m = toastLater; toastLater = ''; setTimeout(() => toast(m), 2600); }
       state.tab = 'accounts'; state.accountId = id; render(); view().scrollTop = 0; };
   });
 }
