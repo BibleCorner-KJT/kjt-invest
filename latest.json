@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.1",
+  "version": "3.2",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "886a2f7cbb6525a9c7c2bb106800426fa68f861fba95b718aaa0c2ef7df4611a",
-  "notes": "Rhodium, iridium and ruthenium prices work for everyone, no key needed (Umicore's daily public price, with price history)."
+  "sha256": "1bac9babf67a74e7a5b119a65b97a5fca6da630cd6b89f459a9c9efa45c77f7e",
+  "notes": "About \u203a Sources: every place the app takes information from, and every text it quotes."
  },
  "linux": {
-  "version": "3.1",
+  "version": "3.2",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Rhodium, iridium and ruthenium prices work for everyone, no key needed (Umicore's daily public price, with price history).",
+  "notes": "About \u203a Sources: every place the app takes information from, and every text it quotes.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "fdb739e351330fddcbc699c3c8ce6f3c67cbea4f8fa8733f7eba6072cc6f8bad"
+   "sha256": "d471682fe628a4720c787b82cd17c0c8d250e1eedaa2a26b94ee804b841e5b00"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "3523c1c2b0476b09b2b9a0edad585a16d23f5273a66df22ad2f3966899222705"
+   "sha256": "c4d6669043b5a2c1b48e94b4e839d593b631a2ef19a6a04ad2336689b0f153a9"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "d2ac869cfecd6560c14988d3480550024e2b0bda35af88e7ab0bb939de49e35f"
+   "sha256": "fb7403c010c69addec735bada803b9e83cae5633c150332d261e0aaf5585b0ae"
   }
  }
 }
