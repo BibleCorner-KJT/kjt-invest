@@ -2120,7 +2120,7 @@ function accountForm(id, copyOf) {
     <div class="f2"><label class="f"><span>Type</span><select name="type">${Object.entries(ACCT_TYPES).map(([k, l]) => `<option value="${k}"${k === a.type ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Currency</span><select name="currency">${curOptions(a.currency || home())}</select></label></div>
     ${field('institution', 'Bank (optional)', a.institution, 'autocomplete="off"')}
-    ${id ? '' : `<span id="bal-wrap">${field('balance', 'Balance today', null)}</span>`}
+    ${id ? `<div class="btns" style="margin:0 0 8px"><button type="button" class="btn light" data-f="opening">Set the opening balance…</button></div>` : `<div class="f2" id="bal-wrap">${field('balance', 'Opening balance', null)}<label class="f"><span>On</span><input type="date" name="open_day" value="${today()}"></label></div><p class="sub" style="margin:-4px 0 8px">What the account held on that day (from a statement). Transactions after it add to it. Leave it empty for 0.</p>`}
     <div class="f2">${field('interest_rate', 'Interest % a year (optional)', a.interest_rate)}
 <span id="limit-wrap">${field('credit_limit', 'Credit limit', a.credit_limit)}<label class="f" id="exp-wrap"><span>Card expires (month / year)</span><input type="month" name="expires" value="${esc(a.expires || '')}"></label></span></div>
     <p class="hint" id="loc-hint" hidden></p>
@@ -2135,10 +2135,11 @@ function accountForm(id, copyOf) {
       box.querySelector('#limit-wrap').style.display = cr || lc || ch ? '' : 'none'; box.querySelector('#exp-wrap').style.display = cr ? '' : 'none';
       box.querySelector('[name=credit_limit]').closest('label').querySelector('span').textContent = ch ? 'Overdraft limit (optional)' : 'Credit limit';
       const lh = box.querySelector('#loc-hint'); lh.hidden = !(lc || ch); lh.textContent = lc ? 'Enter the balance as a minus amount when you owe (e.g. −5,000). The app shows what is available and about how much interest a month.' : 'With an overdraft limit, a balance below zero shows as overdraft used, with about how much interest a month.';
-      const bl = box.querySelector('#bal-wrap span'); if (bl) bl.textContent = cr ? 'What you owe today' : ts.value === 'cash' ? 'Cash you have now (optional)' : lc ? 'Balance today (minus if you owe)' : 'Balance today';
+      const bl = box.querySelector('#bal-wrap span'); if (bl) bl.textContent = cr ? 'Opening balance: what you owed' : ts.value === 'cash' ? 'Opening balance: cash you had' : lc ? 'Opening balance (minus if you owed)' : 'Opening balance';
       const ir = box.querySelector('[name=interest_rate]').closest('label').querySelector('span'); ir.textContent = cr ? 'Interest % a year (optional)' : 'Interest % a year (optional)'; };
     ts.onchange = sync; sync();
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
+      if (f === 'opening') { closeSheet(); return setTimeout(() => openingSheet(id), 250); }
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return accountForm(null, cp); }
       if (f === 'delete') {   /* 2.2: transfers with your other accounts are part of THEIR history: an account with them is closed, not deleted */
@@ -2162,7 +2163,7 @@ function accountForm(id, copyOf) {
         if (d.status === 'closed') { const bb = acctBalance(id); if (bb && Math.abs(bb.balance) > 0.005) setTimeout(() => toast('Closed. It still holds ' + money(Math.abs(bb.balance), d.currency) + ', so it is still counted in your totals.'), 300); } }
       else { run('INSERT INTO accounts(name,type,institution,currency,interest_rate,owners,notes,share_pct,co_owners,credit_limit) VALUES(?,?,?,?,?,?,?,?,?,?)', vals);
         const nid = q('SELECT last_insert_rowid() id')[0].id; run('UPDATE accounts SET expires=?, no_total=? WHERE id=?', [exp, box.querySelector('[name=no_total]').checked ? 1 : null, nid]);
-        if (bal != null) { const now = Date.now(); run('INSERT INTO account_balances(account_id,date,balance,note,created,cut) VALUES(?,?,?,?,?,?)', [nid, today(), bal, d.type === 'cash' ? 'First count' : 'Opening balance', now, now]);   /* 2.2: an opening balance is where it starts: what you enter after it counts after */
+        if (bal != null) { const now = Date.now(), od = /^\d{4}-\d{2}-\d{2}$/.test(d.open_day || '') ? d.open_day : today(); run('INSERT INTO account_balances(account_id,date,balance,note,created,cut) VALUES(?,?,?,?,?,?)', [nid, od, bal, d.type === 'cash' ? 'First count' : 'Opening balance', now, od === today() ? now : null]);   /* 2.2: an opening balance is where it starts: what you enter after it counts after */
           const ok = cutOk(); ok.push(q('SELECT last_insert_rowid() id')[0].id); setSetting('cut_ok', JSON.stringify(ok)); }
         state.tab = 'accounts'; state.accountId = nid; }
       save(); closeSheet(); render(); };
@@ -2392,7 +2393,7 @@ function renderMore() {
     <h3 class="ieh">For a spreadsheet (CSV)</h3><p class="sub">Opens in LibreOffice Calc, Excel or Google Sheets. Amounts in each item's own currency, with your share.</p>
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
   h += `<div class="card"><h3 class="ieh" style="margin-top:0">Start fresh</h3><p class="sub">Erases everything on this device (accounts, transactions, assets, loans…) so you can import again cleanly. Your settings stay. Export a backup first.</p>
-    <div class="btns"><button class="btn light" data-act="books">The books (double entry)</button><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
+    <div class="btns"><button class="btn light" data-act="bal-check">Are my balances right?</button><button class="btn light" data-act="books">The books (double entry)</button><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
   if (appInfo && appInfo.flathub) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION}, installed from Flathub. Software (or <code>flatpak update</code>) keeps it up to date.</p></div>`;
   else h += `<h2 class="sect">Updates</h2><div class="card">
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
@@ -2827,6 +2828,8 @@ view().addEventListener('click', e => {
     case 'stewardship': state.tab = 'stewardship'; render(); view().scrollTop = 0; break;
     case 'recon': state.tab = 'recon'; state.reconId = d.id ? +d.id : null; render(); view().scrollTop = 0; break;
     case 'find-xfer': offerTransfers(false); break;
+    case 'bal-check': balancesCheckSheet(); break;
+    case 'opening': openingSheet(+d.id); break;
     case 'transit-ok': run('UPDATE transactions SET transit=NULL WHERE id=?', [+d.id]); BALC = {}; save(); toast('Counted on both sides now'); render(); break;
     case 'clr-set': run('UPDATE transactions SET clr=? WHERE id=?', [d.v || null, +d.id]); BALC = {}; save(); toast(d.v === 'p' ? 'Marked: not in the bank yet' : d.v === 'c' ? 'Marked: it is in the bank' : 'Mark removed'); render(); break;
     case 'books': booksSheet(); break;
@@ -5708,6 +5711,85 @@ function dryRun(fn, ids) { const before = ids.map(i => (acctBalance(i) || {}).ba
   return { r, before, after }; }
 const balChanges = (ids, D) => ids.map((i, k) => [q('SELECT * FROM accounts WHERE id=?', [i])[0], D.before[k], D.after[k]]).filter(([a, x, y]) => a && Math.abs(x - y) >= 0.005)
   .map(([a, x, y]) => `${a.name}: ${money(x, a.currency || home())} → ${money(y, a.currency || home())}`);
+/* 3.0: the opening balance worked out for you. You type the balance your bank shows (today, or on a statement's date); the app puts the
+   opening balance the day before your first transaction, so that it plus every transaction adds up to exactly that. */
+function openingPlan(aid, target, day) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [aid])[0]; if (!a) return { err: 'No such account.' };
+  const c = a.currency || home(), sc = minorOf(c), cr = a.type === 'credit';
+  const T = q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=?', [aid, aid]).filter(t => !t.nobal);
+  const days = T.map(t => txDay(t, aid)).sort(), first = days[0] || day, openDay = days.length ? dstr(dnum(first) - 1) : day;
+  if (day < openDay) return { err: `Your first transaction is on ${fmtDate(first)}: choose a date on or after it.` };
+  let S = 0, unk = 0; for (const t of T) { if (txDay(t, aid) > day) continue; const v = txEffect(t, aid, c); if (v == null) unk++; else S += Math.round(v * sc); }
+  if (unk) return { err: `${unk} transfer${unk > 1 ? 's' : ''} between currencies before that day ${unk > 1 ? 'have' : 'has'} no amount yet (—). Type what arrived first (To check, 💱), then work out the opening balance.` };
+  const cT = Math.round((cr ? -Math.abs(target) : target) * sc), cOpen = cT - S, stored = (cr ? -cOpen : cOpen) / sc;
+  const later = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) AND date>? AND date<=? ORDER BY date', [aid, openDay, day]);
+  const old = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) AND date<=? ORDER BY date DESC, id DESC LIMIT 1', [aid, openDay])[0];
+  return { a, c, cr, openDay, stored, later, old, n: T.filter(t => txDay(t, aid) <= day).length };
+}
+function openingApply(P, compareLater) {
+  if (compareLater) for (const b of P.later) run('UPDATE account_balances SET compare=1 WHERE id=?', [b.id]);   /* they are still compared with, never lost */
+  if (P.old) run("UPDATE account_balances SET date=?, balance=?, note='Opening balance', compare=NULL, cut=NULL WHERE id=?", [P.openDay, P.stored, P.old.id]);
+  else run("INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(?,?,?,'Opening balance',?)", [P.a.id, P.openDay, P.stored, Date.now()]);
+}
+function openingSheet(aid) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [aid])[0]; if (!a) return; const c = a.currency || home(), cr = a.type === 'credit', b = acctBalance(aid);
+  openSheet(`<h2>Set the opening balance</h2>
+    <p class="sub" style="margin-top:0">Type the balance your bank shows (today, or on a statement’s date). The app works out the opening balance before your first transaction, so that it and all your transactions add up to exactly that.</p>
+    <div class="f2">${field('target', cr ? 'Owed, as the bank shows it' : 'Balance, as the bank shows it', b && b.balance != null ? (cr ? Math.abs(b.balance) : b.balance) : null)}<label class="f"><span>On</span><input type="date" name="day" value="${today()}"></label></div>
+    <div id="op-out" class="rblock"></div>
+    <label class="switch" id="op-later" style="display:none"><span>Use it, and only compare with the later bank balances<small class="sub" style="display:block" id="op-later-t"></small></span><input type="checkbox" name="cmp"></label>
+    <div class="btns"><button class="btn" data-f="go">Set the opening balance</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    const out = box.querySelector('#op-out'), go = box.querySelector('[data-f=go]'), lw = box.querySelector('#op-later');
+    let P = null;
+    const show = () => { const d = formData(box), v = moneyNum(d.target, c); P = null;
+      if (v == null || !d.day) { out.innerHTML = '<div class="sub">Type the balance and its date.</div>'; go.disabled = true; return; }
+      P = openingPlan(aid, v, d.day); if (P.err) { out.innerHTML = `<div class="warn">${esc(P.err)}</div>`; go.disabled = true; return; }
+      lw.style.display = P.later.length ? '' : 'none'; if (P.later.length) box.querySelector('#op-later-t').textContent = `${P.later.length} bank balance${P.later.length > 1 ? 's' : ''} after it (${P.later.map(x => fmtDate(x.date)).slice(0, 3).join(', ')}) set${P.later.length > 1 ? '' : 's'} your balance now, so an opening balance changes nothing until they are only compared with. They stay, and any difference shows in Reconcile.`;
+      const cmp = box.querySelector('[name=cmp]').checked, D = dryRun(() => openingApply(P, cmp), [aid]), after = D.after[0];
+      const at = dryRun(() => { openingApply(P, cmp); BALC = {}; return (acctBalance(aid, d.day) || {}).balance; }, [aid]).r;
+      out.innerHTML = `<div class="rrow"><span>Opening balance, ${fmtDate(P.openDay)}</span><b>${money(cr ? Math.abs(P.stored) : P.stored, c)}${cr ? ' owed' : ''}</b></div>
+        <div class="rrow"><span>+ ${P.n} transaction${P.n === 1 ? '' : 's'} to ${fmtDate(d.day)}</span><b>${at == null ? '—' : money(cr ? Math.abs(at) : at, c)}</b></div>
+        <div class="rrow"><span>Balance today</span><b>${money(D.before[0], c)} → ${money(after, c)}</b></div>
+        ${P.old ? `<div class="sub">Replaces the opening balance of ${fmtDate(P.old.date)} (${money(cr ? Math.abs(P.old.balance) : P.old.balance, c)}).</div>` : ''}`;
+      go.disabled = !!P.later.length && !cmp; };
+    box.oninput = box.onchange = show; show();
+    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') return closeSheet(); if (f !== 'go' || !P || P.err) return;
+      db.exec('BEGIN'); try { openingApply(P, box.querySelector('[name=cmp]').checked); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was changed: ' + er.message); }
+      BALC = {}; save(); closeSheet(); toast('Opening balance set: everything adds up to the balance you typed'); render(); };
+  });
+}
+/* 3.0: "are your balances right?" every open account with its balance today; for each one that is not, you type the right
+   one and the app sets the opening balance by itself (nothing changes until you press the button) */
+function balancesCheckSheet() {
+  const L = q('SELECT * FROM accounts ORDER BY name').filter(acctOpen).map(a => ({ a, b: acctBalance(a.id), n: q('SELECT COUNT(*) n FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id])[0].n })).filter(x => x.n || (x.b && x.b.balance != null));
+  if (!L.length) return toast('No accounts with transactions yet');
+  openSheet(`<h2>Are these balances right?</h2>
+    <p class="sub" style="margin-top:0">Look at each one against your bank. If one is not right, tap <b>Not right</b> and type what the bank shows today: the app sets that account’s opening balance so that all its transactions add up to it.</p>
+    <div class="txns">${L.map(({ a, b, n }) => { const c = a.currency || home(), cr = a.type === 'credit', v = b && b.balance != null ? b.balance : null;
+      return `<div class="txn" data-aid="${a.id}"><div class="txn-top"><span class="txn-desc"><b>${esc(a.name)}</b></span><span class="strongv" style="margin-left:auto">${v == null ? '—' : cr ? money(Math.abs(v), c) + (v < 0 ? ' owed' : '') : money(v, c)}</span></div>
+        <div class="sub">${n} transaction${n === 1 ? '' : 's'}${q("SELECT 1 FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) LIMIT 1", [a.id]).length ? '' : ' · no opening balance yet (starts from 0)'}</div>
+        <div class="btns" style="margin:4px 0 0"><button class="btn light small" data-ok="${a.id}">✓ Right</button><button class="btn light small" data-no="${a.id}">Not right</button></div>
+        <div class="bcfix" hidden><div class="f2">${field('t' + a.id, cr ? 'Owed, as the bank shows it today' : 'What the bank shows today', null)}</div><div class="sub bcout"></div></div></div>`; }).join('')}</div>
+    <div class="btns"><button class="btn" data-f="go" disabled>Set the opening balances</button><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    const plans = {};
+    const upd = () => { let k = 0;
+      for (const el of box.querySelectorAll('.txn[data-aid]')) { const aid = +el.dataset.aid, fx = el.querySelector('.bcfix'); if (fx.hidden) { delete plans[aid]; continue; }
+        const a = L.find(x => x.a.id === aid).a, c = a.currency || home(), v = moneyNum(el.querySelector(`[name=t${aid}]`).value, c), out = el.querySelector('.bcout');
+        if (v == null) { delete plans[aid]; out.textContent = ''; continue; }
+        const P = openingPlan(aid, v, today()); if (P.err) { delete plans[aid]; out.innerHTML = `<span class="down">${esc(P.err)}</span>`; continue; }
+        plans[aid] = P; k++;
+        out.innerHTML = `Opening balance ${fmtDate(P.openDay)}: <b>${money(P.cr ? Math.abs(P.stored) : P.stored, c)}</b>${P.later.length ? ` · ${P.later.length} later bank balance${P.later.length > 1 ? 's' : ''} will only be compared with (still shown in Reconcile)` : ''}`; }
+      const go = box.querySelector('[data-f=go]'); go.disabled = !k; go.textContent = k ? `Set ${k} opening balance${k > 1 ? 's' : ''}` : 'Set the opening balances'; };
+    box.oninput = upd;
+    box.onclick = e => { const t = e.target.closest('button'); if (!t) return;
+      if (t.dataset.ok) { const el = t.closest('.txn'); el.querySelector('.bcfix').hidden = true; el.style.opacity = .55; t.textContent = '✓ Right'; upd(); return; }
+      if (t.dataset.no) { const el = t.closest('.txn'); el.style.opacity = 1; el.querySelector('.bcfix').hidden = false; el.querySelector('input').focus(); upd(); return; }
+      const f = t.dataset.f; if (f === 'cancel') return closeSheet(); if (f !== 'go') return;
+      const ids = Object.keys(plans).map(Number); if (!ids.length) return;
+      db.exec('BEGIN'); try { for (const id of ids) openingApply(plans[id], true); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was changed: ' + er.message); }
+      BALC = {}; save(); closeSheet(); toast(`${ids.length} opening balance${ids.length > 1 ? 's' : ''} set: those accounts now add up to what the bank shows`); render(); };
+  });
+}
 async function correctEveryAccount() {
   const todo = q('SELECT * FROM accounts').filter(a => reconPeriods(a).some(pOff)); if (!todo.length) return toast('Every account already agrees with the bank ✓');
   const ids = todo.map(a => a.id), D = dryRun(() => todo.reduce((n, a) => n + fixPeriods(a), 0), ids), ch = balChanges(ids, D);
@@ -5822,7 +5904,7 @@ function renderRecon(id) {
         <p class="sub" style="margin:4px 0 0">The bank’s: your balance becomes ${show(bankV)} from ${fmtDate(lastB.date)}${lp && lp.pending && lp.pending.length ? `, plus your ${lp.pending.length} entr${lp.pending.length > 1 ? 'ies' : 'y'} not in the bank yet` : ''}. The app’s: nothing changes and it stops asking. Or look below for the transaction that is missing, doubled or wrong.</p>`
       : !same && lastB.compare === 2 ? '<p class="sub" style="margin:4px 0 0">You chose to keep the app’s balance for this one.</p>' : ''}`}
     ${b && b.balance != null ? `<div class="rrow" style="margin-top:6px"><span>Balance today</span><b>${show(b.balance)}</b></div>` : ''}
-    <div class="btns">${isCash ? `<button class="btn light" data-act="add-balance" data-id="${a.id}">Count your cash</button>` : `<button class="btn light" data-act="bank-import" data-id="${a.id}">Import a bank file</button><button class="btn light" data-act="stmt-bal" data-id="${a.id}">Type a statement balance</button>`}</div></div>`;
+    <div class="btns">${isCash ? `<button class="btn light" data-act="add-balance" data-id="${a.id}">Count your cash</button>` : `<button class="btn light" data-act="bank-import" data-id="${a.id}">Import a bank file</button><button class="btn light" data-act="stmt-bal" data-id="${a.id}">Type a statement balance</button>`}<button class="btn light" data-act="opening" data-id="${a.id}">Set the opening balance</button></div></div>`;
   if (months.length) {
     let yr = null;
     h += `<h2 class="sect">Month by month <span class="sub">tap a month to see its transactions</span></h2><div class="card"><div class="rtab"><div class="rth"><span>Month</span><span>${cr ? 'Owed' : isCash ? 'Counted' : 'Bank'}</span><span>Bank − app</span></div>`;
@@ -7377,6 +7459,9 @@ function checkItems() {
       : `${esc(t.payee || '')}, due ${fmtDate(t.date)}: ${out1 ? 'was it paid?' : 'did it arrive?'}`;
     out.push({ key: 'rent:' + t.id, ico: co ? '🤝' : '🔁', title, sub: `${m} expected. It is counted for the property but not in your balance yet. Your next bank file confirms it by itself.${co && !out1 ? ' If it is small, you can forgive it: it then counts as settled, and your balance does not change.' : ''}`,
       btns: `<button class="btn small" data-act="rent-got" data-id="${t.id}">✓ ${out1 ? 'Paid' : co ? 'They paid' : 'It arrived'}</button><button class="btn light small" data-act="rent-none" data-id="${t.id}">✗ Not paid${co && !out1 ? ' yet' : ''}</button>${co && !out1 ? `<button class="btn light small" data-act="rent-forgive" data-id="${t.id}">Forgive</button>` : ''}<button class="btn light small" data-act="edit-tx" data-id="${t.id}">Open</button>` }); }
+  { /* 3.0: accounts with transactions but no opening balance start from 0: almost always not what the bank shows */
+    const z = q("SELECT a.* FROM accounts a WHERE EXISTS (SELECT 1 FROM transactions t WHERE t.account_id=a.id OR t.to_account_id=a.id) AND NOT EXISTS (SELECT 1 FROM account_balances b WHERE b.account_id=a.id AND (b.compare IS NULL OR b.compare=0))").filter(acctOpen).filter(a => a.type !== 'cash' || true);
+    if (z.length) out.push({ key: 'noopen:' + z.map(a => a.id).join(','), ico: '🏁', title: `${z.length} account${z.length > 1 ? 's have' : ' has'} no opening balance`, sub: `${z.slice(0, 4).map(a => esc(a.name)).join(', ')}${z.length > 4 ? '…' : ''}: the balance starts from 0, so it is probably not what the bank shows. Check each one; for one that is not right, type what the bank shows and the app sets the opening balance.`, btns: '<button class="btn small" data-act="bal-check">Are my balances right?</button>' }); }
   { /* 2.9: transfers only ONE bank has shown: the other side is on its way */
     const T = q('SELECT t.*, a.name an, b.name bn, a.currency ac, b.currency bc FROM transactions t JOIN accounts a ON a.id=t.account_id JOIN accounts b ON b.id=t.to_account_id WHERE t.transit IN (1,2) ORDER BY t.date');
     if (T.length) out.push({ key: 'transit:' + T.length + ':' + T[T.length - 1].id, ico: '🚚', title: `${T.length} transfer${T.length > 1 ? 's' : ''} on ${T.length > 1 ? 'their' : 'its'} way`, sub: `One bank has shown ${T.length > 1 ? 'them' : 'it'}; the other account's bank not yet. Until it does, the money counts in neither account (in transit). ${T.slice(0, 4).map(t => `${fmtDate(t.date)}: ${money(t.amount, t.ac || H)} ${esc(t.an)} → ${esc(t.bn)}${t.transit === 2 ? ' (sent, not shown by ' + esc(t.an) + ')' : ''}`).join('; ')}${T.length > 4 ? '…' : ''}. The next bank file confirms ${T.length > 1 ? 'them' : 'it'} by itself.`,
