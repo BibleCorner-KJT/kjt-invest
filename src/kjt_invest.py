@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '3.0'
+VERSION = '3.1'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -302,7 +302,7 @@ class Tracker:
         if not url.startswith('https://'):
             return self.reply(msg_id, {'error': 'only https'})
         req = urllib.request.Request(url, headers={'User-Agent': ua or ('KJTFinance/' + VERSION),
-                                                   'Accept': 'application/json, application/xml, text/xml'})
+                                                   'Accept': 'application/json, application/xml, text/xml, text/csv, */*;q=0.5'})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 self.reply(msg_id, {'status': r.status, 'body': r.read().decode('utf-8', 'replace')})

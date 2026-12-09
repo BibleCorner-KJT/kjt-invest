@@ -7,17 +7,17 @@ await p.goto('http://localhost:8765/index.html'); await p.waitForTimeout(1300);
 const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) => res.push((c ? 'PASS ' : 'FAIL ') + n + (i != null ? '  [' + i + ']' : '')); try {
   setSetting('auto_update', '0'); setSetting('auto_prices', '0');
   db = new SQL.Database(); prepareDb(); clearCats(); loadFx(); BALC = {};
-  // metals-api answer, mocked
-  const nat0 = native; setSetting('metalsapi_key', 'k');
-  window.native = async (cmd, a) => cmd === 'httpGet' && /metals-api/.test(a.url) ? { status: 200, body: JSON.stringify({ success: true, base: 'USD', rates: { XRH: 1 / 4650, USDXIR: 4500, XRU: 1 / 450, XAU: 1 / 2650 } }) } : cmd === 'httpGet' ? { status: 0 } : nat0(cmd, a);
-  const o = await fetchMetalSource('metalsapi'); window.native = nat0;
-  ok('Metals-API: rhodium, iridium, ruthenium read (both answer styles)', Math.round(o.XRH) === 4650 && o.XIR === 4500 && Math.round(o.XRU) === 450, JSON.stringify(o));
-  ok('…asked at most once a day (free plan: 50 a month)', !!getSetting('metalsapi_last', ''));
+  // Umicore's CSV, mocked as it really comes ("Date";"$ / toz" then "2026-12-08";8,600.00)
+  const nat0 = native, csv = { RH: '"Date";"$ / toz"\n"2026-12-04";8,550.00\n"2026-12-08";8,600.00\n', IR: '"Date";"$ / toz"\n"2026-12-08";9,800.00\n', RU: '"Date";"$ / toz"\n"2026-12-07";1,650.00\n"2026-12-08";1,600.00\nbad;line\n' };
+  window.native = async (cmd, a) => { if (cmd === 'httpGet' && /umicore/.test(a.url)) { const m = /csv\/(RH|IR|RU)\//.exec(a.url); return { status: 200, body: csv[m[1]] }; } return cmd === 'httpGet' ? { status: 0 } : nat0(cmd, a); };
+  const o = await fetchMetalSource('umicore'); window.native = nat0;
+  ok('Umicore: rhodium, iridium, ruthenium read (no key)', o.XRH === 8600 && o.XIR === 9800 && o.XRU === 1600, JSON.stringify(o));
+  ok('…no key anywhere: no Metals-API source, no key box', !METAL_SOURCES.some(x => /metals-?api/i.test(x.id + x.name)) && (() => { state.tab = 'settings'; state.setSec = 'sources'; render(); return !document.getElementById('mapi-key'); })());
   let none = true; window.native = async (cmd, a) => { if (cmd === 'httpGet' && /gold-api|yahoo/.test(a.url) && /XRH|XIR|XRU/.test(a.url)) none = false; return cmd === 'httpGet' ? { status: 0 } : nat0(cmd, a); };
   await fetchMetalSource('goldapi'); await fetchMetalSource('yahoo'); window.native = nat0;
   ok('Free sources are not asked for metals they do not have', none);
-  run("INSERT INTO prices(symbol,price,currency,updated,source) VALUES('XRH',4650,'USD',?,'entered by you')", [new Date().toISOString()]);
-  ok('A rhodium price typed in is used', spot('XRH') && spot('XRH').price === 4650);
+  run("INSERT INTO prices(symbol,price,currency,updated,source) VALUES('XRH',8600,'USD',?,'Umicore')", [new Date().toISOString()]);
+  ok('A rhodium price is used', spot('XRH') && spot('XRH').price === 8600);
   state.tab = 'markets'; render();
   ok('The Prices page shows rhodium, iridium, ruthenium', /Rhodium.*Iridium.*Ruthenium/.test(document.getElementById('view').textContent));
   // default account

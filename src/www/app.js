@@ -1,9 +1,9 @@
-/* KJT Finance 3.0 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.1 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.0';
+const APP_VERSION = '3.1';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -11,9 +11,9 @@ const METALS = [
   { sym: 'XAG', name: 'Silver', purity: 0.999 },
   { sym: 'XPT', name: 'Platinum', purity: 0.9995 },
   { sym: 'XPD', name: 'Palladium', purity: 0.9995 },
-  { sym: 'XRH', name: 'Rhodium', purity: 0.999, pgm: 1 },   /* 2.6: the rarer platinum-group metals; no free public price: Metals-API (your free key) or a price you type */
-  { sym: 'XIR', name: 'Iridium', purity: 0.999, pgm: 1 },
-  { sym: 'XRU', name: 'Ruthenium', purity: 0.999, pgm: 1 },
+  { sym: 'XRH', name: 'Rhodium', purity: 0.999, pgm: 'RH' },   /* 3.1: the rarer platinum-group metals: Umicore's daily price (free, public, no key) */
+  { sym: 'XIR', name: 'Iridium', purity: 0.999, pgm: 'IR' },
+  { sym: 'XRU', name: 'Ruthenium', purity: 0.999, pgm: 'RU' },
 ];
 const METAL = Object.fromEntries(METALS.map(m => [m.sym, m]));
 const UNITS = { ozt: 'troy oz', g: 'grams', kg: 'kilograms' };
@@ -286,6 +286,7 @@ function prepareDb() { BALC = {};
     const g = getSetting('dbgen', ''), t0 = g ? parseInt(g.slice(-8), 36) : 0;
     if (t0 > 1.6e12) run('UPDATE transactions SET to_est=2 WHERE to_est=1 AND COALESCE(created,0)<?', [t0]); else run('UPDATE transactions SET to_est=2 WHERE to_est=1');
     setSetting('est_v24', '1'); }
+  if (getSetting('metalsapi_key', null) != null || getSetting('metalsapi_last', null) != null) { run("DELETE FROM settings WHERE key IN ('metalsapi_key','metalsapi_last')"); run("DELETE FROM source_quotes WHERE source='metalsapi'"); }   /* 3.1: no keys: that source is gone */
   if (!getSetting('dbgen', '')) setSetting('dbgen', Math.random().toString(36).slice(2) + Date.now().toString(36));   /* this database's own name: an undo never reaches another one */
   /* 3.0: the double-entry journal. Every entry is postings (in the currency's own whole units) that add up to zero in each currency;
      the database refuses to seal an entry that does not, and refuses any change to a sealed entry's postings. Built from your
@@ -809,7 +810,7 @@ const METAL_SOURCES = [
   { id: 'goldapi', name: 'gold-api.com' },
   { id: 'yahoo', name: 'Yahoo Finance (futures)' },
   { id: 'fawaz', name: 'Currency API' },
-  { id: 'metalsapi', name: 'Metals-API (your key)' },
+  { id: 'umicore', name: 'Umicore' },
 ];
 const SRC_NAME = Object.fromEntries(FX_SOURCES.concat(METAL_SOURCES).map(s => [s.id, s.name]));
 let fawazCache = null;
@@ -830,12 +831,10 @@ async function fetchMetalSource(id) {
     } else if (id === 'yahoo') {
       for (const m of METALS) { if (!YAHOO[m.sym]) continue; const b = await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(YAHOO[m.sym])}?range=1d&interval=1d`, null, 'Mozilla/5.0'); if (!b) continue;
         const meta = JSON.parse(b).chart.result[0].meta; if (meta.regularMarketPrice > 0) out[m.sym] = +meta.regularMarketPrice; }
-    } else if (id === 'metalsapi') {
-      const key = (getSetting('metalsapi_key', '') || '').trim(); if (!key) return out;
-      const last = getSetting('metalsapi_last', ''); if (last && Date.now() - new Date(last) < 20 * 3600e3) { for (const r of q("SELECT code, value FROM source_quotes WHERE source='metalsapi' AND kind='metal'")) out[r.code] = r.value; return out; }
-      const b = await getText('https://metals-api.com/api/latest?access_key=' + encodeURIComponent(key) + '&base=USD&symbols=' + METALS.map(m => m.sym).join(','));
-      if (!b) return out; const d = JSON.parse(b); if (!d.success || !d.rates) return out; setSetting('metalsapi_last', new Date().toISOString());
-      for (const m of METALS) { const direct = d.rates['USD' + m.sym], inv = d.rates[m.sym]; const v = direct > 0 ? direct : inv > 0 ? 1 / inv : null; if (v > 0) out[m.sym] = +v; }
+    } else if (id === 'umicore') {   /* 3.1: Umicore's daily price ($ per troy ounce), a CSV per metal: "Date";"$ / toz" then "2026-12-08";8,600.00 */
+      const to = today(), from = dstr(dnum(to) - 14);
+      for (const m of METALS) { if (!m.pgm) continue; const b = await getText(`https://pmm.umicore.com/api/chart/export/csv/${m.pgm}/${from}/${to}/AMUS/`); if (!b) continue;
+        const rows = umicoreRows(b); if (rows.length) out[m.sym] = rows[rows.length - 1][1]; }
     } else if (id === 'fawaz') {
       const b = fawazCache || await getText(FX_SOURCES[3].url, FX_SOURCES[3].alt); if (!b) return out;
       const d = JSON.parse(b).usd || {}; for (const m of METALS) { const v = d[m.sym.toLowerCase()]; if (v > 0) out[m.sym] = 1 / v; }
@@ -891,11 +890,9 @@ function renderSources() {
     <div class="switch"><span>Update prices when the app opens</span><input type="checkbox" id="src-auto"${getSetting('auto_prices', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub">Last updated ${when(getSetting('prices_updated'))}.</p><div class="btns"><button class="btn" data-act="update">Update now</button></div></div>`;
   h += group('fx', 'Exchange rates', 'For converting between currencies and your totals.', FX_SOURCES, 'fx_source', id => cnt(fx, id));
-  h += group('metal', 'Precious metals', 'Spot prices for gold, silver, platinum and palladium. Rhodium, iridium and ruthenium have no free public price: paste a free Metals-API key below (50 updates a month; the app asks once a day), or tap a metal’s price under Prices to type it.', METAL_SOURCES, 'metal_source', id => cnt(mt, id));
-  h += `<div class="card"><label class="f"><span>Metals-API key (optional, for rhodium, iridium, ruthenium)</span><input id="mapi-key" autocomplete="off" spellcheck="false" placeholder="free key from metals-api.com" value="${esc(getSetting('metalsapi_key', ''))}"></label><p class="sub" style="margin:0">Kept only in your database. Get one free at metals-api.com (sign up, copy the “API key”).</p></div>`;
+  h += group('metal', 'Precious metals', 'Spot prices for gold, silver, platinum and palladium. Rhodium, iridium and ruthenium: Umicore’s daily price (a large refiner; it does not change on weekends).', METAL_SOURCES, 'metal_source', id => cnt(mt, id));
   h += group('stock', 'Stocks, ETFs and funds', 'For your investments, the watchlist and the practice world. When both answer and differ by more than 5%, Yahoo Finance is used.', STOCK_SOURCES, 'stock_source', stockN);
   view().innerHTML = h;
-  { const mk = document.getElementById('mapi-key'); if (mk) mk.onchange = () => { setSetting('metalsapi_key', mk.value.trim()); setSetting('metalsapi_last', ''); save(); toast(mk.value.trim() ? 'Saved. Press ↻ to get rhodium, iridium and ruthenium prices.' : 'Key removed'); }; }
   view().querySelectorAll('[data-src]').forEach(cb => cb.onchange = () => { const o = srcOff(); if (cb.checked) o.delete(cb.dataset.src); else o.add(cb.dataset.src);
     if ([...o].filter(k => k.startsWith(cb.dataset.src.split(':')[0] + ':')).length >= (cb.dataset.src.startsWith('fx:') ? FX_SOURCES : cb.dataset.src.startsWith('metal:') ? METAL_SOURCES : STOCK_SOURCES).length) { cb.checked = true; o.delete(cb.dataset.src); toast('Keep at least one source'); }
     setSetting('src_off', JSON.stringify([...o])); applyQuotes(getSetting('prices_updated') || new Date().toISOString()); save(); });
@@ -1057,6 +1054,11 @@ async function loadHistory(quiet) {
       (rows.length ? done : fail).push(m.name);
     }
     if (await loadDaily('5y')) done.push('daily prices');
+    for (const m of METALS) { if (!m.pgm) continue;   /* 3.1: rhodium, iridium, ruthenium: Umicore's daily prices, five years back */
+      const r = await native('httpGet', { url: `https://pmm.umicore.com/api/chart/export/csv/${m.pgm}/${dstr(dnum(today()) - 1830)}/${today()}/AMUS/` });
+      const rows = r && r.status === 200 && r.body ? umicoreRows(r.body).map(([d, v]) => [m.sym, d, v, 'Umicore']) : [];
+      if (rows.length) bulk('INSERT OR IGNORE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', rows);
+      (rows.length ? done : fail).push(m.name); }
     const curs = new Set(['USD', 'CAD', home(), mcur()]);
     q('SELECT DISTINCT currency FROM metal_holdings UNION SELECT DISTINCT currency FROM properties').forEach(r => r.currency && curs.add(r.currency));
     curs.delete('EUR');
@@ -5586,6 +5588,13 @@ function findTransfers0(since) {
 }
 /* 2.6: an amount sent in one currency and received in another is about the rate of that day (within 4%: bank margins) */
 function xferRateOk(sent, c1, got, c2, day) { const v = convOn(sent, c1, c2, day) || conv(sent, c1, c2); return v > 0 && got > 0 && Math.abs(got - v) / v <= 0.04; }
+/* 3.1: Umicore's CSV, read strictly: only real dates and real prices */
+function umicoreRows(b) {
+  const out = [];
+  for (const line of String(b).split(/\r?\n/)) { const m = /^\s*"?(\d{4}-\d{2}-\d{2})"?\s*;\s*"?([\d.,]+)"?\s*$/.exec(line); if (!m || !toIso(m[1], false)) continue;
+    const v = moneyNum(m[2], 'USD'); if (v > 0) out.push([m[1], v]); }
+  return out.sort((x, y) => x[0] < y[0] ? -1 : 1);
+}
 function linkTransfer(o, i) {   /* the money-out entry becomes the transfer; the money-in entry is folded into it (kept as it was, in tx_sources) */
   const O = q('SELECT * FROM transactions WHERE id=?', [o.id])[0], I = q('SELECT * FROM transactions WHERE id=?', [i.id])[0]; if (!O || !I) return;
   try { run('INSERT INTO tx_sources(tx_uid,raw,why,created) VALUES(?,?,?,?)', [O.uid, JSON.stringify(I), 'joined into a transfer', Date.now()]); if (O.import_id2 || /^mmex:/.test(O.import_id || '')) run('INSERT INTO tx_sources(tx_uid,raw,why,created) VALUES(?,?,?,?)', [O.uid, JSON.stringify(O), 'became a transfer', Date.now()]); } catch (e) {}
