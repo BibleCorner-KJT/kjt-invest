@@ -1,9 +1,9 @@
-/* KJT Finance 3.1 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.2 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.1';
+const APP_VERSION = '3.2';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2402,7 +2402,8 @@ function renderMore() {
     <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
     <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
   h += `<h2 class="sect">About</h2><div class="card"><p style="margin-top:0">A finance app designed to encourage good money management, stewardship and a clear understanding of your material position in this life. The verses placed around the app are there to encourage a life better lived, in a more humane and human way.</p><p class="sub">KJT Finance ${APP_VERSION}, by Knowing Jesus Today (knowingjesus.today). Open source (GPL-2.0-or-later), no accounts, no analytics, no tracking.
-    The app only goes online to update prices and to look for app updates. Metals: gold-api.com, Yahoo Finance, Currency API. Exchange rates: European Central Bank, Bank of Canada, ExchangeRate-API (exchangerate-api.com), Currency API. Past prices: DataHub, Yahoo Finance, Frankfurter. Nothing about you or your holdings is sent.</p></div>`;
+    The app only goes online to update prices and to look for app updates; every place it asks is listed under Sources. Nothing about you or your holdings is sent.</p></div>`;
+  h += sourcesHtml();
   view().innerHTML = h;
   const on = (id, f) => { const el = document.getElementById(id); if (el) el.onchange = f; };
   on('set-home', e => { setSetting('home_currency', e.target.value); save(); render(); });
@@ -2830,6 +2831,7 @@ view().addEventListener('click', e => {
     case 'stewardship': state.tab = 'stewardship'; render(); view().scrollTop = 0; break;
     case 'recon': state.tab = 'recon'; state.reconId = d.id ? +d.id : null; render(); view().scrollTop = 0; break;
     case 'find-xfer': offerTransfers(false); break;
+    case 'open-url': native('openUrl', { url: d.url }).then(r => { if (!r || r.error) toast(d.url); }).catch(() => toast(d.url)); break;
     case 'bal-check': balancesCheckSheet(); break;
     case 'opening': openingSheet(+d.id); break;
     case 'transit-ok': run('UPDATE transactions SET transit=NULL WHERE id=?', [+d.id]); BALC = {}; save(); toast('Counted on both sides now'); render(); break;
@@ -3411,6 +3413,41 @@ function jEntryHtml(t) {
     const C = cats(), nm = k => k.startsWith('A:') ? (A[+k.slice(2)] || {}).name || '?' : k.startsWith('C:') ? C.label(+k.slice(2)) || 'Category' : { 'U:in': 'Income (no category)', 'U:out': 'Spending (no category)', X: 'Exchange', T: 'In transit', D: 'Differences', E: 'Opening balances' }[k] || k;
     return `<details class="fold"><summary class="sub">Double entry: ${P.length} postings, adding up to zero</summary><div class="rblock">${P.map(p => `<div class="rrow"><span>${esc(nm(p[0]))}</span><b>${p[2] == null ? '— (not known yet)' : (p[2] > 0 ? '+' : '−') + money(Math.abs(p[2]) / minorOf(p[1]), p[1])}</b></div>`).join('')}</div></details>`; }
   catch (e) { return ''; }
+}
+/* 3.2: every source the app takes information from, and what for (keep in step with the code: each address the app asks is here) */
+const SOURCES = [
+  ['Precious metals: prices today', [
+    ['gold-api.com', 'https://gold-api.com', 'Gold, silver, platinum and palladium spot prices'],
+    ['Yahoo Finance', 'https://finance.yahoo.com', 'Gold, silver, platinum and palladium (futures)'],
+    ['Currency API (Fawaz Ahmed), via jsDelivr', 'https://github.com/fawazahmed0/exchange-api', 'Gold, silver, platinum and palladium, and exchange rates'],
+    ['Umicore Precious Metals Management', 'https://pmm.umicore.com/en/prices/', 'Rhodium, iridium and ruthenium: Umicore’s daily price']]],
+  ['Exchange rates', [
+    ['European Central Bank', 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html', 'Daily reference rates'],
+    ['Bank of Canada', 'https://www.bankofcanada.ca/rates/exchange/', 'Daily exchange rates'],
+    ['ExchangeRate-API (open access)', 'https://www.exchangerate-api.com', 'Daily exchange rates'],
+    ['Currency API (Fawaz Ahmed)', 'https://github.com/fawazahmed0/exchange-api', 'Daily exchange rates']]],
+  ['Past prices (price history)', [
+    ['DataHub: gold prices', 'https://datahub.io/core/gold-prices', 'Gold, monthly, from 1833'],
+    ['DataHub: precious metals prices', 'https://datahub.io/energy-and-commodities/precious-metals-prices', 'Silver, platinum and palladium, monthly'],
+    ['Yahoo Finance', 'https://finance.yahoo.com', 'Daily prices of the metals, last five years'],
+    ['Umicore Precious Metals Management', 'https://pmm.umicore.com/en/prices/', 'Rhodium, iridium and ruthenium, daily, last five years'],
+    ['Frankfurter (European Central Bank rates)', 'https://frankfurter.dev', 'Past exchange rates, from 1999']]],
+  ['Stocks', [
+    ['Yahoo Finance', 'https://finance.yahoo.com', 'Stock and fund prices, and their charts'],
+    ['Stooq', 'https://stooq.com', 'Stock prices (second source)'],
+    ['Financial Modeling Prep', 'https://financialmodelingprep.com', 'Company logos'],
+    ['Parqet', 'https://parqet.com', 'Company logos (second source)']]],
+  ['App updates', [
+    ['GitHub: BibleCorner-KJT/kjt-invest', 'https://github.com/BibleCorner-KJT/kjt-invest', 'The app’s source code, and the files of each new version']]],
+  ['Texts quoted in the app', [
+    ['The Holy Bible, King James Version (1611; public domain)', 'https://www.kingjamesbibleonline.org', 'The verses around the app and in Stewards'],
+    ['St. Basil the Great', null, 'Homily “I will pull down my barns” (Homily on Luke 12:18)'],
+    ['St. John Chrysostom', null, 'On the Rich Man and Lazarus, Discourse 2'],
+    ['St. Clement of Alexandria', null, 'Who Is the Rich Man That Shall Be Saved?, 14']]],
+];
+function sourcesHtml() {
+  return `<h2 class="sect">Sources</h2><div class="card"><p class="sub" style="margin-top:0">Every place the app takes information from. Prices are only as right as these sources: where several give the same price, the app uses the middle one, and you can compare them under Settings › Price sources.</p>
+    ${SOURCES.map(([g, L]) => `<h3 class="ieh">${esc(g)}</h3>${L.map(([n, u, what]) => `<div class="rrow srcrow"><span>${u ? `<a href="#" data-act="open-url" data-url="${esc(u)}">${esc(n)}</a>` : `<b>${esc(n)}</b>`}<small class="sub" style="display:block">${esc(what)}</small></span></div>`).join('')}`).join('')}</div>`;
 }
 function booksSheet() {
   const B = booksCheck(), H = home(), nm = k => k === 'E' ? 'Opening balances and corrections' : k === 'X' ? 'Exchange (between currencies)' : k === 'T' ? 'In transit' : k === 'D' ? 'Differences' : k === 'U:in' ? 'Income without a category' : k === 'U:out' ? 'Spending without a category' : k;

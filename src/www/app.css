@@ -1221,3 +1221,4 @@ details.pdm>summary::-webkit-details-marker{display:none}
 .loosego select.loosesel { width: auto; flex: 1 1 0; min-width: 0; max-width: 100%; }
 .txns .txn .txn-top .strongv { white-space: nowrap; }
 .txn { min-width: 0; overflow: hidden; }
+.srcrow a { color: var(--brand-ink, var(--brand)); font-weight: 600; text-decoration: none; } .srcrow { padding: 4px 0; }
