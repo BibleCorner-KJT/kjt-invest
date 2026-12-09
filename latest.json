@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "2.9",
+  "version": "3.0",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "6c33554b8445f5eceaf1a83fc433809683b0b2d07fc8331d702aa5eef11f6123",
-  "notes": "Fixes from the 2.8 audit (strict): safe sync of bank files and bank lines, transfers between currencies and on their way, 'not in the bank yet' only with evidence or your say, strict amounts and files, safe undo."
+  "sha256": "88b2eb15e32a6d62286d12135f9aa95b02b457cc81344f42dde0d0b0b6c5de39",
+  "notes": "Double entry: every transaction is in a journal that must add up (the database refuses one that does not); balances from it compared with the app's. Opening balances worked out from what the bank shows, and 'Are my balances right?'."
  },
  "linux": {
-  "version": "2.9",
+  "version": "3.0",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Fixes from the 2.8 audit (strict): safe sync of bank files and bank lines, transfers between currencies and on their way, 'not in the bank yet' only with evidence or your say, strict amounts and files, safe undo.",
+  "notes": "Double entry: every transaction is in a journal that must add up (the database refuses one that does not); balances from it compared with the app's. Opening balances worked out from what the bank shows, and 'Are my balances right?'.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "6eed1b1208569e9f7dc92fbe11b2b3a4bae77c67ec786a169ceb247eddb8067e"
+   "sha256": "88781b49093b94095cad2dc48ea1e5e0afcc50da659f0f3fd4faac1537524e6a"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "605f8a481470a8caecd11db2a93867be29c1aac56cbee1a7bd65e2a04d6ef5ff"
+   "sha256": "13246e5be284f1ae6ffda6967fe7984a380b6fc8fd3ba1167fea6835c4cfdd82"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "88d8efb3fa9cea308e8e15618e1052292b91a884490b010c78fdf04a3374c4d5"
+   "sha256": "2fa678e93cf955f99c33dab5e1018ea0f48ab168a1ed6340cfd9cfb2778c7c1f"
   }
  }
 }
