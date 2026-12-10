@@ -19,17 +19,17 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   const x = ieModel()[ym], IR = incomeRows(x), labels = IR.map(r => r[0]);
   ok('No more "Your income transactions": income by category', !labels.some(l => /income transactions/i.test(l)) && labels.includes('Salary'), labels.join(' | '));
   ok('The unlinked rent deposit is counted once, as Elm\'s rent', IR.filter(r => /^Rent: Elm condo$/.test(r[0])).reduce((n, r) => n + r[1], 0) === 1800 && !labels.includes('No category'), labels.join(' | '));
-  ok('Maple (no rent in your accounts at all): its set rent, said so', IR.some(r => r[0] === 'Rent: Maple house' && r[1] === 1500 && /as set on the property/.test(r[3])));
-  ok('Income = salary 4000 + Elm 1800 + Maple 1500 = 7300 (was 9100 with the double)', Math.round(ieInc(x)) === 7300, ieInc(x));
+  ok('Maple (no rent arrived): expected this month, not income (3.6)', !IR.some(r => /Maple/.test(r[0])) && IR.exp.some(([nm, v]) => nm === 'Maple house' && v === 1500), JSON.stringify(IR.exp));
+  ok('Income = salary 4000 + Elm 1800 = 5800 (actual money only)', Math.round(ieInc(x)) === 5800, ieInc(x));
   // Elm is followed by the accounts: a past month with no rent is not income
-  const xp = ieModel()[prev]; ok('Last month: linked rent counted once', incomeRows(xp).filter(r => /Elm/.test(r[0])).reduce((n, r) => n + r[1], 0) === 1800);
+  const xp = ieModel()[prev] || {}; ok('Last month: linked rent counted once', incomeRows(xp).filter(r => /Elm/.test(r[0])).reduce((n, r) => n + r[1], 0) === 1800);
   const pp = (() => { let [y, m] = prev.split('-').map(Number); m--; if (!m) { m = 12; y--; } return `${y}-${String(m).padStart(2, '0')}`; })();
-  ok('A month where Elm\'s rent never arrived: not income, shown as not received', incomeRows(ieModel()[pp]).miss.some(([nm, v]) => nm === 'Elm condo' && v === 1800) && !incomeRows(ieModel()[pp]).some(r => /Elm/.test(r[0])));
+  ok('A month where Elm\'s rent never arrived: not income, shown as not received', incomeRows(ieModel()[pp] || {}).miss.some(([nm, v]) => nm === 'Elm condo' && v === 1800) && !incomeRows(ieModel()[pp] || {}).some(r => /Elm/.test(r[0])));
   // the month sheet: link button
   monthSheet(); await W(200); let box = document.querySelector('#sheet');
   ok('The month sheet lists the lines and offers to link the rent deposit', box && /Salary/.test(box.textContent) && /looks like rent/.test(box.textContent) && !/income transactions/.test(box.textContent), box && box.textContent.replace(/\s+/g, ' ').slice(0, 300));
   box.querySelector('[data-f=linkrent]').click(); await W(300);
-  ok('Linked: the deposit now belongs to Elm\'s rent, income unchanged', q("SELECT link FROM transactions WHERE payee='JOHN SMITH E-TRANSFER'")[0].link === 'property:1:rent' && (BALC = {}, Math.round(ieInc(ieModel()[ym])) === 7300));
+  ok('Linked: the deposit now belongs to Elm\'s rent, income unchanged', q("SELECT link FROM transactions WHERE payee='JOHN SMITH E-TRANSFER'")[0].link === 'property:1:rent' && (BALC = {}, Math.round(ieInc(ieModel()[ym])) === 5800));
   await undo(); await W(300); BALC = {};
   ok('Undo unlinks it', !q("SELECT link FROM transactions WHERE payee='JOHN SMITH E-TRANSFER'")[0].link);
   // Back
