@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.7",
+  "version": "3.8",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "64de17085b25129978057de6d4a04ca0dd6164e6aa27fbab7a62af895519e895",
-  "notes": "Twelve new reports (Cash flow \u203a Reports \u203a More reports): net worth over time, savings rate, spending, property performance, fixed and flexible costs, runway, debts, tax time, budget, giving, investment returns, year in review."
+  "sha256": "e306e8ef523af3d5c282d7ac81a04acdaa416b393f17f7003d9954d37a89a912",
+  "notes": "Audit 3.7 fixes: dividends matched once (months add up to the year), refunds lower spending, pending and GIC schedules not counted as received, partial rent, unknown exchange rates never shown as zero, net worth parts add up, runway, debts, giving, money-weighted investment returns, tax lines."
  },
  "linux": {
-  "version": "3.7",
+  "version": "3.8",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Twelve new reports (Cash flow \u203a Reports \u203a More reports): net worth over time, savings rate, spending, property performance, fixed and flexible costs, runway, debts, tax time, budget, giving, investment returns, year in review.",
+  "notes": "Audit 3.7 fixes: dividends matched once (months add up to the year), refunds lower spending, pending and GIC schedules not counted as received, partial rent, unknown exchange rates never shown as zero, net worth parts add up, runway, debts, giving, money-weighted investment returns, tax lines.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "7ca346d7f88667ee3766412381a60c3652766cc3c1b687e0085d7a01bc94c7ec"
+   "sha256": "e9cb6c2f9f21be295dfa35123c15ee4c9dacb6929cf7d624790fbb41fb69f2e3"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "cdd3cf8087e00127e7bd44db4dc073563d7c9191f69bf9bb98abb93a92d309ad"
+   "sha256": "1c3fc7b8395542de8464807d0274bbc5fc002080bca05c40057a9e7da98fb0c9"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "bc2284e0f6eb0e940228d0bc453a529dee9a8493441f17a145d21eaae52c12ee"
+   "sha256": "e1c4bb200b3121476ed88e7d0e6d239f0cbe7dea3e4068a7a7f2dcc73b5f9d7b"
   }
  }
 }
