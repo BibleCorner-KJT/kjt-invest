@@ -1,9 +1,9 @@
-/* KJT Finance 3.7 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.8 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.8';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -773,6 +773,14 @@ function propertyStats(p) {
     yr.total = yr.valChange == null || !invested ? null : (yr.net + yr.valChange) / invested;
     sumNet += yr.net; years.push(yr);
   }
+  /* 3.8: net cashflow = money that actually came in and went out for this property (linked to it, or deposits that look like its
+     rent), never the rent or costs only set on it: those stay in the year-by-year plan */
+  const sumNetPlan = sumNet; sumNet = 0;
+  for (const v of Object.values(lkR)) sumNet += v;
+  for (const L of Object.values(lk)) sumNet += L.in - L.out;
+  for (const [kind, o] of Object.entries(lkK)) for (const v of Object.values(o)) sumNet += PITEMS[kind] && PITEMS[kind][1] === 'income' ? v : -v;
+  { const RL = rentLikeTx(); for (const [id, pid] of Object.entries(RL)) if (pid === p.id) { const t = q('SELECT t.amount, t.date, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.id=?', [+id])[0];
+      if (t && t.date <= now && (!p.purchase_date || t.date >= p.purchase_date)) sumNet += (conv(t.amount, t.acur || home(), p.currency || home()) || 0) / div; } }
   const value = anchors.length > 1 ? anchors[anchors.length - 1][1] : (p.current_value != null ? p.current_value : p.purchase_price || 0);
   const valueGain = value - (p.purchase_price || 0);
   const gain = sumNet + valueGain - (p.purchase_costs || 0);
@@ -790,7 +798,7 @@ function propertyStats(p) {
     for (const yr of years) yr.months.forEach((f, m) => { const key = `${yr.year}-${String(m + 1).padStart(2, '0')}`; if (key < from || key > nowKey || f.future || dueBy(key) > now) return; due += f.net * (1 - share); });   /* months whose day to pay has come */
     for (const [key, v] of Object.entries(lkP)) if (key >= from) paid += v;
     owner = { due, paid, rest: due - paid, from }; }
-  return { rows: years, periods, items, anchors, owners, share, invested, caretaker, owner, payouts: lkP, value, valueGain, sumNet, gain, overall, annual, yearsHeld, last, perMonth,
+  return { rows: years, periods, items, anchors, owners, share, invested, caretaker, owner, payouts: lkP, value, valueGain, sumNet, sumNetPlan, gain, overall, annual, yearsHeld, last, perMonth,
     avgCash: full.length ? full.reduce((s, r) => s + (r.cash || 0), 0) / full.length : null };
 }
 /* your share of something owned with others: a percentage (1.8), or equal shares from earlier versions */
@@ -817,6 +825,7 @@ function totals() {
   }
   let re = 0, reInvested = 0, reIncome = 0, reLastNet = 0, reLastYear = null;
   for (const p of q('SELECT * FROM properties')) {
+    if (p.purchase_date && p.purchase_date > today()) continue;   /* 3.8: not bought yet */
     const s = propertyStats(p);
     const k = s.share;   /* your share when the property has several owners */
     const v = conv(s.value * k, p.currency, H), inv = conv(s.invested * k, p.currency, H), inc = conv(s.sumNet * k, p.currency, H);
@@ -834,6 +843,7 @@ function totals() {
   const lt = loansTotal();
   let other = 0, otherCost = 0;
   for (const a of q('SELECT * FROM other_assets')) {
+    if (a.purchase_date && a.purchase_date > today()) continue;   /* 3.8: not bought yet */
     const v = assetValue(a.id), val = v ? v.value : a.purchase_price; if (val == null) continue; const k = shareOf(a);   /* 1.22: no value entered yet = what you paid */
     const hv = conv(val * k, a.currency || H, H); if (hv == null) { missing = true; continue; }
     other += hv; otherCost += conv((a.purchase_price != null ? a.purchase_price : val) * k, a.currency || H, H) || 0;
@@ -841,7 +851,7 @@ function totals() {
   const IT = invTotals(); if (IT.missing) missing = true;   /* 1.38 */
   /* 3.6: money between two of your accounts that one bank does not show yet: still yours (not available cash) */
   let transit = 0; const AA = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
-  for (const t of q("SELECT * FROM transactions WHERE kind='transfer' AND transit IN (1,2) AND (nobal IS NULL OR nobal=0)")) {
+  for (const t of q("SELECT * FROM transactions WHERE kind='transfer' AND transit IN (1,2) AND (nobal IS NULL OR nobal=0) AND date<=?", [today()])) {   /* 3.8: a transfer dated later has not left yet */
     const a1 = AA[t.account_id], a2 = AA[t.to_account_id]; if (!a1 || !a2) continue; const inc = x => !(x.no_total);
     if (t.transit === 1 && inc(a1)) { const v = conv(t.amount * shareOf(a1), a1.currency || H, H); if (v == null) missing = true; else transit += v; }
     if (t.transit === 2 && inc(a2)) { const amt = t.to_amount > 0 ? t.to_amount : (a1.currency === a2.currency ? t.amount : null); const v = amt == null ? null : conv(amt * shareOf(a2), a2.currency || H, H); if (v == null) missing = true; else transit -= v; } }
@@ -1315,7 +1325,7 @@ function renderOverview() {
   h += `<h2 class="sect" data-ftot="${esc(money(t.total + t.debt, H))}">What you own</h2>` + ['accounts', 'property', 'metals', 'loans', 'assets'].map(k => cards[k] || '').join('');
   h += oweHtml(t);
   const ie12 = ieRange(ieModel(), 'L12');
-  h += `<h2 class="sect" data-ftot="${esc((ie12.net >= 0 ? '+' : '') + whole(ie12.net, H))} net, 12 months">Income & expenses</h2>` + ieCard();
+  h += `<h2 class="sect" data-ftot="${esc(ie12.net == null ? '—' : (ie12.net >= 0 ? '+' : '') + whole(ie12.net, H))} net, 12 months">Income & expenses</h2>` + ieCard();
   h += `<h2 class="sect">Current prices <span class="sub">${mcur()} per ${pname()}</span></h2><div class="card tap" data-go="markets">${priceStrip()}</div>`;
   if (nAll) h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
   view().innerHTML = h; bindChart();
@@ -1502,6 +1512,11 @@ function worthModel0() {
       fallback: () => { const p = pnow(); return p == null ? null : conv(invPos(iv).qty * p, c, H); }, paid: d => convOn(invPos(iv, d).cost, c, H, d) }); }
   for (const l of q('SELECT * FROM loans')) { const c = l.currency || H;
     const k = shareOf(l); items.push({ kind: 'l', from: l.date, at: d => convOn(loanStats(l, d).owed * k, c, H, d), paid: d => convOn(loanStats(l, d).owed * k, c, H, d) }); }   /* 3.6: your share, as in the totals */
+  /* 3.8: money between two of your accounts that one bank does not show yet: part of your worth from the day it left */
+  { const AA = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
+    for (const t of q("SELECT * FROM transactions WHERE kind='transfer' AND transit IN (1,2) AND (nobal IS NULL OR nobal=0)")) { const a1 = AA[t.account_id], a2 = AA[t.to_account_id]; if (!a1 || !a2) continue;
+      if (t.transit === 1 && !a1.no_total) { const c = a1.currency || H, v = t.amount * shareOf(a1); items.push({ kind: 't', from: t.date, at: d => convOn(v, c, H, d) ?? conv(v, c, H) }); }
+      if (t.transit === 2 && !a2.no_total) { const c = a2.currency || H, amt = t.to_amount > 0 ? t.to_amount : (a1.currency === a2.currency ? t.amount : null); if (amt == null) continue; const v = -amt * shareOf(a2); items.push({ kind: 't', from: t.date, at: d => convOn(v, c, H, d) ?? conv(v, c, H) }); } } }
   for (const a of q('SELECT * FROM other_assets')) { const k = shareOf(a), c = a.currency || H;
     const an = q('SELECT date, value FROM asset_values WHERE asset_id=? AND date<=? ORDER BY date, id', [a.id, now]).map(r => [r.date, r.value]);
     if (a.purchase_date && a.purchase_price != null && (!an.length || an[0][0] > a.purchase_date)) an.unshift([a.purchase_date, a.purchase_price]);
@@ -1560,7 +1575,7 @@ function changeSheet() {
 }
 /* 1.22: what everything was worth on one day, by kind, valued the same way as today (a missing old price uses today's) */
 function worthAt(d, items) {
-  const by = { c: 0, m: 0, p: 0, l: 0, o: 0, i: 0 };
+  const by = { c: 0, m: 0, p: 0, l: 0, o: 0, i: 0, t: 0 };
   for (const it of items || worthModel()) { if (it.from > d) continue; let x = it.at(d); if (x == null && it.fallback) x = it.fallback(); if (x != null && !Number.isNaN(x)) by[it.kind] += x; }
   return by;
 }
@@ -1880,8 +1895,8 @@ function renderProperty(id) {
     <div class="row strong" style="margin-top:6px"><span class="k">Value (your estimate)</span><span class="v">${sh(s.value)}</span></div>
     <div class="row"><span class="k">Purchase price${p.purchase_costs ? ' + costs' : ''}</span><span class="v">${sh(s.invested)}</span></div>
     <div class="row"><span class="k">Value gain</span><span class="v ${signCls(s.valueGain)}">${sh(s.valueGain)}</span></div>
-    <div class="row"><span class="k">Net cashflow, all time</span><span class="v ${signCls(s.sumNet)}">${sh(s.sumNet)}</span></div>
-    ${s.perMonth != null ? `<div class="row"><span class="k">Net cashflow per month (last 12)</span><span class="v ${signCls(s.perMonth)}">${sh(s.perMonth)}</span></div>` : ''}
+    <div class="row"><span class="k">Net cashflow, all time <small class="sub">money that actually moved</small></span><span class="v ${signCls(s.sumNet)}">${sh(s.sumNet)}</span></div>
+    ${s.perMonth != null ? `<div class="row"><span class="k">Net cashflow per month (last 12) <small class="sub">plan: received, or set on the property</small></span><span class="v ${signCls(s.perMonth)}">${sh(s.perMonth)}</span></div>` : ''}
     <div class="row strong"><span class="k">Total return</span><span class="v ${signCls(s.gain)}">${sh(s.gain)} (${pct(s.overall)})</span></div>
     <div class="btns" style="margin:6px 0 2px"><button class="btn light small" data-act="asset-report" data-which="property:${p.id}">📊 Money report: in, out, taxes, capital gain</button></div>
     ${gr.g != null ? `<div class="row"><span class="k">Value growth ${gr.how === 'set' ? '(the % you set)' : `(from ${fmtDate(gr.from)} to your latest value)`}</span><span class="v ${signCls(gr.g)}">${gr.g >= 0 ? '+' : ''}${(gr.g * 100).toFixed(1)}% a year</span></div>` : ''}
@@ -3265,84 +3280,109 @@ function rentLikeTx() {   /* 3.6: an explicit category wins: only Rent (or no ca
   }
   return out;
 }
-/* 3.6 (audit FIN-01…05): ONE list of the money that actually came in or went out, used by every report, card and export.
-   Each bank transaction counts once, on its own day, at that day's exchange rate, your share; split parts once each (and the
-   part not split by its category); property-linked money by its property line; rent-like deposits as rent; savings, loan
-   principal and settling with a co-owner are capital (money in/out, not income or spending); balance corrections and halves of
-   transfers are left out. Expected entries, planned rent and costs, and future days are not actual. Not in your accounts but
-   real: dividends recorded on investments and GIC/bond interest (only when no matching deposit is already there), interest on
-   a loan received outside your accounts, a loan written off (a loss, no cash: not money out). Missing exchange rate: listed. */
+/* 3.8 (audit 3.7): which bank deposits ARE investment income recorded on a holding, decided once for all time (so a report
+   for November plus one for December add up to one for both): a dividend kept on an investment and a deposit of the same
+   amount within 7 days (before splitting by owner share), or several dividends whose sum is the deposit. Only deposits with no
+   category, or one about dividends, interest or investments: a salary of the same amount is never taken. The deposit counts;
+   the record on the investment is not counted again. GIC and bond interest: the deposit counts; the schedule alone is not money. */
+function invMatch() {
+  if (BALC.__im) return BALC.__im;
+  const H = home(), C = cats(), A = Object.fromEntries(q('SELECT id, currency FROM accounts').map(a => [a.id, a]));
+  const okCat = t => { const top = C.top(t.category_id); return !top || /divid|distribut|interest|intérêt|invest|coupon|return|income from|revenu/i.test(C.label(t.category_id) || ''); };
+  const deps = q("SELECT id, date, amount, account_id, category_id FROM transactions WHERE kind='in' AND (link IS NULL OR link='') AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p')").filter(okCat)
+    .map(t => ({ t, cur: (A[t.account_id] || {}).currency || H, used: false }));
+  const divs = q("SELECT t.id, t.date, t.amount, i.currency FROM inv_trades t JOIN investments i ON i.id=t.inv_id WHERE t.kind='div' ORDER BY t.date, t.id").map(d => ({ d, cur: d.currency || H, used: false }));
+  const same = (v1, c1, v2, c2, day) => { if (c1 === c2) return Math.abs(v1 - v2) < 0.005; const x = convOn(v1, c1, c2, day); return x != null && Math.abs(x - v2) < 0.01; };
+  const near = (d1, d2) => Math.abs(dnum(d1) - dnum(d2)) <= 7, gone = new Set(), isInv = new Set(), gicDep = new Set(), gicDay = new Set();
+  for (const v of divs) { const m = deps.find(x => !x.used && near(x.t.date, v.d.date) && same(v.d.amount, v.cur, x.t.amount, x.cur, v.d.date)); if (m) { m.used = true; v.used = true; gone.add(v.d.id); isInv.add(m.t.id); } }
+  for (const x of deps) { if (x.used) continue; const w = divs.filter(v => !v.used && v.cur === x.cur && near(x.t.date, v.d.date)); if (w.length < 2) continue;
+    if (Math.abs(w.reduce((n, v) => n + v.d.amount, 0) - x.t.amount) < 0.005) { x.used = true; isInv.add(x.t.id); for (const v of w) { v.used = true; gone.add(v.d.id); } } }
+  for (const iv of q("SELECT * FROM investments WHERE kind IN ('gic','bond')")) for (const [day, amt] of Object.entries(fixedIncome(iv, '0000-01-01', dstr(dnum(today()) + 7), true))) {
+    const m = deps.find(x => !x.used && near(x.t.date, day) && same(amt, iv.currency || H, x.t.amount, x.cur, day)); if (m) { m.used = true; isInv.add(m.t.id); gicDep.add(m.t.id); gicDay.add(iv.id + '|' + day); } }
+  return (BALC.__im = { gone, isInv, gicDep, gicDay });
+}
+/* 3.6 (audit FIN-01…05), 3.8 (audit 3.7): ONE list of the money that actually came in or went out, used by every report, card and
+   export. Each bank transaction counts once, on its own day, at that day's exchange rate, your share; split parts once each (parts
+   that add up to more than the amount are scaled down to it); property money by its property line, your share applied once;
+   a refund lowers its spending line (money in under a spending category), a payback lowers its income line; savings, loan
+   principal and settling with a co-owner are capital; balance corrections and halves of transfers are left out. Not actual:
+   entries marked pending, expected entries, planned rent and costs, GIC/bond schedules without a deposit, future days.
+   Real but outside your accounts: dividends kept on an investment with no matching deposit, interest and principal repaid on a
+   loan you made, received outside your accounts; a loan written off is a loss (no money moved). Missing exchange rate: listed. */
 function moneyEvents(a, b) {
-  const H = home(), now = today(), b2 = b < now ? b : now, C = cats(), ev = [], missing = [];
+  const H = home(), now = today(), b2 = b < now ? b : now, C = cats(), ev = [], missing = [], IM = invMatch();
   const A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x])), P = Object.fromEntries(q('SELECT * FROM properties').map(x => [x.id, x]));
   const corr = (C.rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id, XC0 = transferCat(), RL = rentLikeTx();
-  const fx = (amt, c, day, what) => { if (!c || c === H) return amt; const v = convOn(amt, c, H, day); if (v == null) missing.push({ amt, c, day, what }); return v; };
-  for (const t of q("SELECT * FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=? AND (nobal IS NULL OR nobal=0) ORDER BY date, id", [a, b2])) {
+  const fx = (amt, c, day, what, t) => { if (!c || c === H) return amt; const v = convOn(amt, c, H, day); if (v == null) missing.push({ amt, c, day, what, ym: day.slice(0, 7), t }); return v; };
+  for (const t of q("SELECT * FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=? AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p') ORDER BY date, id", [a, b2])) {
     const ac = A[t.account_id] || {}, sh = shareOf(ac), cur = ac.currency || H, top = C.top(t.category_id), sgn = t.kind === 'in' ? 1 : -1;
     let parts = [{ l: t.link || null, a: +t.amount }];
-    if (t.link === 'split') { const sp = splitParts(t), used = sp.reduce((x, y) => x + (+y.a), 0); parts = sp.map(x => ({ l: x.l, a: +x.a })); if (+t.amount - used > 0.0005) parts.push({ l: null, a: +t.amount - used }); }
+    if (t.link === 'split') { const sp = splitParts(t), used = sp.reduce((x, y) => x + (+y.a), 0), k = used > +t.amount + 0.0005 ? +t.amount / used : 1;
+      parts = sp.map(x => ({ l: x.l, a: +x.a * k })); if (+t.amount - used > 0.0005) parts.push({ l: null, a: +t.amount - used }); }
     for (const pt of parts) {
-      const raw = fx(pt.a * sh, cur, t.date, t.payee || C.label(t.category_id)); if (raw == null) continue;
+      const raw = fx(pt.a * sh, cur, t.date, t.payee || C.label(t.category_id), t); if (raw == null) continue;
       const E = { t, date: t.date, ym: t.date.slice(0, 7), cash: true, inflow: t.kind === 'in', amt: raw, part: parts.length > 1 ? pt.a : null };
-      const l = pt.l || '';
-      if (l.startsWith('property:')) {
-        const [, pid, kind] = l.split(':'), p = P[+pid] || {}, k = shareOf(p), care = k < 1 && p.rent_mode !== 'mine', mine = care ? k : 1, nm = p.name || 'Property';
-        if (kind === 'payout') { ev.push(Object.assign(E, { cls: 'cap', group: 'Settled with the other owner', v: raw })); continue; }
+      const l = pt.l || '', propLine = (pid, kind) => {
+        const p = P[+pid] || {}, k = shareOf(p), care = k < 1 && p.rent_mode !== 'mine' && sh >= 1, mine = care ? k : 1, nm = p.name || 'Property';   /* the account's own share already splits it: not twice */
+        if (kind === 'payout') { ev.push(Object.assign(E, { cls: 'cap', group: 'Settled with the other owner', v: raw })); return; }
         if (care && mine < 1) ev.push(Object.assign({}, E, { cls: 'cap', group: 'The other owner\'s share (' + nm + ')', v: raw * (1 - mine) }));
         const v = raw * mine;
-        if (kind === 'rent') ev.push(Object.assign(E, { cls: 'inc', group: 'Rent: ' + nm, rent: +pid, v: sgn * v }));
+        if (kind === 'rent') ev.push(Object.assign(E, { cls: 'inc', group: 'Rent: ' + nm, rent: +pid, prop: +pid, v: sgn * v }));
         else if (kind && PITEMS[kind] && PITEMS[kind][1] === 'income') ev.push(Object.assign(E, { cls: 'inc', group: 'Other property income', prop: +pid, v: sgn * v }));
         else if (kind && PITEMS[kind]) ev.push(Object.assign(E, { cls: 'spend', group: PITEMS[kind][0] + ' (' + nm + ')', prop: +pid, pkind: kind, v: -sgn * v }));
         else if (t.kind === 'in') ev.push(Object.assign(E, { cls: 'inc', group: 'Other property income', prop: +pid, v }));
-        else ev.push(Object.assign(E, { cls: 'spend', group: 'Property costs (' + nm + ')', prop: +pid, v }));
-        continue; }
+        else ev.push(Object.assign(E, { cls: 'spend', group: 'Property costs (' + nm + ')', prop: +pid, v })); };
+      if (l.startsWith('property:')) { const [, pid, kind] = l.split(':'); propLine(pid, kind); continue; }
       if (top && (top.id === corr || top.id === XC0)) continue;
       if (l.startsWith('loan:') && (!top || top.kind === 'save')) { ev.push(Object.assign(E, { cls: 'cap', group: 'Loans (principal)', v: raw })); continue; }
       if (top && top.kind === 'save') { ev.push(Object.assign(E, { cls: 'cap', group: C.label(t.category_id), v: raw })); continue; }
-      if (t.kind === 'in' && RL[t.id] && !pt.l) { const p = P[RL[t.id]] || {}; ev.push(Object.assign(E, { cls: 'inc', group: 'Rent: ' + (p.name || 'Property'), rent: RL[t.id], like: true, v: raw })); continue; }
-      const nm = top ? top.name : 'No category';
-      if (t.kind === 'in') ev.push(Object.assign(E, { cls: 'inc', group: nm, v: raw })); else ev.push(Object.assign(E, { cls: 'spend', group: nm, v: raw }));
+      if (t.kind === 'in' && RL[t.id] && !pt.l) { E.like = true; propLine(RL[t.id], 'rent'); continue; }
+      const nm = top ? top.name : 'No category', inv = IM.isInv.has(t.id);
+      if (top && top.kind === 'in') ev.push(Object.assign(E, { cls: 'inc', group: nm, inv, v: sgn * raw }));          /* a payback lowers income */
+      else if (top) ev.push(Object.assign(E, { cls: 'spend', group: nm, v: -sgn * raw }));                              /* a refund lowers spending */
+      else if (t.kind === 'in') ev.push(Object.assign(E, { cls: 'inc', group: nm, inv, v: raw })); else ev.push(Object.assign(E, { cls: 'spend', group: nm, v: raw }));
     }
   }
-  /* investment income kept on the investment: only when no deposit of the same amount (±7 days) already counts it */
-  const taken = new Set(), match = (d, v) => { const e = ev.find(x => x.cls === 'inc' && x.t && !taken.has(x) && !x.rent && Math.abs(x.v - v) < 0.01 && Math.abs(dnum(x.date) - dnum(d)) <= 7); if (e) { taken.add(e); return true; } return false; };
-  for (const d of q("SELECT t.date, t.amount, i.currency, i.name FROM inv_trades t JOIN investments i ON i.id=t.inv_id WHERE t.kind='div' AND t.date>=? AND t.date<=?", [a, b2])) {
-    const v = fx(d.amount, d.currency || H, d.date, 'Dividend · ' + d.name); if (v == null || match(d.date, v)) continue;
-    ev.push({ date: d.date, ym: d.date.slice(0, 7), cash: true, cls: 'inc', group: 'Dividends & interest (investments)', inv: true, v, label: 'Dividend · ' + d.name }); }
-  for (const iv of q("SELECT * FROM investments WHERE kind IN ('gic','bond')")) for (const [day, amt] of Object.entries(fixedIncome(iv, a, b2, true))) {
-    const v = fx(amt, iv.currency || H, day, 'Interest · ' + iv.name); if (v == null || match(day, v)) continue;
-    ev.push({ date: day, ym: day.slice(0, 7), cash: true, cls: 'inc', group: 'Dividends & interest (investments)', inv: true, v, label: (iv.kind === 'gic' ? 'GIC interest · ' : 'Bond coupon · ') + iv.name }); }
-  /* loans you made: interest received outside your accounts (your share); a write-off is a loss, not money out */
-  for (const p of q('SELECT p.*, l.currency, l.person, l.share_pct, l.owners FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.interest>0 AND p.account_id IS NULL AND p.date>=? AND p.date<=?', [a, b2])) {
-    const v = fx(p.interest * shareOf(p), p.currency || H, p.date, 'Interest · ' + p.person); if (v == null) continue;
-    ev.push({ date: p.date, ym: p.date.slice(0, 7), cash: false, cls: 'inc', group: 'Interest on loans you made', v, label: 'Interest from ' + p.person + ' (outside your accounts)' }); }
+  /* dividends kept on an investment, when no deposit in your accounts already is that dividend */
+  for (const d of q("SELECT t.id, t.date, t.amount, i.currency, i.name FROM inv_trades t JOIN investments i ON i.id=t.inv_id WHERE t.kind='div' AND t.date>=? AND t.date<=?", [a, b2])) {
+    if (IM.gone.has(d.id)) continue; const v = fx(d.amount, d.currency || H, d.date, 'Dividend · ' + d.name); if (v == null) continue;
+    ev.push({ date: d.date, ym: d.date.slice(0, 7), cash: true, inflow: true, cls: 'inc', group: 'Dividends (kept on investments)', inv: true, div: true, v, label: 'Dividend · ' + d.name + ' (recorded on the investment)' }); }
+  /* loans you made: interest and principal received outside your accounts (your share); a write-off is a loss, not money out */
+  for (const p of q('SELECT p.*, l.currency, l.person, l.share_pct, l.owners FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id IS NULL AND p.date>=? AND p.date<=?', [a, b2])) {
+    if (p.interest > 0) { const v = fx(p.interest * shareOf(p), p.currency || H, p.date, 'Interest · ' + p.person); if (v != null) ev.push({ date: p.date, ym: p.date.slice(0, 7), cash: false, inflow: true, cls: 'inc', group: 'Interest on loans you made', v, label: 'Interest from ' + p.person + ' (outside your accounts)' }); }
+    if (p.principal > 0) { const v = fx(p.principal * shareOf(p), p.currency || H, p.date, 'Repaid · ' + p.person); if (v != null) ev.push({ date: p.date, ym: p.date.slice(0, 7), cash: true, inflow: true, cls: 'cap', group: 'Loans repaid to you (outside your accounts)', v, label: p.person + ' repaid (outside your accounts)' }); } }
   for (const l of q('SELECT * FROM loans WHERE written_off IS NOT NULL AND written_off>=? AND written_off<=?', [a, b2])) { const st = loanStats(l); if (!st.lost) continue;
     const v = fx(st.lost * shareOf(l), l.currency || H, l.written_off, 'Written off · ' + l.person); if (v == null) continue;
-    ev.push({ date: l.written_off, ym: l.written_off.slice(0, 7), cash: false, cls: 'spend', group: 'Loans written off', v, label: 'Loan to ' + l.person + ' written off (no money moved)' }); }
+    ev.push({ date: l.written_off, ym: l.written_off.slice(0, 7), cash: false, inflow: false, cls: 'spend', group: 'Loans written off', v, label: 'Loan to ' + l.person + ' written off (no money moved)' }); }
   return { ev, missing };
 }
 /* 3.6: what is expected but has not happened (a forecast, never mixed into actual figures): this month's and later months' rent
    not received yet, property costs not paid yet, expected entries and scheduled entries still to come. Rent of a past month
    that never arrived: miss (shown, never counted). */
 function expectedEvents(a, b, actual) {
-  const H = home(), now = today(), cm = now.slice(0, 7), out = [], miss = [], got = new Set((actual || []).filter(e => e.rent).map(e => e.rent + '|' + e.ym));
+  const H = home(), now = today(), cm = now.slice(0, 7), out = [], miss = [], got = new Map();   /* 3.8: how much rent arrived, by property and month (a part payment leaves the rest due) */
+  for (const e of actual || []) if (e.rent) got.set(e.rent + '|' + e.ym, (got.get(e.rent + '|' + e.ym) || 0) + e.v);
   const paid = new Set((actual || []).filter(e => e.pkind).map(e => e.prop + '|' + e.pkind + '|' + e.ym));
   const nob = q("SELECT t.*, a.currency acur, a.share_pct, a.owners FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.nobal=1 AND t.kind IN ('in','out') AND t.date>=? AND t.date<=? AND t.amount>0", [a, b]);
   const nobKey = new Set();
   for (const t of nob) { const v = convOn(t.amount * shareOf(t), t.acur || H, H, t.date < now ? now : t.date) ?? conv(t.amount * shareOf(t), t.acur || H, H); if (v == null) continue;
     const m = /^property:(\d+):?(\w*)/.exec(t.link || ''); if (m) nobKey.add(m[1] + '|' + (m[2] || '') + '|' + t.date.slice(0, 7));
-    if (m && m[2] === 'rent' && got.has(m[1] + '|' + t.date.slice(0, 7))) continue;
+    if (m && m[2] === 'rent' && (got.get(+m[1] + '|' + t.date.slice(0, 7)) || 0) >= v - 0.5) continue;
     (t.date.slice(0, 7) < cm ? (t.kind === 'in' ? miss : null) : out)?.push({ date: t.date, ym: t.date.slice(0, 7), inflow: t.kind === 'in', v, label: (t.payee || '') + (t.note ? ' · ' + t.note : ''), t }); }
   for (const p of q('SELECT * FROM properties')) { if (p.main_home) continue;
     const st = propertyStats(p), k = st.share, c = p.currency || H;
     for (const yr of st.rows) for (const f of yr.months) {
       const ym = `${f.y}-${String(f.m + 1).padStart(2, '0')}`; if (!f.owned || ym < a.slice(0, 7) || ym > b.slice(0, 7)) continue;
       const plan = f.rentActual ? (f.rentPlan || 0) : f.rent, cv = v => convOn(v * k, c, H, ym + '-15') ?? conv(v * k, c, H) ?? 0;
-      if (plan > 0.005 && !got.has(p.id + '|' + ym) && !nobKey.has(p.id + '|rent|' + ym)) (ym < cm ? miss : out).push({ ym, date: ym + '-' + String(p.rent_day || 1).padStart(2, '0'), inflow: true, v: cv(plan), label: 'Rent: ' + p.name, rent: p.id });
+      const rest = cv(plan) - (got.get(p.id + '|' + ym) || 0);
+      if (plan > 0.005 && rest > 0.5 && !nobKey.has(p.id + '|rent|' + ym)) (ym < cm ? miss : out).push({ ym, date: ym + '-' + String(p.rent_day || 1).padStart(2, '0'), inflow: true, v: rest, label: 'Rent: ' + p.name + (got.get(p.id + '|' + ym) ? ' (the rest)' : ''), rent: p.id });
       if (ym >= cm) for (const [kk, v] of Object.entries(f.byKind || {})) { if (!PITEMS[kk] || PITEMS[kk][1] !== 'cost' || v <= 0.005) continue;
         if (paid.has(p.id + '|' + kk + '|' + ym) || nobKey.has(p.id + '|' + kk + '|' + ym)) continue;
         out.push({ ym, date: ym + '-15', inflow: false, v: cv(v), label: PITEMS[kk][0] + ' (' + p.name + ')' }); }
     } }
+  /* 3.8: GIC and bond interest still to come, and entries marked pending: expected, not actual */
+  for (const iv of q("SELECT * FROM investments WHERE kind IN ('gic','bond')")) for (const [day, amt] of Object.entries(fixedIncome(iv, a, b, true))) if (day > now) { const v = conv(amt, iv.currency || H, H); if (v != null) out.push({ date: day, ym: day.slice(0, 7), inflow: true, v, label: (iv.kind === 'gic' ? 'GIC interest · ' : 'Bond coupon · ') + iv.name }); }
+  for (const t of q("SELECT t.*, a.currency acur, a.share_pct, a.owners FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.clr='p' AND (t.nobal IS NULL OR t.nobal=0) AND t.kind IN ('in','out') AND t.date>=? AND t.date<=?", [a, b])) { const v = conv(t.amount * shareOf(t), t.acur || H, H); if (v != null) out.push({ date: t.date, ym: t.date.slice(0, 7), inflow: t.kind === 'in', v, label: 'Pending: ' + (t.payee || '') , t }); }
   for (const r of q('SELECT r.*, a.currency acur, a.share_pct, a.owners FROM recurring r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.active=1 AND r.kind IN (\'in\',\'out\')')) {
     let d = r.next_date; for (let g = 0; g < 400 && d && d <= b; g++) { if (d > now && d >= a) { const v = conv(r.amount * shareOf(r), r.acur || H, H); if (v != null) out.push({ date: d, ym: d.slice(0, 7), inflow: r.kind === 'in', v, label: r.payee || 'Scheduled', rec: r.id }); }
       const n2 = nextDate(d, r.freq); if (!n2 || n2 <= d) break; d = n2; } }
@@ -3365,11 +3405,12 @@ function ieModel0() {   /* 3.6: month by month, from the same list of actual mon
   const first = p0 && p0.slice(0, 7) < f0 ? p0.slice(0, 7) : f0, X = expectedEvents(first + '-01', cm + '-31', ev);   /* 3.6: from the first property bought: its months without rent are listed */
   for (const e of X.out) { if (e.ym !== cm) continue; const x = slot(e.ym); if (e.inflow) { x.rentExp += e.v; if (e.rent) RB(x, e.rent).exp += e.v; } else x.costsExp += e.v; }
   for (const e of X.miss) { const x = slot(e.ym); x.rentMiss += e.v; if (e.rent) RB(x, e.rent).miss += e.v; }
+  for (const x of missing) slot(x.ym).missing = (slot(x.ym).missing || 0) + 1;   /* 3.8: a month with an amount that has no exchange rate: its totals are not known */
   Object.defineProperty(m, '__missing', { value: missing, enumerable: false });
   return m;
 }
 /* 3.5: income of a month, one way everywhere */
-const ieInc = x => (x.rent || 0) + (x.other || 0) + (x.interest || 0) + (x.hin || 0) + (x.div || 0);   /* 3.6: actual only; expected rent is shown apart */
+const ieInc = x => x && x.missing ? null : (x.rent || 0) + (x.other || 0) + (x.interest || 0) + (x.hin || 0) + (x.div || 0);   /* 3.6: actual only; expected rent is shown apart */
 function ieRange(model, range) {
   const now = today(), ym = now.slice(0, 7), yNow = +now.slice(0, 4);
   let keys = [];
@@ -3380,11 +3421,11 @@ function ieRange(model, range) {
   for (const key of keys) { const x = model[key] || { rent: 0, other: 0, interest: 0, hin: 0, costs: 0, byKind: {} };
     for (const [kk, v] of Object.entries(x.inBy || {})) t.inBy[kk] = (t.inBy[kk] || 0) + v;
     for (const [kk, R] of Object.entries(x.rentBy || {})) { const T = (t.rentBy[kk] = t.rentBy[kk] || { got: 0, set: 0, exp: 0, miss: 0, id: R.id }); for (const f of ['got', 'set', 'exp', 'miss']) T[f] += R[f]; }
-    t.rentMiss += x.rentMiss || 0; t.rentLike += x.rentLike || 0;
+    t.rentMiss += x.rentMiss || 0; t.rentLike += x.rentLike || 0; t.missing = (t.missing || 0) + (x.missing || 0);
     t.rent += x.rent; t.rentExp += x.rentExp || 0; t.other += x.other; t.interest += x.interest; t.hin += x.hin || 0; t.div += x.div || 0; t.costs += x.costs;
     for (const [kk, v] of Object.entries(x.byKind)) t.byKind[kk] = (t.byKind[kk] || 0) + v;
     t.months.push({ key, inc: ieInc(x), out: x.costs, current: key === ym }); }
-  t.income = ieInc(t); t.net = t.income - t.costs;
+  t.income = ieInc(t); t.net = t.income == null ? null : t.income - t.costs;
   return t;
 }
 /* 3.5: the income lines, the same on every page: each category of money in, then the rent of each property (received; or as set
@@ -3422,7 +3463,7 @@ function ieCard() {
     <div class="ie3"><div class="stat"><div class="k">Income</div><div class="v up">${whole(t.income, H)}</div></div>
       <div class="stat"><div class="k">Expenses</div><div class="v down">${whole(t.costs, H)}</div></div>
       <div class="stat"><div class="k">Net</div><div class="v ${signCls(t.net)}">${whole(t.net, H)}</div></div></div>
-    <p class="sub" style="margin:8px 0">${whole(t.income / n, H)} in and ${whole(t.costs / n, H)} out a month on average${t.income ? ` · you keep <b class="${signCls(t.net)}">${Math.round(t.net / t.income * 100)}%</b> of your income` : ''}.</p>
+    <p class="sub" style="margin:8px 0">${t.income == null ? '<span class="down">⚠ Some amounts have no exchange rate yet: totals not known.</span> ' : ''}${whole(t.income == null ? null : t.income / n, H)} in and ${whole(t.costs / n, H)} out a month on average${t.income ? ` · you keep <b class="${signCls(t.net)}">${Math.round(t.net / t.income * 100)}%</b> of your income` : ''}.</p>
     ${bars}
     <h3 class="ieh">Income</h3><div class="alloc">${rows(inc, t.income)}</div>${incomeRows(t).miss.length ? `<p class="sub" style="margin:4px 0 0">⚠ Rent not received (not counted as income): ${incomeRows(t).miss.map(([nm, v]) => esc(nm) + ' ' + whole(v, H)).join(', ')}. If it did arrive, link the deposit to the property.</p>` : ''}
     <h3 class="ieh">Expenses</h3><div class="alloc">${rows(exp, t.costs)}</div>
@@ -4452,12 +4493,15 @@ function spendBy(a, b) {   /* 3.6: income, spending, money in and money out betw
   const { ev, missing } = moneyEvents(a, b), out = {}, inc = {}, payees = {}, items = {}, flowIn = {}, flowOut = {};
   let total = 0, totalIn = 0, count = 0, moneyIn = 0, moneyOut = 0; const big = [];
   const keep = (k, it) => (items[k] = items[k] || []).push(it);
+  /* 3.8: every figure's list adds up to it. Spending = out: (payments) + outr: (refunds, negative) + ncout: (no money moved);
+     income = in: + inr: (paybacks, negative) + ncin:; money in = in: + fin: (capital in, and refunds as money in); money out = out: + fout: */
   for (const e of ev) {
     const it = e.t ? { t: e.t, v: e.v, part: e.part } : { label: e.label, note: e.cash ? '' : 'no money moved in your accounts', v: e.v, ym: e.ym, date: e.date };
-    if (e.cls === 'inc') { inc[e.group] = (inc[e.group] || 0) + e.v; totalIn += e.v; keep('in:' + e.group, it); if (e.cash) moneyIn += e.inflow === false ? 0 : e.v, moneyOut += e.inflow === false ? -e.v : 0; }
-    else if (e.cls === 'spend') { out[e.group] = (out[e.group] || 0) + e.v; total += e.v; count++; keep('out:' + e.group, it);
-      if (e.t && e.t.payee) payees[e.t.payee] = (payees[e.t.payee] || 0) + e.v; if (e.t) big.push([e.v, e.t]);
-      if (e.cash) { if (e.inflow) moneyIn += -e.v; else moneyOut += e.v; } }
+    if (e.cls === 'inc') { inc[e.group] = (inc[e.group] || 0) + e.v; totalIn += e.v;
+      if (!e.cash) keep('ncin:' + e.group, it); else if (e.v >= 0) { keep('in:' + e.group, it); moneyIn += e.v; } else { keep('inr:' + e.group, it); keep('fout:Paid back', Object.assign({}, it, { v: -e.v })); moneyOut += -e.v; } }
+    else if (e.cls === 'spend') { out[e.group] = (out[e.group] || 0) + e.v; total += e.v; count++;
+      if (e.t && e.t.payee) payees[e.t.payee] = (payees[e.t.payee] || 0) + e.v; if (e.t && e.v > 0) big.push([e.v, e.t]);
+      if (!e.cash) keep('ncout:' + e.group, it); else if (e.v >= 0) { keep('out:' + e.group, it); moneyOut += e.v; } else { keep('outr:' + e.group, it); keep('fin:Refunds', Object.assign({}, it, { v: -e.v })); moneyIn += -e.v; } }
     else if (e.cls === 'cap') { if (e.inflow) { flowIn[e.group] = (flowIn[e.group] || 0) + e.v; moneyIn += e.v; keep('fin:' + e.group, it); } else { flowOut[e.group] = (flowOut[e.group] || 0) + e.v; moneyOut += e.v; keep('fout:' + e.group, it); } }
   }
   /* a refund in an income line (rent paid back) is money out; money in under a spending line (a refund) is money in */
@@ -4469,8 +4513,8 @@ function spendBy(a, b) {   /* 3.6: income, spending, money in and money out betw
 /* 1.62: look into any figure: the list adds up to exactly the figure shown (same calculation) */
 function drillSheet(S, key, title) {
   const H = home(), C = cats(), pick = pre => Object.entries(S.items).filter(([k]) => pre.some(p => k.startsWith(p))).flatMap(([, v]) => v);
-  let L = key === 'IN' ? pick(['in:']) : key === 'OUT' ? pick(['out:']) : key === 'MIN' ? pick(['in:', 'fin:']).filter(x => !/^Interest \(estimated\)/.test(x.label || '')) : key === 'MOUT' ? pick(['out:', 'fout:'])
-    : key.startsWith('PAY:') ? pick(['out:']).filter(x => x.t && x.t.payee === key.slice(4)) : (S.items[key] || []).slice();
+  let L = key === 'IN' ? pick(['in:', 'inr:', 'ncin:']) : key === 'OUT' ? pick(['out:', 'outr:', 'ncout:']) : key === 'MIN' ? pick(['in:', 'fin:']) : key === 'MOUT' ? pick(['out:', 'fout:'])
+    : key.startsWith('PAY:') ? pick(['out:', 'outr:']).filter(x => x.t && x.t.payee === key.slice(4)) : key.startsWith('out:') ? pick([key, 'outr:' + key.slice(4), 'ncout:' + key.slice(4)]) : key.startsWith('in:') ? pick([key, 'inr:' + key.slice(3), 'ncin:' + key.slice(3)]) : (S.items[key] || []).slice();
   L.sort((x, y) => ((y.t ? y.t.date : y.ym + '-99') > (x.t ? x.t.date : x.ym + '-99') ? 1 : -1));
   const tot = L.reduce((x, y) => x + y.v, 0), A = Object.fromEntries(q('SELECT id, name FROM accounts').map(x => [x.id, x.name]));
   openSheet(`<h2>${esc(title)}</h2><p class="sub" style="margin-top:-4px">${fmtDate(S.a)} – ${fmtDate(S.b)} · ${L.length} item${L.length === 1 ? '' : 's'} · <b>${whole(tot, H)}</b> in ${H}, your share</p>
@@ -4530,38 +4574,39 @@ function reportData(key, o) {
   if (key === 'networth') {
     const items = worthModel(), first = items.map(i => i.from).filter(x => x > '1900').sort()[0] || now;
     const n = Math.min(120, Math.max(2, (+cm.slice(0, 4) - +first.slice(0, 4)) * 12 + (+cm.slice(5, 7) - +first.slice(5, 7)) + 1)), L = lastMonths(Math.min(n, o.all ? 120 : 36));
-    const rows = L.map(ym => { const d = ym === cm ? now : ymEnd(ym), w = worthAt(d, items), tot = w.c + w.m + w.p + w.l + w.o + w.i; return { ym, w, tot }; });
-    const tnow = totals(); rows[rows.length - 1].tot = tnow.total; rows[rows.length - 1].transit = tnow.transit || 0;
+    const rows = L.map(ym => { const d = ym === cm ? now : ymEnd(ym), w = worthAt(d, items); w.c += w.t || 0; const tot = w.c + w.m + w.p + w.l + w.o + w.i; return { ym, w, tot }; });   /* accounts include money in transit */
+    const tnow = totals(), last = rows[rows.length - 1];   /* today: the same parts as the totals everywhere, adding up to the net worth */
+    last.w = { c: tnow.cash + (tnow.transit || 0), p: tnow.re, m: tnow.metals, i: tnow.inv, l: tnow.loans, o: tnow.other }; last.tot = tnow.missing ? null : tnow.total;
     const ch = (a, b) => a == null || b == null ? null : b - a, y12 = rows.length > 12 ? rows[rows.length - 13] : rows[0];
     R.title = 'Net worth over time'; R.sub = `${ymName(L[0], 1)} – today · ${H}, your share`;
     R.html = `<div class="ie3"><div class="stat"><div class="k">Today</div><div class="v">${M(tnow.total)}</div></div><div class="stat"><div class="k">In 12 months</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total), H)}</div></div><div class="stat"><div class="k">A month, on average</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total) / Math.max(1, Math.min(12, rows.length - 1)), H)}</div></div></div>
       ${rBars(rows.map(r => ({ l: ymName(r.ym), v: r.tot })), { label: 'Net worth', fmt: v => M(v) })}
       <div class="alloc">${rRow('Cash and accounts (less cards and lines of credit)', M(tnow.cash))}${rRow('Property', M(tnow.re))}${rRow('Precious metals', M(tnow.metals))}${rRow('Investments', M(tnow.inv))}${rRow('Owed to you (loans you made)', M(tnow.loans))}${rRow('Other assets', M(tnow.other))}${tnow.transit ? rRow('In transit between your accounts', M(tnow.transit)) : ''}${rRow('<b>Net worth</b>', M(tnow.total))}</div>
       ${tnow.missing ? '<p class="sub">⚠ Some values have no price or exchange rate yet: press ↻ when online.</p>' : ''}<p class="sub">Past months use the prices and exchange rates of each month's end where known; values entered for a later day are not counted before it.</p>`;
-    R.tables.push({ h: 'Month by month', cols: ['Month', 'Accounts', 'Property', 'Metals', 'Investments', 'Owed to you', 'Other', 'Net worth', 'Change'], num: [1, 2, 3, 4, 5, 6, 7, 8],
-      rows: rows.slice().reverse().map((r, i, A) => [ymName(r.ym, 1), T(r.w.c), T(r.w.p), T(r.w.m), T(r.w.i), T(r.w.l), T(r.w.o), T(r.tot), T(A[i + 1] ? r.tot - A[i + 1].tot : null)]) });
+    R.tables.push({ h: 'Month by month', cols: ['Month', 'Accounts (incl. in transit)', 'Property', 'Metals', 'Investments', 'Owed to you', 'Other', 'Net worth', 'Change'], num: [1, 2, 3, 4, 5, 6, 7, 8],
+      rows: rows.slice().reverse().map((r, i, A) => [ymName(r.ym, 1), T(r.w.c), T(r.w.p), T(r.w.m), T(r.w.i), T(r.w.l), T(r.w.o), T(r.tot), T(A[i + 1] && r.tot != null && A[i + 1].tot != null ? r.tot - A[i + 1].tot : null)]) });
   }
 
   if (key === 'savings') {
-    const L = lastMonths(24), rows = L.map(ym => { const i = inc(ym), s = out(ym); return { ym, i, s, k: i - s, r: i > 0.5 ? (i - s) / i : null }; });
-    const last12 = rows.slice(-12), sum = (A, f) => A.reduce((x, y) => x + f(y), 0), I12 = sum(last12, r => r.i), S12 = sum(last12, r => r.s), rate = I12 > 0 ? (I12 - S12) / I12 : null;
-    const prev12 = rows.slice(0, 12), Ip = sum(prev12, r => r.i), Sp = sum(prev12, r => r.s), rateP = Ip > 0 ? (Ip - Sp) / Ip : null;
+    const L = lastMonths(24), rows = L.map(ym => { const i = inc(ym), s = out(ym); return { ym, i, s, k: i == null ? null : i - s, r: i != null && i > 0.5 ? (i - s) / i : null }; });
+    const last12 = rows.slice(-12), sum = (A, f) => A.some(r => f(r) == null) ? null : A.reduce((x, y) => x + f(y), 0), I12 = sum(last12, r => r.i), S12 = sum(last12, r => r.s), rate = I12 != null && I12 > 0 ? (I12 - S12) / I12 : null;
+    const prev12 = rows.slice(0, 12), Ip = sum(prev12, r => r.i), Sp = sum(prev12, r => r.s), rateP = Ip != null && Ip > 0 ? (Ip - Sp) / Ip : null;
     const withR = last12.filter(r => r.r != null), best = withR.slice().sort((a, b) => b.r - a.r)[0], worst = withR.slice().sort((a, b) => a.r - b.r)[0];
     R.title = 'Savings rate'; R.sub = 'Last 24 months · actual money only';
-    R.html = `<div class="ie3"><div class="stat"><div class="k">Last 12 months</div><div class="v ${signCls(rate)}">${pctTxt(rate)}</div></div><div class="stat"><div class="k">The 12 before</div><div class="v ${signCls(rateP)}">${pctTxt(rateP)}</div></div><div class="stat"><div class="k">Kept, 12 months</div><div class="v ${signCls(I12 - S12)}">${sgnW(I12 - S12, H)}</div></div></div>
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Last 12 months</div><div class="v ${signCls(rate)}">${pctTxt(rate)}</div></div><div class="stat"><div class="k">The 12 before</div><div class="v ${signCls(rateP)}">${pctTxt(rateP)}</div></div><div class="stat"><div class="k">Kept, 12 months</div><div class="v ${signCls(I12 == null ? null : I12 - S12)}">${I12 == null ? '—' : sgnW(I12 - S12, H)}</div></div></div>${I12 == null ? '<p class="sub down">⚠ Some months have an amount without an exchange rate: their figures are not known (press ↻ when online).</p>' : ''}
       ${rBars(last12.map(r => ({ l: ymName(r.ym), v: r.r == null ? 0 : Math.round(r.r * 100) })), { label: 'Savings rate %', fmt: v => v + '%' })}
       <ul class="notes">${best ? `<li>Best month: <b>${ymName(best.ym, 1)}</b>, kept ${pctTxt(best.r)} (${sgnW(best.k, H)}).</li>` : ''}${worst && worst !== best ? `<li>Hardest month: <b>${ymName(worst.ym, 1)}</b>, ${pctTxt(worst.r)} (${sgnW(worst.k, H)}).</li>` : ''}
-      ${rate != null && rateP != null ? `<li>${rate >= rateP ? 'Up' : 'Down'} ${Math.abs(Math.round((rate - rateP) * 100))} points from the 12 months before.</li>` : ''}<li>On average you kept ${sgnW((I12 - S12) / 12, H)} a month.</li></ul>`;
+      ${rate != null && rateP != null ? `<li>${rate >= rateP ? 'Up' : 'Down'} ${Math.abs(Math.round((rate - rateP) * 100))} points from the 12 months before.</li>` : ''}${I12 != null ? `<li>On average you kept ${sgnW((I12 - S12) / 12, H)} a month.</li>` : ''}</ul>`;
     R.tables.push({ h: 'Month by month', cols: ['Month', 'Income', 'Spending', 'Kept', 'Rate'], num: [1, 2, 3, 4], rows: rows.slice().reverse().map(r => [ymName(r.ym, 1), T(r.i), T(r.s), T(r.k), pctTxt(r.r)]) });
   }
 
   if (key === 'spending') {
     const a1 = dstr(dnum(now) - 364), a0 = dstr(dnum(a1) - 365), b0 = dstr(dnum(a1) - 1), S = spendBy(a1, now), P = spendBy(a0, b0);
     const keys = [...new Set([...Object.keys(S.out), ...Object.keys(P.out)])].map(k => ({ k, v: S.out[k] || 0, p: P.out[k] || 0 })).sort((x, y) => y.v - x.v);
-    const tot = S.total || 0, grow = keys.filter(x => x.p > 50 && x.v > x.p).sort((x, y) => (y.v / y.p) - (x.v / x.p)).slice(0, 3);
+    const tot = S.total, grow = keys.filter(x => x.p > 50 && x.v > x.p).sort((x, y) => (y.v / y.p) - (x.v / x.p)).slice(0, 3);
     const byM = lastMonths(12).map(ym => ({ l: ymName(ym), v: out(ym) }));
     R.title = 'Where the money goes'; R.sub = `${fmtDate(a1)} – ${fmtDate(now)}, against the 12 months before · ${H}`;
-    R.html = `<div class="ie3"><div class="stat"><div class="k">Spending, 12 months</div><div class="v down">${M(tot)}</div></div><div class="stat"><div class="k">The 12 before</div><div class="v">${M(P.total)}</div></div><div class="stat"><div class="k">A month</div><div class="v">${M(tot / 12)}</div></div></div>
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Spending, 12 months</div><div class="v down">${M(tot)}</div></div><div class="stat"><div class="k">The 12 before</div><div class="v">${M(P.total)}</div></div><div class="stat"><div class="k">A month</div><div class="v">${M(tot == null ? null : tot / 12)}</div></div></div>${tot == null ? '<p class="sub down">⚠ Some amounts have no exchange rate yet: the total is not known.</p>' : ''}
       ${rBars(byM, { label: 'Spending by month', fmt: v => M(v), c1: 'rb2' })}
       ${grow.length ? `<ul class="notes">${grow.map(x => `<li><b>${esc(x.k)}</b> grew the most: ${M(x.p)} → ${M(x.v)} (+${Math.round((x.v / x.p - 1) * 100)}%).</li>`).join('')}</ul>` : ''}
       <div class="alloc">${keys.slice(0, 30).map(x => rRow(esc(x.k), M(x.v), 'down', `${pctTxt(tot ? x.v / tot : null)} of spending · ${M(x.v / 12)} a month${x.p ? ` · ${x.v >= x.p ? '+' : '−'}${Math.abs(Math.round((x.v / x.p - 1) * 100))}% from ${M(x.p)}` : ' · new'}`)).join('')}</div>`;
@@ -4569,13 +4614,14 @@ function reportData(key, o) {
   }
 
   if (key === 'property') {
-    const a1 = ymAdd(cm, -11) + '-01', ev = moneyEvents(a1, now).ev, X = expectedEvents(a1, now, ev), rows = [];   /* the 12 calendar months ending this month */
+    const a1 = ymAdd(cm, -11) + '-01', MEp = moneyEvents(a1, now), ev = MEp.ev, X = expectedEvents(a1, now, ev), rows = [];   /* the 12 calendar months ending this month */
     let html = '';
     for (const p of q('SELECT * FROM properties ORDER BY name')) {
       const st = propertyStats(p), k = st.share, c = p.currency || H, cv = v => conv(v * k, c, H);
       const got = ev.filter(e => e.rent === p.id).reduce((x, e) => x + e.v, 0), oth = ev.filter(e => e.prop === p.id && e.cls === 'inc').reduce((x, e) => x + e.v, 0);
       const cost = ev.filter(e => e.prop === p.id && e.cls === 'spend').reduce((x, e) => x + e.v, 0), miss = X.miss.filter(e => e.rent === p.id).reduce((x, e) => x + e.v, 0);
       let plan = 0, vac = 0; for (const yr of st.rows) for (const f of yr.months) { const ym = `${f.y}-${String(f.m + 1).padStart(2, '0')}`; if (ym < ymOf(a1) || ym > cm || !f.owned || f.future) continue; plan += cv(f.rentActual ? (f.rentPlan || 0) : f.rent) || 0; vac += (1 - (f.rented || 0)) * f.owned; }
+      const unk = MEp.missing.some(m => m.t && (String(m.t.link || '').startsWith('property:' + p.id) || String(m.t.link_split || '').includes('"property:' + p.id)));   /* 3.8: an amount of this property without an exchange rate: its cash figures are not known */
       const value = cv(st.value), invested = cv(st.invested), net = got + oth - cost, gain = value != null && invested != null ? value - (cv(p.purchase_price || 0) || 0) : null;
       const coll = plan > 0.5 ? got / plan : null, gy = value ? plan / value : null, ny = value ? net / value : null, coc = invested ? net / invested : null;
       const yrs = p.purchase_date ? Math.max(0.1, (dnum(now) - dnum(p.purchase_date)) / 365.25) : null, cagr = yrs && p.purchase_price > 0 && value ? Math.pow(value / (cv(p.purchase_price) || 1), 1 / yrs) - 1 : null;
@@ -4585,36 +4631,51 @@ function reportData(key, o) {
         ${p.main_home ? '' : rRow('Months empty', (Math.round(vac * 10) / 10) + '', '', 'no rent period')}
         ${rRow('Value today', M(value), '', 'your estimate, your share')}${gain != null ? rRow('Gain since you bought it', sgnW(gain, H), signCls(gain), cagr != null ? pctTxt(cagr) + ' a year' : '') : ''}
         ${p.main_home ? '' : rRow('Yield', `${pctTxt(gy)} gross · ${pctTxt(ny)} net`, '', 'rent set ÷ value · net cash ÷ value')}${invested ? rRow('Cash-on-cash', pctTxt(coc), signCls(coc), 'net cash ÷ what you put in') : ''}</div>`;
-      rows.push([p.name, T(plan), T(got), pctTxt(coll), T(miss), T(oth), T(cost), T(net), Math.round(vac * 10) / 10, T(value), T(gain), pctTxt(gy), pctTxt(ny), pctTxt(coc)]);
+      rows.push([p.name, T(plan), unk ? '—' : T(got), unk ? '—' : pctTxt(coll), T(miss), unk ? '—' : T(oth), unk ? '—' : T(cost), unk ? '—' : T(net), Math.round(vac * 10) / 10, T(value), T(gain), pctTxt(gy), pctTxt(ny), pctTxt(coc)]);
     }
     R.title = 'Property performance'; R.sub = `${ymName(ymOf(a1), 1)} – ${ymName(cm, 1)} · ${H}, your share`; R.html = html || '<p class="sub">No properties yet.</p>';
     R.tables.push({ h: 'Each property', cols: ['Property', 'Rent set', 'Rent received', 'Collected', 'Not received', 'Other income', 'Costs', 'Net cash', 'Months empty', 'Value', 'Gain', 'Gross yield', 'Net yield', 'Cash-on-cash'], num: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], rows });
   }
 
   if (key === 'fixed') {
-    const a1 = dstr(dnum(now) - 364), ev = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend'), F = fixedSet();
+    const a1 = dstr(dnum(now) - 364), ev = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend' && e.cash), F = fixedSet();   /* 3.8: a loss with no money moving is not a cost to pay */
     const isFixed = e => !!(e.t && e.t.recurring_id) || !!e.prop || F.has(e.group);
-    const fx = ev.filter(isFixed).reduce((x, e) => x + e.v, 0), fl = ev.filter(e => !isFixed(e)).reduce((x, e) => x + e.v, 0), I = lastMonths(12).reduce((x, ym) => x + inc(ym), 0);
-    const groups = {}; for (const e of ev) { const g = groups[e.group] = groups[e.group] || { v: 0, f: isFixed(e), rec: 0 }; g.v += e.v; if (e.t && e.t.recurring_id) g.rec++; }
+    const fx = ev.filter(isFixed).reduce((x, e) => x + e.v, 0), fl = ev.filter(e => !isFixed(e)).reduce((x, e) => x + e.v, 0), I = lastMonths(12).reduce((x, ym) => x == null || inc(ym) == null ? null : x + inc(ym), 0);
+    /* 3.8: each category's fixed part and flexible part apart: a category with both shows twice */
+    const groups = {}; for (const e of ev) { const fxd = isFixed(e), g = groups[e.group] = groups[e.group] || { v: 0, fv: 0, lv: 0, f: F.has(e.group), rec: 0 }; g.v += e.v; if (fxd) g.fv += e.v; else g.lv += e.v; if (e.t && e.t.recurring_id) g.rec++; }
     const G = Object.entries(groups).sort((x, y) => y[1].v - x[1].v);
     R.title = 'Fixed and flexible costs'; R.sub = `Last 12 months · ${H}`;
     R.html = `<div class="ie3"><div class="stat"><div class="k">Fixed, a month</div><div class="v down">${M(fx / 12)}</div></div><div class="stat"><div class="k">Flexible, a month</div><div class="v down">${M(fl / 12)}</div></div><div class="stat"><div class="k">Fixed ÷ income</div><div class="v">${pctTxt(I ? fx / I : null)}</div></div></div>
       <div class="stack" style="margin:10px 0"><i class="cat-l" style="width:${(fx / ((fx + fl) || 1) * 100).toFixed(1)}%"></i><i class="cat-c" style="width:${(fl / ((fx + fl) || 1) * 100).toFixed(1)}%"></i></div>
       <p class="sub">Fixed: scheduled entries, property costs, and the categories you tick. Tick or untick a category to move it.</p>
-      <div class="alloc">${G.map(([k, g]) => `<label class="arow ie fxrow"><span class="al"><input type="checkbox" data-fixed="${esc(k)}"${g.f ? ' checked' : ''}${g.rec && !F.has(k) ? ' disabled title="scheduled entries are fixed"' : ''}> ${esc(k)}</span><span class="av down">${M(g.v / 12)}</span><span class="ap">${g.f ? 'fixed' : ''}</span></label>`).join('')}</div>`;
-    R.tables.push({ h: 'A month (12-month average)', cols: ['Category', 'Fixed?', 'A month', '12 months'], num: [2, 3], rows: G.map(([k, g]) => [k, g.f ? 'fixed' : 'flexible', T(g.v / 12), T(g.v)]).concat([Object.assign(['Fixed', '', T(fx / 12), T(fx)], { tot: 1 }), Object.assign(['Flexible', '', T(fl / 12), T(fl)], { tot: 1 })]) });
+      <div class="alloc">${G.map(([k, g]) => `<label class="arow ie fxrow"><span class="al"><input type="checkbox" data-fixed="${esc(k)}"${g.f ? ' checked' : ''}> ${esc(k)}${!g.f && g.fv > 0.5 && g.lv > 0.5 ? `<span class="sub"><br>scheduled ${M(g.fv / 12)} fixed · the rest ${M(g.lv / 12)} flexible</span>` : ''}</span><span class="av down">${M(g.v / 12)}</span><span class="ap">${g.fv > 0.5 && g.lv > 0.5 ? 'mixed' : g.fv > 0.5 ? 'fixed' : ''}</span></label>`).join('')}</div>`;
+    R.tables.push({ h: 'A month (12-month average)', cols: ['Category', 'Fixed?', 'A month', '12 months'], num: [2, 3], rows: G.flatMap(([k, g]) => [g.fv > 0.5 ? [k, 'fixed', T(g.fv / 12), T(g.fv)] : null, g.lv > 0.5 || g.fv <= 0.5 ? [k, 'flexible', T(g.lv / 12), T(g.lv)] : null].filter(Boolean)).concat([Object.assign(['Fixed', '', T(fx / 12), T(fx)], { tot: 1 }), Object.assign(['Flexible', '', T(fl / 12), T(fl)], { tot: 1 })]) });
   }
 
-  if (key === 'runway') {
-    let cash = 0; const A = q("SELECT * FROM accounts WHERE (no_total IS NULL OR no_total=0) AND type IN ('chequing','savings','cash')");
-    const lines = []; for (const a of A) { const b = acctBalance(a.id); if (!b) continue; const v = conv(b.balance * shareOf(a), a.currency || H, H); if (v == null) continue; cash += v; lines.push([a.name, v]); }
-    const L6 = lastMonths(7).slice(0, 6), L12 = lastMonths(13).slice(0, 12), avg = L => L.reduce((x, ym) => x + out(ym), 0) / L.length, s6 = avg(L6), s12 = avg(L12);
-    const a1 = dstr(dnum(now) - 364), F = fixedSet(), fixedM = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend' && ((e.t && e.t.recurring_id) || e.prop || F.has(e.group))).reduce((x, e) => x + e.v, 0) / 12;
-    const mo = v => v > 0 ? cash / v : null, f1 = v => v == null ? '—' : v >= 120 ? '10+ years' : v >= 24 ? (v / 12).toFixed(1) + ' years' : v.toFixed(1) + ' months';
+  if (key === 'runway') {   /* 3.8: cash you can use now (open chequing, savings and cash accounts, without deposits still pending), and the money
+       that actually leaves those accounts each month: spending paid from them and payments to cards and lines of credit (a card purchase
+       counts when the card is paid, never twice); moves between them, savings and losses with no money moving are left out */
+    const CASHT = ['chequing', 'savings', 'cash'], AC = q("SELECT * FROM accounts WHERE (no_total IS NULL OR no_total=0) AND (status IS NULL OR status<>'closed')"), isCash = a => a && CASHT.includes(a.type);
+    let cash = 0, unk = false; const lines = [];
+    for (const a of AC.filter(isCash)) { const b = acctBalance(a.id); if (!b) continue; const pend = q("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND kind='in' AND clr='p' AND (nobal IS NULL OR nobal=0) AND date<=?", [a.id, now])[0].s;
+      const v = conv((b.balance - pend) * shareOf(a), a.currency || H, H); if (v == null) { unk = true; continue; } cash += v; lines.push([a.name, v]); }
+    if (unk) cash = null;
+    const AA = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a])), C = cats(), corr = (C.rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id, XC0 = transferCat();
+    const burn = (days, months) => { const a1 = dstr(dnum(now) - days + 1); let o = 0;
+      for (const t of q("SELECT * FROM transactions WHERE date>=? AND date<=? AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p')", [a1, now])) { const ac = AA[t.account_id]; if (!isCash(ac) || ac.status === 'closed' || ac.no_total) continue;
+        const top = C.top(t.category_id), k = shareOf(ac), cv = v => convOn(v * k, ac.currency || H, H, t.date) ?? conv(v * k, ac.currency || H, H) ?? 0;
+        if (t.kind === 'transfer') { const to = AA[t.to_account_id]; if (to && !isCash(to) && ['credit', 'loc'].includes(to.type)) o += cv(t.amount); continue; }
+        if (top && (top.id === corr || top.id === XC0 || top.kind === 'save')) continue;
+        if (t.kind === 'out') o += cv(t.amount); else if (t.kind === 'in' && top && top.kind !== 'in') o -= cv(t.amount); }
+      return o / months; };
+    const s6 = burn(183, 6), s12 = burn(365, 12), a1 = dstr(dnum(now) - 364), F = fixedSet();
+    const fixedM = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend' && e.cash && ((e.t && e.t.recurring_id) || e.prop || F.has(e.group))).reduce((x, e) => x + e.v, 0) / 12;
+    const mo = v => cash != null && v > 0 ? cash / v : null, f1 = v => v == null ? '—' : v >= 120 ? '10+ years' : v >= 24 ? (v / 12).toFixed(1) + ' years' : v.toFixed(1) + ' months';
     R.title = 'Runway'; R.sub = 'If your income stopped today';
     R.html = `<div class="ie3"><div class="stat"><div class="k">Cash you can use</div><div class="v">${M(cash)}</div></div><div class="stat"><div class="k">At your usual spending</div><div class="v">${f1(mo(s6))}</div></div><div class="stat"><div class="k">Fixed costs only</div><div class="v">${f1(mo(fixedM))}</div></div></div>
-      <div class="alloc">${rRow('Spending a month, last 6 months', M(s6), 'down', f1(mo(s6)))}${rRow('Spending a month, last 12 months', M(s12), 'down', f1(mo(s12)))}${rRow('Fixed costs a month', M(fixedM), 'down', f1(mo(fixedM)))}</div>
-      <p class="sub">Cash: chequing, savings and cash accounts (your share); cards, lines of credit, investments and property are left out. Three to six months is a common safety cushion.</p>
+      ${unk ? '<p class="sub down">⚠ An account has no exchange rate yet: the cash you can use is not known (press ↻ when online).</p>' : ''}
+      <div class="alloc">${rRow('Money out a month, last 6 months', M(s6), 'down', f1(mo(s6)))}${rRow('Money out a month, last 12 months', M(s12), 'down', f1(mo(s12)))}${rRow('Fixed costs a month', M(fixedM), 'down', f1(mo(fixedM)))}</div>
+      <p class="sub">Cash: open chequing, savings and cash accounts (your share), less deposits still pending. Money out: what left those accounts (spending, and payments to cards and lines of credit), less refunds; moves between your own accounts, savings and investments are left out. Three to six months is a common safety cushion.</p>
       <div class="alloc">${lines.sort((x, y) => y[1] - x[1]).map(([n, v]) => rRow(esc(n), M(v))).join('')}</div>`;
     R.tables.push({ h: 'Runway', cols: ['', 'Amount', 'Lasts'], num: [1], rows: [['Cash you can use', T(cash), ''], ['Spending a month (6 months)', T(s6), f1(mo(s6))], ['Spending a month (12 months)', T(s12), f1(mo(s12))], ['Fixed costs a month', T(fixedM), f1(mo(fixedM))]] });
   }
@@ -4623,8 +4684,10 @@ function reportData(key, o) {
     const y0 = now.slice(0, 4) + '-01-01', rows = [], C = cats(); let owe = 0, html = '';
     for (const a of q("SELECT * FROM accounts WHERE (status IS NULL OR status<>'closed')")) { const b = acctBalance(a.id); if (!b || b.balance >= -0.005) continue;
       const c = a.currency || H, bal = -b.balance * shareOf(a), v = conv(bal, c, H); if (v == null) continue; owe += v;
-      const pays = q("SELECT SUM(amount) s FROM transactions WHERE kind='transfer' AND to_account_id=? AND date>=?", [a.id, dstr(dnum(now) - 182)])[0].s || 0, perM = pays / 6;
-      const intr = q("SELECT t.amount, t.category_id FROM transactions t WHERE t.account_id=? AND t.kind='out' AND t.date>=?", [a.id, y0]).filter(t => /interest|intérêt|fee|frais|charge/i.test(C.label(t.category_id) || '') ).reduce((x, t) => x + t.amount, 0);
+      /* 3.8: payments as they arrived in this account (its own amount and day), up to today */
+      const pays = q("SELECT t.amount, t.to_amount, f.currency fc FROM transactions t LEFT JOIN accounts f ON f.id=t.account_id WHERE t.kind='transfer' AND t.to_account_id=? AND COALESCE(t.to_date,t.date)>=? AND COALESCE(t.to_date,t.date)<=? AND (t.nobal IS NULL OR t.nobal=0)", [a.id, dstr(dnum(now) - 182), now])
+        .reduce((x, t) => x + (t.to_amount > 0 ? t.to_amount : (t.fc || H) === c ? t.amount : (conv(t.amount, t.fc || H, c) || 0)), 0) * shareOf(a), perM = pays / 6;
+      const intr = shareOf(a) * q("SELECT t.amount, t.category_id FROM transactions t WHERE t.account_id=? AND t.kind='out' AND t.date>=? AND t.date<=? AND (t.nobal IS NULL OR t.nobal=0)", [a.id, y0, now]).filter(t => /interest|intérêt|fee|frais|charge/i.test(C.label(t.category_id) || '') ).reduce((x, t) => x + t.amount, 0);
       const util = a.credit_limit > 0 ? bal / a.credit_limit : null, payoff = perM > 1 ? bal / perM : null;
       rows.push([a.name, ACCT_TYPES[a.type] || '', T(v), a.credit_limit ? T(conv(a.credit_limit, c, H)) : '', pctTxt(util), T(perM ? conv(perM, c, H) : null), payoff ? Math.ceil(payoff) + ' months' : '—', T(conv(intr, c, H))]);
       html += rRow(esc(a.name), M(v), 'down', `${util != null ? pctTxt(util) + ' of the limit · ' : ''}${perM > 1 ? 'paying about ' + money(perM, c) + ' a month: paid off in about ' + Math.ceil(payoff) + ' months' : 'no payments in 6 months'}${intr ? ' · interest and fees this year ' + money(intr, c) : ''}`); }
@@ -4639,25 +4702,30 @@ function reportData(key, o) {
   }
 
   if (key === 'tax') {
-    const y = o.year || String(+now.slice(0, 4) - (now.slice(5, 7) < '05' ? 1 : 0)), a = y + '-01-01', b = y + '-12-31', S = moneyEvents(a, b).ev, C = cats();
+    const y = o.year || String(+now.slice(0, 4) - (now.slice(5, 7) < '05' ? 1 : 0)), a = y + '-01-01', b = y + '-12-31', MEt = moneyEvents(a, b), S = MEt.ev, C = cats(), IM = invMatch(), b2 = b < now ? b : now, unk = MEt.missing.length > 0;
     const props = q('SELECT * FROM properties ORDER BY name'), pr = [];
     for (const p of props) { const E = S.filter(e => e.rent === p.id || e.prop === p.id); if (!E.length) continue;
       const rent = E.filter(e => e.rent).reduce((x, e) => x + e.v, 0), oth = E.filter(e => !e.rent && e.cls === 'inc').reduce((x, e) => x + e.v, 0), by = {};
       for (const e of E.filter(e => e.cls === 'spend')) by[e.pkind ? PITEMS[e.pkind][0] : 'Other costs'] = (by[e.pkind ? PITEMS[e.pkind][0] : 'Other costs'] || 0) + e.v;
       pr.push({ p, rent, oth, by, cost: Object.values(by).reduce((x, v) => x + v, 0) }); }
     const pick = re => S.filter(e => e.cls === 'inc' && !e.rent && !e.prop && (re.test(e.group) || (e.t && re.test(C.label(e.t.category_id) || ''))));
-    const intE = pick(/interest|intérêt/i).filter(e => !e.inv), divE = S.filter(e => e.inv).concat(pick(/dividend/i).filter(e => !e.inv));
-    const gains = []; for (const iv of q("SELECT * FROM investments WHERE kind NOT IN ('gic','bond')")) { const pa = invPos(iv, (+y - 1) + '-12-31'), pb = invPos(iv, b); const g = pb.realized - pa.realized; if (Math.abs(g) > 0.005) gains.push([iv.name, conv(g, iv.currency || H, H)]); }
-    const sum = L => L.reduce((x, e) => x + e.v, 0), gTot = gains.reduce((x, g) => x + (g[1] || 0), 0);
+    /* 3.8: interest = interest categories, deposits that are GIC/bond interest, interest on loans you made; dividends = dividends kept on
+       investments and deposits that are dividends. A GIC/bond schedule with no deposit is listed apart (earned, not seen in your accounts) */
+    const isInt = e => (e.t && IM.gicDep.has(e.t.id)) || e.group === 'Interest on loans you made' || /interest|intérêt|coupon/i.test(e.group + ' ' + (e.t ? C.label(e.t.category_id) || '' : ''));
+    const incE = S.filter(e => e.cls === 'inc' && !e.rent && !e.prop), intE = incE.filter(isInt), divE = incE.filter(e => !isInt(e) && (e.div || e.inv || /divid|distribut/i.test(e.group)));
+    const notSeen = []; for (const iv of q("SELECT * FROM investments WHERE kind IN ('gic','bond')")) for (const [day, amt] of Object.entries(fixedIncome(iv, a, b2, true))) if (!IM.gicDay.has(iv.id + '|' + day)) notSeen.push([day, iv.name, conv(amt, iv.currency || H, H)]);
+    const nsT = notSeen.reduce((x, r) => x + (r[2] || 0), 0);
+    const gains = []; for (const iv of q("SELECT * FROM investments WHERE kind NOT IN ('gic','bond')")) { const pa = invPos(iv, (+y - 1) + '-12-31'), pb = invPos(iv, b2);   /* 3.8: nothing sold after today */ const g = pb.realized - pa.realized; if (Math.abs(g) > 0.005) gains.push([iv.name, conv(g, iv.currency || H, H)]); }
+    const sum = L => unk ? null : L.reduce((x, e) => x + e.v, 0), gTot = gains.reduce((x, g) => x + (g[1] || 0), 0);
     const years = []; for (let k = 0; k < 6; k++) years.push(String(+now.slice(0, 4) - k));
     R.title = 'Tax time ' + y; R.sub = `January 1 – December 31, ${y} · ${H}, your share · a summary to help, not tax advice`;
     R.html = `<div class="segs">${years.map(x => `<button class="seg${x === y ? ' on' : ''}" data-ryear="${x}">${x}</button>`).join('')}</div>
       ${pr.map(x => `<h3 class="ieh">${esc(x.p.name)}</h3><div class="alloc">${rRow('Rent received', M(x.rent), 'up')}${x.oth ? rRow('Other income', M(x.oth), 'up') : ''}${Object.entries(x.by).map(([k, v]) => rRow(esc(k), M(v), 'down')).join('')}${rRow('<b>Net</b>', sgnW(x.rent + x.oth - x.cost, H), signCls(x.rent + x.oth - x.cost))}</div>`).join('') || ''}
-      <h3 class="ieh">Investment income</h3><div class="alloc">${rRow('Interest', M(sum(intE)), 'up', 'interest categories, GIC interest, loans you made')}${rRow('Dividends', M(sum(divE)), 'up')}${gains.map(([n, g]) => rRow('Gain or loss sold: ' + esc(n), sgnW(g, H), signCls(g))).join('')}${gains.length ? rRow('<b>Capital gains (realized)</b>', sgnW(gTot, H), signCls(gTot)) : ''}</div>
+      <h3 class="ieh">Investment income</h3><div class="alloc">${rRow('Interest', M(sum(intE)), 'up', 'interest categories, GIC interest, loans you made')}${rRow('Dividends', M(sum(divE)), 'up')}${nsT > 0.005 ? rRow('GIC and bond interest earned, not seen in your accounts', M(nsT), '', 'from the rate: not counted above until a deposit shows it (your tax slip may include it)') : ''}${unk ? '<p class="sub down">⚠ An amount has no exchange rate: these totals are not known (press ↻ when online).</p>' : ''}${gains.map(([n, g]) => rRow('Gain or loss sold: ' + esc(n), sgnW(g, H), signCls(g))).join('')}${gains.length ? rRow('<b>Capital gains (realized)</b>', sgnW(gTot, H), signCls(gTot)) : ''}</div>
       <p class="sub">From the money that actually came in and went out in ${y}. Property costs are what you linked to each property; check with your tax preparer what is deductible where you live.</p>`;
     const T1 = []; for (const x of pr) { T1.push([x.p.name, 'Rent received', T(x.rent)]); if (x.oth) T1.push([x.p.name, 'Other income', T(x.oth)]); for (const [k, v] of Object.entries(x.by)) T1.push([x.p.name, k, T(-v)]); T1.push(Object.assign([x.p.name, 'Net', T(x.rent + x.oth - x.cost)], { tot: 1 })); }
     if (T1.length) R.tables.push({ h: 'Properties ' + y, cols: ['Property', 'Line', 'Amount'], num: [2], rows: T1 });
-    R.tables.push({ h: 'Investment income ' + y, cols: ['Line', 'Amount'], num: [1], rows: [['Interest', T(sum(intE))], ['Dividends', T(sum(divE))]].concat(gains.map(([n, g]) => ['Realized gain: ' + n, T(g)])) });
+    R.tables.push({ h: 'Investment income ' + y, cols: ['Line', 'Amount'], num: [1], rows: [['Interest', T(sum(intE))], ['Dividends', T(sum(divE))]].concat(nsT > 0.005 ? [['GIC and bond interest earned, not seen in your accounts', T(nsT)]] : []).concat(gains.map(([n, g]) => ['Realized gain: ' + n, T(g)])) });
     R.tables.push({ h: 'Interest and dividends, one by one', cols: ['Day', 'From', 'Amount'], num: [2], rows: intE.concat(divE).sort((x, z) => x.date < z.date ? -1 : 1).map(e => [e.date, e.t ? (e.t.payee || C.label(e.t.category_id) || '') : e.label, T(e.v)]) });
   }
 
@@ -4692,18 +4760,28 @@ function reportData(key, o) {
 
   if (key === 'invest') {
     const L = [], bench = getSetting('bench_symbol', '');
-    for (const iv of q('SELECT * FROM investments')) { const s = invStats(iv), c = s.c || iv.currency || H; if (s.qty <= 0 && !s.realized && !s.div) continue;
-      const first = (q('SELECT MIN(date) d FROM inv_trades WHERE inv_id=?', [iv.id])[0] || {}).d || iv.start_date; const yrs = first ? Math.max(0.1, (dnum(now) - dnum(first)) / 365.25) : null;
-      const valH = s.valueH, costH = conv(s.cost || 0, c, H), divH = conv(s.div || 0, c, H), realH = conv(s.realized || 0, c, H), tot = valH == null ? null : valH + (divH || 0) + (realH || 0) - (costH || 0);
-      const paidIn = conv(invPos(iv).bought || s.cost || 0, c, H) || costH, ann = tot != null && paidIn > 0 && yrs ? Math.pow(Math.max(0.0001, 1 + tot / paidIn), 1 / yrs) - 1 : null;
-      L.push({ iv, s, valH, costH, divH, realH, tot, ann, first }); }
-    const V = L.reduce((x, r) => x + (r.valH || 0), 0), Ct = L.reduce((x, r) => x + (r.costH || 0), 0), Tt = L.reduce((x, r) => x + (r.tot || 0), 0), Dv = L.reduce((x, r) => x + (r.divH || 0), 0);
+    /* 3.8: return a year = the money-weighted return (XIRR) from each dated purchase, sale, dividend and interest payment and today's
+       value; a holding sold or cashed out keeps what it earned; a holding with no price is "not known", never 0 */
+    for (const iv of q('SELECT * FROM investments')) { const s = invStats(iv), c = s.c || iv.currency || H, fixed = iv.kind === 'gic' || iv.kind === 'bond';
+      if (s.qty <= 0 && !s.realized && !s.div && !(fixed && iv.closed)) continue;
+      const flows = [], cv = (v, d) => convOn(v, c, H, d) ?? conv(v, c, H);
+      if (fixed) { if (iv.start_date && iv.start_date <= now) flows.push([iv.start_date, -cv(iv.principal || 0, iv.start_date)]); for (const [day, amt] of Object.entries(fixedIncome(iv, '0000-01-01', now, true))) flows.push([day, cv(amt, day)]);
+        if (iv.closed && iv.price_date) flows.push([iv.price_date, cv(iv.principal || 0, iv.price_date)]); }
+      else for (const t of q('SELECT * FROM inv_trades WHERE inv_id=? AND date<=? ORDER BY date, id', [iv.id, now])) {
+        if (t.kind === 'buy') flows.push([t.date, -cv(t.qty * t.price + (t.fees || 0), t.date)]); else if (t.kind === 'sell') flows.push([t.date, cv(t.qty * t.price - (t.fees || 0), t.date)]); else if (t.kind === 'div') flows.push([t.date, cv(t.amount, t.date)]); }
+      const open = s.qty > 0, valH = open ? s.valueH : 0, first = flows.length ? flows[0][0] : (iv.start_date || null);
+      const costH = open ? conv(s.cost || 0, c, H) : 0, divH = conv(s.div || 0, c, H) || 0, realH = conv(s.realized || 0, c, H) || 0;
+      const tot = valH == null ? null : fixed ? (open ? valH - (costH || 0) : 0) + divH : valH + divH + realH - (costH || 0);
+      if (open && valH != null) flows.push([now, valH]);
+      const ann = valH == null || flows.some(f => f[1] == null) ? null : xirr(flows);
+      L.push({ iv, s, valH, costH, divH, realH, tot, ann, first, open }); }
+    const unkV = L.some(r => r.open && r.valH == null), V = unkV ? null : L.reduce((x, r) => x + (r.valH || 0), 0), Ct = L.reduce((x, r) => x + (r.costH || 0), 0), Tt = L.some(r => r.tot == null) ? null : L.reduce((x, r) => x + (r.tot || 0), 0), Dv = L.reduce((x, r) => x + (r.divH || 0), 0);
     let bTxt = ''; if (bench) { const sr = series('S:' + bench), y1 = dstr(dnum(now) - 365), p0 = lastOnOrBefore(sr, y1), p1 = lastOnOrBefore(sr, now); if (p0 && p1) bTxt = `${esc(bench)} over the last 12 months: <b class="${signCls(p1 / p0 - 1)}">${pctTxt(p1 / p0 - 1)}</b> (price only).`; else bTxt = `No price history for ${esc(bench)} yet: press ↻ when online.`; }
     R.title = 'Investment returns'; R.sub = `Today · ${H}`;
     R.html = `<div class="ie3"><div class="stat"><div class="k">Value</div><div class="v">${M(V)}</div></div><div class="stat"><div class="k">Total return</div><div class="v ${signCls(Tt)}">${sgnW(Tt, H)}</div></div><div class="stat"><div class="k">Dividends & interest</div><div class="v up">${M(Dv)}</div></div></div>
-      <div class="alloc">${L.sort((a, b) => (b.valH || 0) - (a.valH || 0)).map(r => rRow(esc(r.iv.name) + (r.iv.symbol ? ` <span class="sub">${esc(r.iv.symbol)}</span>` : ''), r.tot == null ? '—' : sgnW(r.tot, H), signCls(r.tot), `value ${M(r.valH)} · ${pctTxt(V ? (r.valH || 0) / V : null)} of the portfolio · paid ${M(r.costH)}${r.divH ? ' · dividends ' + M(r.divH) : ''}${r.realH ? ' · sold ' + sgnW(r.realH, H) : ''}${r.ann != null ? ' · <b>' + pctTxt(r.ann) + ' a year</b> since ' + fmtDate(r.first) : ''}`)).join('') || '<p class="sub">No investments yet.</p>'}</div>
+      <div class="alloc">${L.sort((a, b) => (b.valH || 0) - (a.valH || 0)).map(r => rRow(esc(r.iv.name) + (r.iv.symbol ? ` <span class="sub">${esc(r.iv.symbol)}</span>` : ''), r.tot == null ? '—' : sgnW(r.tot, H), signCls(r.tot), `value ${M(r.valH)} · ${pctTxt(V ? (r.valH || 0) / V : null)} of the portfolio · paid ${M(r.costH)}${r.divH ? ' · dividends ' + M(r.divH) : ''}${r.realH ? ' · sold ' + sgnW(r.realH, H) : ''}${r.ann != null ? ' · <b>' + pctTxt(r.ann) + ' a year</b> (money-weighted) since ' + fmtDate(r.first) : ''}`)).join('') || '<p class="sub">No investments yet.</p>'}</div>
       <p class="sub">Compare with an index: <input class="budin" style="width:8em" data-bench value="${esc(bench)}" placeholder="e.g. XIC.TO"> ${bTxt}</p>
-      <p class="sub">Total return = value + dividends + gains on what you sold − what you paid. "A year" spreads it over the time since your first purchase.</p>`;
+      ${unkV ? '<p class="sub down">⚠ A holding has no price yet: the portfolio value is not known (press ↻ when online).</p>' : ''}<p class="sub">Total return = value + dividends and interest + gains on what you sold − what you paid. "A year" is the money-weighted return (XIRR): each purchase, sale and payment counts from its own day, so money added late is not credited with a whole year.</p>`;
     R.tables.push({ h: 'Each holding', cols: ['Holding', 'Value', 'Share', 'Paid', 'Dividends', 'Realized', 'Total return', 'A year', 'Since'], num: [1, 2, 3, 4, 5, 6, 7], rows: L.map(r => [r.iv.name, T(r.valH), pctTxt(V ? (r.valH || 0) / V : null), T(r.costH), T(r.divH), T(r.realH), T(r.tot), pctTxt(r.ann), r.first || '']).concat([Object.assign(['Total', T(V), '100%', T(Ct), T(Dv), '', T(Tt), '', ''], { tot: 1 })]) });
   }
 
@@ -4712,7 +4790,7 @@ function reportData(key, o) {
     const items = worthModel(), w0 = worthAt((+y - 1) + '-12-31', items), w1 = b === now ? null : worthAt(b, items), W = w => w ? w.c + w.m + w.p + w.l + w.o + w.i : null;
     const nw0 = W(w0), nw1 = w1 ? W(w1) : totals().total, g = givingData(a, b), topC = Object.entries(S.out).sort((x, z) => z[1] - x[1]).slice(0, 5), topP = Object.entries(S.payees).sort((x, z) => z[1] - x[1]).slice(0, 5);
     const ch = Object.keys({ ...S.out, ...P.out }).map(k => [k, (S.out[k] || 0) - (P.out[k] || 0)]).sort((x, z) => Math.abs(z[1]) - Math.abs(x[1])).slice(0, 3);
-    const nTx = q("SELECT COUNT(*) n FROM transactions WHERE date>=? AND date<=?", [a, b])[0].n, kept = S.totalIn > 0 ? (S.totalIn - S.total) / S.totalIn : null;
+    const nTx = q("SELECT COUNT(*) n FROM transactions WHERE date>=? AND date<=?", [a, b])[0].n, kept = S.totalIn != null && S.totalIn > 0 ? (S.totalIn - S.total) / S.totalIn : null, dif = (x, z) => x == null || z == null ? null : x - z;
     const years = []; for (let k = 0; k < 5; k++) years.push(String(+now.slice(0, 4) - k));
     R.title = 'Year in review ' + y; R.sub = `${fmtDate(a)} – ${fmtDate(b)} · ${H}, your share`;
     R.html = `<div class="segs">${years.map(x => `<button class="seg${x === y ? ' on' : ''}" data-ryear="${x}">${x}</button>`).join('')}</div>
@@ -4723,11 +4801,19 @@ function reportData(key, o) {
       <h3 class="ieh">Most spent on</h3><div class="alloc">${topC.map(([k, v]) => rRow(esc(k), M(v), 'down', pctTxt(S.total ? v / S.total : null))).join('')}</div>
       <h3 class="ieh">Paid to most</h3><div class="alloc">${topP.map(([k, v]) => rRow(esc(k), M(v), 'down')).join('')}</div>
       ${ch.length && P.total ? `<h3 class="ieh">Biggest changes from ${+y - 1}</h3><div class="alloc">${ch.map(([k, d]) => rRow(esc(k), sgnW(d, H), d > 0 ? 'down' : 'up')).join('')}</div>` : ''}`;
-    R.tables.push({ h: 'The year', cols: ['', y, String(+y - 1)], num: [1, 2], rows: [['Income', T(S.totalIn), T(P.totalIn)], ['Spending', T(S.total), T(P.total)], ['Kept', T(S.totalIn - S.total), T(P.totalIn - P.total)], ['Net worth at the start', T(nw0), ''], ['Net worth at the end', T(nw1), ''], ['Given', T(g.total), ''], ['Transactions', nTx, '']] });
+    R.tables.push({ h: 'The year', cols: ['', y, String(+y - 1)], num: [1, 2], rows: [['Income', T(S.totalIn), T(P.totalIn)], ['Spending', T(S.total), T(P.total)], ['Kept', T(dif(S.totalIn, S.total)), T(dif(P.totalIn, P.total))], ['Net worth at the start', T(nw0), ''], ['Net worth at the end', T(nw1), ''], ['Given', T(g.total), ''], ['Transactions', nTx, '']] });
     R.tables.push({ h: 'Most spent on', cols: ['Category', 'Amount'], num: [1], rows: topC.map(([k, v]) => [k, T(v)]) });
     R.tables.push({ h: 'Paid to most', cols: ['Paid to', 'Amount'], num: [1], rows: topP.map(([k, v]) => [k, T(v)]) });
   }
   return R;
+}
+/* 3.8: the annual return that makes dated cash flows (negative = paid in) add up to zero: XIRR, by bisection */
+function xirr(flows) {
+  if (flows.length < 2 || !flows.some(f => f[1] > 0) || !flows.some(f => f[1] < 0)) return null;
+  const d0 = dnum(flows[0][0]), f = r => flows.reduce((x, [d, v]) => x + v / Math.pow(1 + r, (dnum(d) - d0) / 365.25), 0);
+  let lo = -0.9999, hi = 10, flo = f(lo), fhi = f(hi); if (flo * fhi > 0) return null;
+  for (let i = 0; i < 200; i++) { const m = (lo + hi) / 2, fm = f(m); if (Math.abs(fm) < 1e-9) return m; if (flo * fm < 0) { hi = m; fhi = fm; } else { lo = m; flo = fm; } }
+  return (lo + hi) / 2;
 }
 function fixedSet() { let L = null; try { L = JSON.parse(getSetting('fixed_cats', 'null')); } catch (e) {}
   if (!Array.isArray(L)) L = cats().rows.filter(c => !c.parent_id && /bill|insur|mortgage|rent\b|loyer|phone|internet|utilit|hydro|tax|loan|subscri|condo|daycare|tuition/i.test(c.name)).map(c => c.name);
@@ -4759,10 +4845,7 @@ function reportsCheck() {
   const RL = Object.entries(rentLikeTx()); if (RL.length) out.push({ k: 'rent', n: RL.length, t: `${RL.length} deposit${RL.length > 1 ? 's look' : ' looks'} like rent but ${RL.length > 1 ? 'are' : 'is'} not linked to a property`, d: 'Counted once as rent already. Linking makes it certain (and shows on the property).', act: 'Link them all', ids: RL });
   const badSplit = q("SELECT * FROM transactions WHERE link='split'").filter(t => { const sp = splitParts(t), u = sp.reduce((x, y) => x + (+y.a), 0); return u - t.amount > 0.0005; });
   if (badSplit.length) out.push({ k: 'split', n: badSplit.length, t: `${badSplit.length} split transaction${badSplit.length > 1 ? 's whose parts add' : ' whose parts add'} up to more than ${badSplit.length > 1 ? 'their' : 'its'} amount`, d: 'Open each one and fix its parts.', txs: badSplit.map(t => t.id) });
-  const { ev, missing } = moneyEvents(y1, now), invInc = [];
-  const taken = new Set();
-  for (const d of q("SELECT t.date, t.amount, i.name FROM inv_trades t JOIN investments i ON i.id=t.inv_id WHERE t.kind='div' AND t.date>=?", [y1])) {
-    const e = ev.find(x => x.cls === 'inc' && x.t && !taken.has(x) && Math.abs(x.v - (conv(d.amount, H, H) || 0)) < 0.01 && Math.abs(dnum(x.date) - dnum(d.date)) <= 7); if (e) { taken.add(e); invInc.push(e.t.id); } }
+  const { ev, missing } = moneyEvents(y1, now), IM = invMatch(), invInc = q("SELECT id FROM transactions WHERE date>=?", [y1]).map(r => r.id).filter(id => IM.isInv.has(id) && !IM.gicDep.has(id));
   if (invInc.length) out.push({ k: 'div', n: invInc.length, t: `${invInc.length} dividend${invInc.length > 1 ? 's' : ''} recorded on an investment ${invInc.length > 1 ? 'match deposits' : 'matches a deposit'} in your accounts`, d: 'Counted once (the deposit). Nothing to do unless they are really two payments.', txs: invInc });
   if (missing.length) out.push({ k: 'fx', n: missing.length, t: `${missing.length} amount${missing.length > 1 ? 's have' : ' has'} no exchange rate for ${missing.length > 1 ? 'their days' : 'its day'}`, d: 'Report totals stay unknown until a rate is loaded: press ↻ when online.' });
   const nob = q("SELECT * FROM transactions WHERE nobal=1 AND date<? AND amount>0 AND date>=?", [dstr(dnum(now) - 7), y1]);
@@ -4979,7 +5062,7 @@ function outMenu(make) {   /* make(): builds the spec when asked, so it is alway
 function reportSpec(a, b) {
   const S = spendBy(a, b), H = home(), m = v => v == null ? '—' : moneyTxt(v, H), pc = (v, t) => t ? Math.round(v / t * 100) + '%' : '';
   const srt = o => Object.entries(o).sort((x, y) => y[1] - x[1]);
-  const T = [{ h: 'Summary', small: 'in ' + H + ', your share', cols: ['', 'Amount'], num: [1], rows: [['Income', m(S.totalIn)], ['Spending', m(S.total)], ['Left over', m(S.totalIn - S.total)], ['Money in (all of it)', m(S.moneyIn)], ['Money out (all of it)', m(S.moneyOut)]] }];
+  const T = [{ h: 'Summary', small: 'in ' + H + ', your share', cols: ['', 'Amount'], num: [1], rows: [['Income', m(S.totalIn)], ['Spending', m(S.total)], ['Left over', m(S.totalIn == null || S.total == null ? null : S.totalIn - S.total)], ['Money in (all of it)', m(S.moneyIn)], ['Money out (all of it)', m(S.moneyOut)]] }];
   const out = srt(S.out); if (out.length) T.push({ h: 'Where the money goes', cols: ['Category', 'Amount', 'Share'], num: [1, 2], rows: out.map(([k, v]) => [k, m(v), pc(v, S.total)]), tot: ['Spending', m(S.total), '100%'] });
   const inc = srt(S.inc); if (inc.length) T.push({ h: 'Where the money comes from', cols: ['Category', 'Amount', 'Share'], num: [1, 2], rows: inc.map(([k, v]) => [k, m(v), pc(v, S.totalIn)]), tot: ['Income', m(S.totalIn), '100%'] });
   const fi = srt(S.flowIn), fo = srt(S.flowOut);
@@ -8461,11 +8544,11 @@ function monthSheet() {
 }
 function monthCard() {
   const ym = today().slice(0, 7), x = ieModel()[ym] || { rent: 0, other: 0, interest: 0, hin: 0, costs: 0 }, H = home();
-  const inc = ieInc(x), out = x.costs, mx = Math.max(inc, out, 1), net = inc - out;
-  return `<h2 class="sect" data-ftot="${esc((net >= 0 ? '+' : '') + whole(net, H))}">This month <span class="sub">${new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long' })}</span></h2><div class="card tap" data-act="why-month">
+  const inc = ieInc(x), out = x.costs, mx = Math.max(inc || 0, out, 1), net = inc == null ? null : inc - out;
+  return `<h2 class="sect" data-ftot="${esc(net == null ? '—' : (net >= 0 ? '+' : '') + whole(net, H))}">This month <span class="sub">${new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long' })}</span></h2><div class="card tap" data-act="why-month">
     <div class="mrow"><span class="k up">Income</span><span class="v up">${whole(inc, H)}</span><span class="mb"><i class="mbi" style="width:${(inc / mx * 100).toFixed(1)}%"></i></span></div>
     <div class="mrow"><span class="k down">Expenses</span><span class="v down">${whole(out, H)}</span><span class="mb"><i class="mbo" style="width:${(out / mx * 100).toFixed(1)}%"></i></span></div>
-    <div class="mrow tot"><span class="k">Difference</span><span class="v ${signCls(net)}">${(net >= 0 ? '+' : '') + whole(net, H)}</span><span></span></div>${(x.rentExp || 0) + (x.costsExp || 0) > 0.5 ? `<div class="sub" style="margin-top:4px">Still expected this month: ${x.rentExp > 0.5 ? '+' + whole(x.rentExp, H) + ' rent' : ''}${x.rentExp > 0.5 && x.costsExp > 0.5 ? ' · ' : ''}${x.costsExp > 0.5 ? '−' + whole(x.costsExp, H) + ' property costs' : ''} (not counted until it happens)</div>` : ''}<div class="sub" style="margin-top:6px">Tap to see what makes up these numbers ›</div></div>${net < -0.005 ? moodVerse('short') : ''}`;
+    <div class="mrow tot"><span class="k">Difference</span><span class="v ${signCls(net)}">${net == null ? '—' : (net >= 0 ? '+' : '') + whole(net, H)}</span><span></span></div>${x.missing ? `<div class="sub down" style="margin-top:4px">⚠ An amount has no exchange rate yet: income not known. Press ↻ when online.</div>` : ''}${(x.rentExp || 0) + (x.costsExp || 0) > 0.5 ? `<div class="sub" style="margin-top:4px">Still expected this month: ${x.rentExp > 0.5 ? '+' + whole(x.rentExp, H) + ' rent' : ''}${x.rentExp > 0.5 && x.costsExp > 0.5 ? ' · ' : ''}${x.costsExp > 0.5 ? '−' + whole(x.costsExp, H) + ' property costs' : ''} (not counted until it happens)</div>` : ''}<div class="sub" style="margin-top:6px">Tap to see what makes up these numbers ›</div></div>${net < -0.005 ? moodVerse('short') : ''}`;
 }
 
 /* ---------------- updates ----------------
@@ -8764,9 +8847,10 @@ function givingPageHtml() {
     : `<div class="card empty">No gifts recorded in ${y}. Press <b>🎁 Give</b> to record one: choose the account it came from and the type of giving.</div>`;
   return h + verseHtml('2 Corinthians 9:7');
 }
-function givingData(a, b) { const ids = [...givingCats()], H = home(); const o = { total: 0, by: {}, n: 0 }; if (!ids.length) return o;
-  for (const t of q(`SELECT t.amount, t.kind, t.payee, t.category_id, a.currency, a.share_pct, a.owners FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.kind<>'transfer' AND t.date>=? AND t.date<=? AND t.category_id IN (${ids.map(() => '?').join(',')})`, [a, b, ...ids])) {
-    const v = (conv(t.amount, t.currency || H, H) || 0) * (t.kind === 'in' ? -1 : 1); o.total += v; o.n++; const k = (t.payee || '').trim() || cats().label(t.category_id); o.by[k] = (o.by[k] || 0) + v; }
+function givingData(a, b) {   /* 3.8: from the same actual money as every report: your share, the day's exchange rate, nothing expected or pending */
+  const ids = givingCats(), o = { total: 0, by: {}, n: 0 }; if (!ids.size) return o; const C = cats();
+  for (const e of moneyEvents(a, b).ev) { if (!e.t || !ids.has(e.t.category_id) || (e.cls !== 'spend' && e.cls !== 'inc')) continue;
+    const v = e.cls === 'spend' ? e.v : -e.v; o.total += v; o.n++; const k = (e.t.payee || '').trim() || C.label(e.t.category_id); o.by[k] = (o.by[k] || 0) + v; }
   return o; }
 function givingHtml() {
   const H = home(), y = today().slice(0, 4), ids = givingCats(), cur = givingData(y + '-01-01', today()), last = givingData((+y - 1) + '-01-01', (+y - 1) + '-12-31');
