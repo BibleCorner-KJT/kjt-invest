@@ -1,9 +1,9 @@
-/* KJT Finance 3.2 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.3 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2144,13 +2144,7 @@ function accountForm(id, copyOf) {
       if (f === 'opening') { closeSheet(); return setTimeout(() => openingSheet(id), 250); }
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return accountForm(null, cp); }
-      if (f === 'delete') {   /* 2.2: transfers with your other accounts are part of THEIR history: an account with them is closed, not deleted */
-        const xt = q("SELECT COUNT(*) n FROM transactions WHERE kind='transfer' AND ((account_id=? AND to_account_id<>?) OR (to_account_id=? AND account_id<>?))", [id, id, id, id])[0].n;
-        if (xt) { ask(`This account has ${xt} transfer${xt > 1 ? 's' : ''} with your other accounts. Deleting it would change their balances, so it is closed instead: it keeps its history, leaves the lists, and still counts if it holds money.`, 'Close it').then(y => { if (!y) return;
-            run("UPDATE accounts SET status='closed' WHERE id=?", [id]); state.accountId = null; save(); closeSheet(); toast('Closed (Edit › Status brings it back)'); render(); }); return; }
-        ask('Delete this account, its balance history and its transactions? (Undo ↶ brings it back.)').then(y => { if (!y) return;
-        run('DELETE FROM account_balances WHERE account_id=?', [id]);
-        run('DELETE FROM transactions WHERE account_id=?', [id]); run('DELETE FROM recurring WHERE account_id=? OR to_account_id=?', [id, id]); run('DELETE FROM accounts WHERE id=?', [id]); state.accountId = null; save(); closeSheet(); render(); }); return; }
+      if (f === 'delete') { closeSheet(); return setTimeout(() => deleteAccountSheet(id), 250); }   /* 3.3: your choice, always */
       const d = formData(box), rate = num(d.interest_rate), bal = id ? null : num(d.balance);
       if (!d.name.trim()) return bad('Give the account a name.');
       if (Number.isNaN(rate) || Number.isNaN(bal)) return bad('Check the amounts.');
@@ -3448,6 +3442,55 @@ const SOURCES = [
 function sourcesHtml() {
   return `<h2 class="sect">Sources</h2><div class="card"><p class="sub" style="margin-top:0">Every place the app takes information from. Prices are only as right as these sources: where several give the same price, the app uses the middle one, and you can compare them under Settings › Price sources.</p>
     ${SOURCES.map(([g, L]) => `<h3 class="ieh">${esc(g)}</h3>${L.map(([n, u, what]) => `<div class="rrow srcrow"><span>${u ? `<a href="#" data-act="open-url" data-url="${esc(u)}">${esc(n)}</a>` : `<b>${esc(n)}</b>`}<small class="sub" style="display:block">${esc(what)}</small></span></div>`).join('')}`).join('')}</div>`;
+}
+/* 3.3: deleting an account is always allowed. With transfers to or from your other accounts you choose what happens to their side. */
+function deleteAccountRun(id, how) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
+  const XC = transferCat(), note = t => ((t.note ? t.note + ' · ' : '') + (t.account_id === id ? 'from ' : 'to ') + a.name + ' (deleted account)').slice(0, 200);
+  const T = q("SELECT * FROM transactions WHERE kind='transfer' AND ((account_id=? AND to_account_id<>?) OR (to_account_id=? AND account_id<>?))", [id, id, id, id]);
+  for (const t of T) {
+    if (how === 'all') { run('DELETE FROM transactions WHERE id=?', [t.id]); continue; }
+    if (t.account_id === id) {   /* money came FROM the deleted account into another: there it stays, as money in (what arrived) */
+      const c1 = a.currency || home(), c2 = (q('SELECT currency FROM accounts WHERE id=?', [t.to_account_id])[0] || {}).currency || home();
+      const got = t.to_amount > 0 && !t.to_est ? t.to_amount : c1 === c2 ? t.amount : null;
+      if (got == null) { run('DELETE FROM transactions WHERE id=?', [t.id]); continue; }   /* what arrived was never known (—): it was not counted there either */
+      run("UPDATE transactions SET import_id=NULL, import_id2=NULL WHERE id=?", [t.id]);
+      run("UPDATE transactions SET account_id=?, kind='in', amount=?, date=?, to_account_id=NULL, to_date=NULL, to_amount=NULL, to_est=NULL, transit=NULL, category_id=?, note=?, bank_ok=?, import_id=? WHERE id=?",
+        [t.to_account_id, got, t.to_date || t.date, XC || null, note(t), BANKID(t.import_id2) ? 2 : null, t.import_id2 || null, t.id]);
+      if (t.transit === 1) run('DELETE FROM transactions WHERE id=?', [t.id]);   /* it had not arrived there: nothing to keep */
+    } else {   /* money went from another account INTO the deleted one: there it stays, as money out */
+      if (t.transit === 2) { run('DELETE FROM transactions WHERE id=?', [t.id]); continue; }
+      run("UPDATE transactions SET kind='out', to_account_id=NULL, to_date=NULL, to_amount=NULL, to_est=NULL, transit=NULL, import_id2=NULL, category_id=?, note=? WHERE id=?", [XC || null, note(t), t.id]);
+    }
+  }
+  run('DELETE FROM account_balances WHERE account_id=?', [id]); run('DELETE FROM transactions WHERE account_id=? OR to_account_id=?', [id, id]);
+  run('DELETE FROM recurring WHERE account_id=? OR to_account_id=?', [id, id]); run('DELETE FROM payee_rules WHERE to_account_id=?', [id]);
+  try { run('UPDATE properties SET rent_account=NULL WHERE rent_account=?', [id]); } catch (e) {}
+  run('DELETE FROM bank_lines WHERE account_id=?', [id]); run('DELETE FROM accounts WHERE id=?', [id]);
+}
+function deleteAccountSheet(id) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
+  const n = q('SELECT COUNT(*) n FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0].n;
+  const xt = q("SELECT COUNT(*) n FROM transactions WHERE kind='transfer' AND ((account_id=? AND to_account_id<>?) OR (to_account_id=? AND account_id<>?))", [id, id, id, id])[0].n;
+  const others = q("SELECT DISTINCT b.name FROM transactions t JOIN accounts b ON b.id = CASE WHEN t.account_id=? THEN t.to_account_id ELSE t.account_id END WHERE t.kind='transfer' AND (t.account_id=? OR t.to_account_id=?) AND b.id<>?", [id, id, id, id]).map(x => x.name);
+  const prev = how => dryRun(() => deleteAccountRun(id, how), q('SELECT id FROM accounts WHERE id<>?', [id]).map(x => x.id));
+  const ch = how => { const D = prev(how), A = q('SELECT id, name, currency FROM accounts WHERE id<>?', [id]); return A.map((x, k) => Math.abs((D.before[k] ?? 0) - (D.after[k] ?? 0)) >= 0.005 ? `${esc(x.name)}: ${money(D.before[k], x.currency || home())} → ${money(D.after[k], x.currency || home())}` : '').filter(Boolean); };
+  const cKeep = xt ? ch('keep') : [], cAll = xt ? ch('all') : [];
+  openSheet(`<h2>Delete ${esc(a.name)}?</h2>
+    <p class="sub" style="margin-top:0">${n} transaction${n === 1 ? '' : 's'} and its balance history go with it. Undo ↶ brings everything back.</p>
+    ${xt ? `<p class="sub">${xt} of them ${xt > 1 ? 'are transfers' : 'is a transfer'} with ${others.map(esc).join(', ')}. What happens to their side?</p>
+      <label class="freqo nbo"><input type="radio" name="how" value="keep" checked><span><b>Keep their side</b> (recommended)<small style="display:block">In ${others.map(esc).join(', ')}, each one stays as money in or out (a transfer, not income or spending). Their balances do not change.${cKeep.length ? ' Changes: ' + cKeep.join('; ') : ''}</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="how" value="all"><span><b>Delete them too</b><small style="display:block">${cAll.length ? 'Their balances change: ' + cAll.join('; ') : 'Their balances do not change.'}</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="how" value="close"><span><b>Close it instead</b><small style="display:block">It keeps everything and leaves the lists; Edit › Status brings it back.</small></span></label>` : ''}
+    <div class="btns"><button class="btn danger" data-f="go">Delete</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    const go = box.querySelector('[data-f=go]');
+    box.onchange = () => { const h = (box.querySelector('[name=how]:checked') || {}).value; go.textContent = h === 'close' ? 'Close it' : 'Delete'; go.className = h === 'close' ? 'btn' : 'btn danger'; };
+    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') return closeSheet(); if (f !== 'go') return;
+      const how = (box.querySelector('[name=how]:checked') || {}).value || 'keep';
+      if (how === 'close') { run("UPDATE accounts SET status='closed' WHERE id=?", [id]); state.accountId = null; save(); closeSheet(); toast('Closed (Edit › Status brings it back)'); return render(); }
+      db.exec('BEGIN'); try { deleteAccountRun(id, how); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was deleted: ' + er.message); }
+      BALC = {}; state.accountId = null; save(); closeSheet(); toast(`${a.name} deleted (Undo ↶ brings it back)`); render(); };
+  });
 }
 function booksSheet() {
   const B = booksCheck(), H = home(), nm = k => k === 'E' ? 'Opening balances and corrections' : k === 'X' ? 'Exchange (between currencies)' : k === 'T' ? 'In transit' : k === 'D' ? 'Differences' : k === 'U:in' ? 'Income without a category' : k === 'U:out' ? 'Spending without a category' : k;
@@ -6500,7 +6543,7 @@ function mmexSheet(m, src) {
   const nowBal = id => { const b = acctBalance(id); return b ? b.balance : 0; }, firstHere = id => (q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0] || {}).d;
   openSheet(`<h2>Import from ${esc(SRC)}</h2>${src.note ? `<p class="hint">${src.note}</p>` : ''}<p class="sub">${info.accts.length} accounts. Choose where each one goes; "New" makes the account here with its opening balance. <b>Nothing you have is deleted or replaced.</b></p>
     ${info.accts.map((a, i) => `<div class="mpart"><div class="mph"><b>${esc(a.name)}</b> <span class="sub">${esc(a.mtype)} · ${esc(a.cur)} · ${a.n} transaction${a.n === 1 ? '' : 's'}${a.from ? ' · ' + fmtDate(a.from) + ' – ' + fmtDate(a.to) : ''}${a.closed ? ' · closed' : ''}</span></div>
-      <select name="to${i}">${MMEX_ASSET(a.mtype) ? `<option value="asset">Not money: its payments become purchases of ${esc(a.name)}</option>` : ''}<option value="new">New account: ${esc(a.name)}</option><option value="skip">Skip it</option>${accts.map(x => `<option value="${x.id}"${low(x.name) === low(a.name) ? ' selected' : ''}>Into ${esc(x.name)}</option>`).join('')}</select></div>`).join('')}
+      <select name="to${i}">${MMEX_ASSET(a.mtype) ? `<option value="asset">An asset you own (not a bank account): money put into it counts as buying it</option>` : ''}<option value="new">New account: ${esc(a.name)}</option><option value="skip">Skip it</option>${accts.map(x => `<option value="${x.id}"${low(x.name) === low(a.name) ? ' selected' : ''}>Into ${esc(x.name)}</option>`).join('')}</select></div>`).join('')}
     <div class="mkeep" hidden><h3 class="ieh" style="margin-top:14px">Your balances today</h3><p class="sub" style="margin-top:0">For the accounts you already have here. Are these right today? Correct any that are not. After the import every balance stays exactly as written here: if the older history does not add up to it, the app records the difference at the start, and tells you.</p><div class="mkeepl"></div></div>
     <label class="f" style="margin-top:10px"><span>For accounts you already have</span><select name="mode">
       <option value="older">Bring only what is older than your first entry there (recommended: nothing can be doubled)</option>
@@ -6510,7 +6553,9 @@ function mmexSheet(m, src) {
     <label class="switch"><span>Assets</span><input type="checkbox" name="assets" checked></label>
     <p class="hint">Importing the same ${esc(SRC)} file again later adds only what is new. A copy of your database is kept just before the import, and the whole import can be undone in one step.</p>
     <div class="btns"><button class="btn" data-f="go">Import</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
-    info.accts.forEach((a, i) => { const s = box.querySelector(`[name=to${i}]`); if (MMEX_ASSET(a.mtype)) s.value = 'asset'; else if (!accts.some(x => low(x.name) === low(a.name))) s.value = a.n || !a.closed ? 'new' : 'skip'; });
+    info.accts.forEach((a, i) => { const s = box.querySelector(`[name=to${i}]`); if (MMEX_ASSET(a.mtype)) { s.value = 'asset';   /* 3.3: and what kind of asset */
+        const k = document.createElement('label'); k.className = 'f akind'; k.innerHTML = `<span>What is it?</span><select name="ak${i}">${assetKindOpts(a.name)}</select>`; s.after(k);
+        s.addEventListener('change', () => { k.style.display = s.value === 'asset' ? '' : 'none'; }); } else if (!accts.some(x => low(x.name) === low(a.name))) s.value = a.n || !a.closed ? 'new' : 'skip'; });
     /* 1.55: the balances of the accounts already here, to confirm */
     const kept = {};
     const showKeep = () => { const ids = [...new Set(info.accts.map((a, i) => box.querySelector(`[name=to${i}]`).value).filter(v => /^\d+$/.test(v)).map(Number))];
@@ -6521,9 +6566,9 @@ function mmexSheet(m, src) {
     box.addEventListener('change', e => { if (/^to\d+$/.test(e.target.name || '')) showKeep(); }); showKeep();
     box.onclick = async e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') { m.close(); return closeSheet(); }
-      const map = {}; info.accts.forEach((a, i) => { map[a.id] = box.querySelector(`[name=to${i}]`).value; });
+      const map = {}, akind = {}; info.accts.forEach((a, i) => { map[a.id] = box.querySelector(`[name=to${i}]`).value; const k = box.querySelector(`[name=ak${i}]`); if (k) akind[a.id] = k.value; });
       const keep = {}; for (const el of box.querySelectorAll('.mkeepl input')) { const v = num(el.value); if (Number.isNaN(v)) return bad('Check the balance of ' + el.closest('label').querySelector('span').textContent.split(' · ')[0] + '.'); keep[el.dataset.kid] = v; }
-      const opt = { prefix: PFX, label: SRC, payees: box.querySelector('[name=payees]').checked, bills: box.querySelector('[name=bills]').checked, assets: box.querySelector('[name=assets]').checked, mode: box.querySelector('[name=mode]').value, keep };
+      const opt = { akind, prefix: PFX, label: SRC, payees: box.querySelector('[name=payees]').checked, bills: box.querySelector('[name=bills]').checked, assets: box.querySelector('[name=assets]').checked, mode: box.querySelector('[name=mode]').value, keep };
       /* a copy of everything just before the import */
       if (saveTimer) await saveNow();
       const bk = await native('fileWrite', { name: 'before-mmex-import.kjtdb', b64: bytesToB64(await fileBytes(db.export())) });
@@ -6917,10 +6962,10 @@ function mmexDo(m, info, map, opt) {
     return (catCache[k] = id);
   };
   /* accounts */
-  const acc = {}, assetAcct = {}, toLink = [];
+  const acc = {}, assetAcct = {}, toLink = [], assetCur = {}, assetKind = {};
   for (const a of info.accts) {
     const v = map[a.id]; if (v === 'skip') continue;
-    if (v === 'asset') { assetAcct[a.id] = a.name; continue; }
+    if (v === 'asset') { assetAcct[a.id] = a.name; assetCur[a.name] = a.cur; assetKind[a.name] = (opt.akind || {})[a.id] || assetGuess(a.name); continue; }
     if (v === 'new') {
       run('INSERT INTO accounts(name,type,institution,currency,interest_rate,owners,notes,share_pct,credit_limit) VALUES(?,?,?,?,?,1,?,100,?)',
         [a.name, a.type, a.heldAt, a.cur, a.type === 'credit' ? null : a.rate, (a.notes + (a.closed ? ` (closed in ${SRC})` : '')).trim(), a.type === 'credit' ? a.limit : null]);
@@ -6999,8 +7044,18 @@ function mmexDo(m, info, map, opt) {
       st.assets++;
     }
   }
+  /* 3.3: an asset account with no property or asset of its name here yet: the asset is made, with the first payment's day and what was paid in all */
+  for (const name of new Set(Object.values(assetAcct))) {
+    const k = assetKind[name] || assetGuess(name); if (k === 'metal' || k === 'none') continue;
+    if (q('SELECT 1 FROM properties WHERE lower(name)=lower(?) UNION ALL SELECT 1 FROM other_assets WHERE lower(name)=lower(?)', [name, name]).length) continue;
+    const ids = toLink.filter(x => x[1] === name).flatMap(([iid]) => q('SELECT id, kind, amount, date FROM transactions WHERE import_id=?', [iid]));
+    const paid = ids.reduce((v, t) => v + (t.kind === 'out' ? t.amount : t.kind === 'in' ? -t.amount : 0), 0), d = ids.map(t => t.date).sort()[0] || null, c = assetCur[name] || home();
+    if (k === 'property') run("INSERT INTO properties(name,currency,purchase_date,purchase_price,notes,owners,type,share_pct) VALUES(?,?,?,?,?,1,'house',100)", [name, c, d, Math.max(0, +paid.toFixed(2)), `From the ${SRC} asset account (what was put into it)`]);
+    else run("INSERT INTO other_assets(name,type,purchase_date,purchase_price,currency,owners,notes,share_pct) VALUES(?,?,?,?,?,1,?,100)", [name, k === 'car' ? 'car' : 'other', d, Math.max(0, +paid.toFixed(2)), c, `From the ${SRC} asset account (what was put into it)`]);
+    st.assets = (st.assets || 0) + 1; st.madeAssets = (st.madeAssets || []).concat([name]);
+  }
   /* 1.27: payments into MMEX asset accounts: purchases, linked to the property or asset of the same name */
-  for (const [iid, name] of toLink) linkPurchase(q('SELECT id FROM transactions WHERE import_id=?', [iid]).map(r => r.id), name);
+  for (const [iid, name] of toLink) linkPurchase(q('SELECT id FROM transactions WHERE import_id=?', [iid]).map(r => r.id), name, assetKind[name]);
   /* 1.55: every balance you confirmed stays as it is: a difference is recorded at the start of what was brought in */
   BALC = {};
   for (const [id, want] of Object.entries(opt.keep || {})) { const b = acctBalance(+id), now = b ? b.balance : 0, diff = +(want - now).toFixed(2); if (Math.abs(diff) < 0.005) continue;
@@ -7010,10 +7065,22 @@ function mmexDo(m, info, map, opt) {
   return st;
 }
 /* a payment for something you own: Savings & investments (Property, Precious metals or Big purchases), linked to it */
-function linkPurchase(ids, name) {
+function assetGuess(name) {   /* 3.3: a first guess from the name; you can change it */
+  const n = String(name || ''); if (/\b(gold|silver|platinum|palladium|rhodium|iridium|ruthenium|bullion|metals?|coins?)\b/i.test(n)) return 'metal';
+  if (/\b(house|home|condo|apartment|appartement|maison|land|terrain|cottage|chalet|duplex|triplex|plex|property|propri[eé]t[eé]|immeuble|building|lot|rental)\b/i.test(n)) return 'property';
+  if (/\b(car|auto|automobile|truck|voiture|vehicle|v[eé]hicule|boat|bateau|motorcycle|moto|suv|van|honda|toyota|ford|chevrolet|chevy|gmc|nissan|hyundai|kia|mazda|subaru|mitsubishi|bmw|mercedes|audi|volkswagen|vw|porsche|tesla|jeep|dodge|ram|chrysler|lexus|acura|infiniti|volvo|mini|fiat|peugeot|renault|citro[eë]n|skoda|seat|jaguar|land rover|range rover|harley|yamaha|kawasaki|suzuki|ducati)\b/i.test(n)) return 'car';
+  return 'other';
+}
+function assetKindOpts(name) {
+  const pr = q('SELECT 1 FROM properties WHERE lower(name)=lower(?)', [name]).length, oa = q('SELECT 1 FROM other_assets WHERE lower(name)=lower(?)', [name]).length, g = assetGuess(name);
+  if (pr || oa) return `<option value="${pr ? 'property' : 'other'}">Already here: ${esc(name)} (the payments are linked to it)</option>`;
+  return [['property', 'A property (house, condo, land): made under Properties'], ['car', 'A car or vehicle: made under Other assets'], ['other', 'Something else (jewellery, art…): made under Other assets'], ['metal', 'Precious metals: the payments are recorded; add the holding under Metals'], ['none', 'Do not make anything: only record the payments']]
+    .map(([v, l]) => `<option value="${v}"${v === g ? ' selected' : ''}>${l}</option>`).join('');
+}
+function linkPurchase(ids, name, kind) {
   if (!ids.length) return;
   const pr = q('SELECT id FROM properties WHERE lower(name)=lower(?)', [name])[0], oa = pr ? null : q('SELECT id FROM other_assets WHERE lower(name)=lower(?)', [name])[0];
-  const metal = /\b(gold|silver|platinum|palladium|rhodium|iridium|ruthenium|au|ag|bullion)\b/i.test(name);
+  const metal = kind ? kind === 'metal' : /\b(gold|silver|platinum|palladium|rhodium|iridium|ruthenium|au|ag|bullion)\b/i.test(name);
   const C = cats(), save = C.rows.find(c => !c.parent_id && c.kind === 'save' && /savings/i.test(c.name)) || C.rows.find(c => !c.parent_id && c.kind === 'save');
   let sub = save ? C.rows.find(c => c.parent_id === save.id && c.name === (pr ? 'Property' : metal ? 'Precious metals' : 'Big purchases')) : null;
   if (save && !sub) { run('INSERT INTO categories(name,parent_id,kind,sort) VALUES(?,?,?,?)', [pr ? 'Property' : metal ? 'Precious metals' : 'Big purchases', save.id, 'save', 950]); clearCats(); sub = { id: q('SELECT last_insert_rowid() id')[0].id }; }
