@@ -1221,5 +1221,49 @@ details.pdm>summary::-webkit-details-marker{display:none}
 .loosego select.loosesel { width: auto; flex: 1 1 0; min-width: 0; max-width: 100%; }
 .txns .txn .txn-top .strongv { white-space: nowrap; }
 .txn { min-width: 0; overflow: hidden; }
-.srcrow a { color: var(--brand-ink, var(--brand)); font-weight: 600; text-decoration: none; } .srcrow { padding: 4px 0; }
+.srcrow a { color: var(--brand); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; } .srcrow { padding: 4px 0; }
 .snmark { display: block; height: 0; margin: 0; padding: 0; }
+
+/* 3.4 */
+.arrbar { display: flex; justify-content: flex-end; margin: 6px 0 -2px; }
+.undolist .rrow { padding: 4px 0; font-size: .9rem; border-bottom: 1px solid var(--line); }
+.grp { margin: 2px 0 6px; padding: 4px 8px; background: var(--soft); border-radius: 8px; }
+.grp .rrow { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: .88rem; }
+.grp .rrow.tot { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 4px; }
+.rbadge.vac { background: #f2a516; color: #2b1a00; }
+header#top h1 .rbadge { font-size: .68rem; vertical-align: 2px; }
+/* 3.4: no coloured line on top of the header boxes; the colour stays in the heading and its badge */
+.acard { border-top: 0; }
+#view .card.hero { border-top: 0 !important; }
+/* colours sheet */
+.crow { border-bottom: 1px solid var(--line); }
+.crow summary { display: flex; align-items: center; gap: 10px; padding: 8px 2px; cursor: pointer; list-style: none; }
+.crow summary::-webkit-details-marker { display: none; }
+.crow .cn { flex: 1; min-width: 0; font-weight: 600; }
+.cdot { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); }
+.cdot.auto { background: repeating-linear-gradient(45deg, var(--soft) 0 4px, var(--line) 4px 8px); }
+.crow .swatches { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 10px; }
+.swb { width: 34px; height: 34px; border-radius: 50%; border: 2px solid transparent; background: var(--soft); font-size: .62rem; color: var(--muted); cursor: pointer; padding: 0; }
+.swb.on { border-color: var(--ink); box-shadow: 0 0 0 2px var(--card) inset; }
+.swb.custom { width: auto; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; position: relative; font-size: .78rem; border: 1px solid var(--line); }
+.swb.custom input { width: 22px; height: 22px; padding: 0; border: 0; background: none; }
+/* the menus at the top of a page (Accounts · Property…, Transactions · Recurring…): bigger, easier to read */
+.subnav button, .subnav:has(button:nth-child(5)) button { font-size: .86rem; letter-spacing: 0; font-weight: 650; }
+:root[data-density="compact"] .subnav button { padding: 8px 2px; gap: 5px; }
+:root[data-density="compact"] .subnav button svg { width: 19px; height: 19px; }
+.subnav button:not(.on) { color: color-mix(in srgb, var(--ink) 78%, var(--card)); }
+/* 3.4: overdue, counted in the heading and folded */
+.odbadge { display: inline-block; padding: 2px 9px; border-radius: 999px; background: var(--down); color: #fff; font-size: .74rem; font-weight: 800; letter-spacing: .01em; text-transform: none; vertical-align: 1px; }
+:root[data-mode="dark"] .odbadge { color: #1a0505; }
+.odfold > summary { display: flex; align-items: center; gap: 10px; padding: 6px 2px; cursor: pointer; list-style: none; }
+.odfold > summary::-webkit-details-marker { display: none; }
+.odfold > summary .odbadge { font-size: .86rem; padding: 4px 12px; }
+.odfold > summary::after { content: '▾'; margin-left: auto; color: var(--muted); }
+.odfold[open] > summary::after { content: '▴'; }
+/* 3.4: each day in Cash flow stands out: a clear band with the date and the day's total */
+:root .txlist .txday:not(.small), :root[data-density="compact"] .txlist .txday:not(.small) { margin: 16px -4px 6px; padding: 8px 12px; background: color-mix(in srgb, var(--brand) 17%, var(--card)); border: 0; border-left: 5px solid var(--brand); border-radius: 8px; font-size: .92rem; font-weight: 800; color: var(--ink); text-transform: none; letter-spacing: 0; box-shadow: 0 1px 0 color-mix(in srgb, var(--brand) 25%, transparent); }
+:root .txlist .txday:not(.small):first-child { margin-top: 0; }
+:root[data-mode="dark"] .txlist .txday:not(.small) { background: color-mix(in srgb, var(--brand) 22%, var(--card)); }
+header#top h1:has(.tt) { display: flex; align-items: center; gap: 6px; min-width: 0; }
+header#top h1 .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+header#top h1 .rbadge { flex: none; margin-left: 0; }

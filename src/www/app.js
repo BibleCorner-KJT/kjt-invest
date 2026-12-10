@@ -1,9 +1,9 @@
-/* KJT Finance 3.3 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.4 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.3';
+const APP_VERSION = '3.4';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -361,7 +361,7 @@ let UNDO = [], REDO = [], BASE = null, USERCH = false;
 function save(kind) { if (kind !== 'auto') USERCH = true; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
 const markUser = () => { USERCH = true; };
 async function fileBytes(plain) { plain = plain || db.export(); return CRYPT ? encryptBytes(plain) : plain; }   /* what goes into the file */
-function undoBtn() { const u = document.getElementById('undo'), r = document.getElementById('redo'); if (u) u.hidden = !UNDO.length; if (r) r.hidden = !REDO.length; }
+function undoBtn() { const u = document.getElementById('undo'), r = document.getElementById('redo'); if (u) u.hidden = !UNDO.length; if (r) r.hidden = !REDO.length; try { undoTitles(); } catch (e) {} }
 /* Undo and redo never put an old copy of the data back. Each step remembers the data just before and just after the change;
    undo works out what that change did, row by row, and reverses only that, as a new change: the usual change marks and
    deletion records are made, so sync carries the undo to your other devices like any edit. A row that changed again since
@@ -421,13 +421,65 @@ async function loadUndo(loaded) {
     UNDO = bs.map(([f, b], i) => ({ f, b, a: i + 1 < bs.length ? bs[i + 1][1] : loaded })); undoBtn(); keepUndo(null);
   } catch (e) { /* no kept steps */ }
 }
+/* 3.4: what an undo or redo step will change, in words: worked out by comparing the data before and after it */
+const UNDO_WHAT = { transactions: ['transaction', 'transactions'], accounts: ['account', 'accounts'], categories: ['category', 'categories'], properties: ['property', 'properties'],
+  metal_holdings: ['precious metal', 'precious metals'], other_assets: ['asset', 'assets'], loans: ['loan', 'loans'], investments: ['investment', 'investments'],
+  recurring: ['scheduled entry', 'scheduled entries'], account_balances: ['bank balance', 'bank balances'], rent_periods: ['rent period', 'rent periods'],
+  property_items: ['property item', 'property items'], property_values: ['property value', 'property values'], property_years: ['property year', 'property years'],
+  asset_values: ['asset value', 'asset values'], loan_payments: ['loan payment', 'loan payments'], inv_trades: ['trade', 'trades'], payee_rules: ['payee rule', 'payee rules'],
+  play_trades: ['practice trade', 'practice trades'], bank_lines: ['bank line', 'bank lines'], bank_files: ['bank file', 'bank files'] };
+function describeStep(fromBytes, toBytes) {
+  const F = new SQL.Database(fromBytes), T = new SQL.Database(toBytes), out = [], items = [], byVerb = {};
+  const rows = (d, t) => { try { return qd(d, `SELECT * FROM ${t}`); } catch (e) { return []; } };
+  const nameOf = (d, t, id) => { if (id == null) return ''; try { const r = qd(d, `SELECT name FROM ${t} WHERE id=?`, [id])[0]; return r ? r.name : ''; } catch (e) { return ''; } };
+  const label = (d, t, x) => {
+    if (t === 'transactions') { const acc = nameOf(d, 'accounts', x.account_id), to = x.to_account_id ? nameOf(d, 'accounts', x.to_account_id) : '';
+      const what = x.kind === 'transfer' ? `${acc} → ${to}` : (x.payee || nameOf(d, 'categories', x.category_id) || (x.kind === 'in' ? 'Money in' : 'Money out'));
+      return `${fmtDate(x.date)} · ${what} · ${x.kind === 'out' ? '−' : ''}${money(Math.abs(+x.amount || 0), x.currency || (q('SELECT currency FROM accounts WHERE id=?', [x.account_id])[0] || {}).currency)}${x.kind !== 'transfer' && acc ? ' · ' + acc : ''}`; }
+    if (t === 'account_balances') return `${nameOf(d, 'accounts', x.account_id)} · ${fmtDate(x.date)} · ${money(+x.balance || 0, (q('SELECT currency FROM accounts WHERE id=?', [x.account_id])[0] || {}).currency)}`;
+    for (const c of ['name', 'payee', 'person', 'symbol', 'title', 'label', 'pattern']) if (x[c]) return String(x[c]);
+    return '';
+  };
+  try {
+    for (const t of Object.keys(UNDO_WHAT)) {
+      const fm = new Map(rows(F, t).filter(x => x.uid != null).map(x => [x.uid, x])), tm = new Map(rows(T, t).filter(x => x.uid != null).map(x => [x.uid, x]));
+      const add = [], del = [], chg = [];
+      for (const [k, x] of tm) { const y = fm.get(k); if (!y) add.push(x); else if (Object.keys(x).some(c => c !== 'mod' && String(x[c]) !== String(y[c]))) chg.push(x); }
+      for (const [k, y] of fm) if (!tm.has(k)) del.push(y);
+      for (const [L, verb, d] of [[add, 'Added', T], [chg, 'Changed', T], [del, 'Deleted', F]]) if (L.length) {
+        (byVerb[verb] = byVerb[verb] || []).push(`${L.length} ${UNDO_WHAT[t][L.length > 1 ? 1 : 0]}`);
+        for (const x of L.slice(0, 4)) { const l = label(d, t, x); if (l) items.push(`${verb === 'Added' ? '+' : verb === 'Deleted' ? '−' : '✎'} ${l}`); }
+        if (L.length > 4 && items.length) items.push(`… and ${L.length - 4} more`);
+      }
+    }
+    const and = L => L.length > 1 ? L.slice(0, -1).join(', ') + ' and ' + L[L.length - 1] : L[0];
+    for (const v of ['Added', 'Changed', 'Deleted']) if (byVerb[v]) out.push((out.length ? v.toLowerCase() : v) + ' ' + and(byVerb[v]));
+    if (!out.length) { const a = rows(F, 'settings'), b = rows(T, 'settings'); if (JSON.stringify(a) !== JSON.stringify(b)) out.push('Changed a setting'); }
+  } finally { F.close(); T.close(); }
+  return { title: out.join('; ') || 'A change with nothing to show', items: items.slice(0, 12) };
+}
+function stepInfo(step) { if (!step.d) { try { step.d = describeStep(step.b, step.a); } catch (e) { step.d = { title: 'The last change', items: [] }; } } return step.d; }
+/* the Undo and Redo buttons first say what they will do: Undo on the sheet does it */
+async function undoAsk(isRedo) {
+  if (saveTimer) await saveNow(); const L = isRedo ? REDO : UNDO; if (!L.length) return toast(isRedo ? 'Nothing to redo' : 'Nothing to undo');
+  const d = stepInfo(L[L.length - 1]), word = isRedo ? 'Redo' : 'Undo';
+  openSheet(`<h2>${word} the last change?</h2><p class="sub">${isRedo ? 'This does again' : 'This takes back'}: <b>${esc(d.title)}</b>.</p>
+    ${d.items.length ? `<div class="list undolist">${d.items.map(x => `<div class="rrow">${esc(x)}</div>`).join('')}</div>` : ''}
+    <p class="sub">${L.length > 1 ? `${L.length - 1} more step${L.length > 2 ? 's' : ''} can be ${isRedo ? 'redone' : 'undone'} after this. ` : ''}Anything changed since (on another device, for example) is kept as it is.</p>
+    <div class="btns"><button class="btn" data-f="go">${word}</button><button class="btn light" data-f="no">Cancel</button></div>`, box => {
+    box.onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; closeSheet(); if (b.dataset.f === 'go') (isRedo ? redo : undo)(); };
+    const go = box.querySelector('[data-f=go]'); if (go) go.focus(); });
+}
+function undoTitles() { const u = document.getElementById('undo'), r = document.getElementById('redo');
+  if (u) { const t = UNDO.length ? 'Undo: ' + (UNDO[UNDO.length - 1].d ? UNDO[UNDO.length - 1].d.title : 'the last change') : 'Undo'; u.title = t + ' (Ctrl+Z)'; u.setAttribute('aria-label', t); }
+  if (r) { const t = REDO.length ? 'Redo: ' + (REDO[REDO.length - 1].d ? REDO[REDO.length - 1].d.title : 'the last undone change') : 'Redo'; r.title = t + ' (Ctrl+Y)'; r.setAttribute('aria-label', t); } }
 async function undo() { if (saveTimer) await saveNow(); if (!UNDO.length) return toast('Nothing to undo');
   const step = UNDO.pop(); let r; try { r = applyDiff(step.a, step.b); } catch (e) { UNDO.push(step); return toast('Could not undo: ' + (e.message || e)); }
-  REDO.push(step); dropUndoFile(step); await afterUndo();
-  toast(r.kept ? `Undone · ${r.kept} item${r.kept > 1 ? 's' : ''} changed since ${r.kept > 1 ? 'were' : 'was'} kept as ${r.kept > 1 ? 'they are' : 'it is'}` : UNDO.length ? `Undone · ${UNDO.length} more step${UNDO.length > 1 ? 's' : ''} back` : 'Undone'); }
+  const what = stepInfo(step).title; REDO.push(step); dropUndoFile(step); await afterUndo();
+  toast(r.kept ? `Undone: ${what} · ${r.kept} item${r.kept > 1 ? 's' : ''} changed since ${r.kept > 1 ? 'were' : 'was'} kept as ${r.kept > 1 ? 'they are' : 'it is'}` : `Undone: ${what}`); }
 async function redo() { if (saveTimer) await saveNow(); if (!REDO.length) return toast('Nothing to redo');
   const step = REDO.pop(); let r; try { r = applyDiff(step.b, step.a); } catch (e) { REDO.push(step); return toast('Could not redo: ' + (e.message || e)); }
-  UNDO.push(step); await afterUndo(); keepUndo(step); toast(r.kept ? `Redone · ${r.kept} changed since, kept` : 'Redone'); }
+  const what = stepInfo(step).title; UNDO.push(step); await afterUndo(); keepUndo(step); toast(r.kept ? `Redone: ${what} · ${r.kept} changed since, kept` : `Redone: ${what}`); }
 /* 2.3: nothing is ever filled in by itself at save time: an amount received that nobody gave stays unknown (see To check) */
 function freezeTransfers() {}
 /* 2.0: saves happen one at a time, in order; a failed save is tried again until it works, and the header shows
@@ -607,7 +659,7 @@ function rentNow(p, periods) { const t = today(); periods = periods || q('SELECT
 function rentBadge(p, periods) { if (p.main_home) return '<span class="rbadge home">Main home</span>'; const r = rentNow(p, periods);
   if (r.on) { const soon = r.ends && dnum(r.ends) - dnum(today()) <= 60;
     return `<span class="rbadge ${soon ? 'soon' : 'on'}">${soon ? 'Rented until ' + fmtDate(r.ends) : 'Rented'}</span>`; }
-  return `<span class="rbadge off">${r.next ? 'Empty · rented from ' + fmtDate(r.next.start_date) : 'Not rented'}</span>`; }
+  return `<span class="rbadge vac">${r.next ? 'Vacant · rented from ' + fmtDate(r.next.start_date) : 'Vacant'}</span>`; }
 /* 1.35: an estimate of the next 12 months (from next month): rent periods and costs as entered; a rent without an end goes on */
 /* 1.36: how fast the value grows: the % you set, or else the yearly rate from the price you paid to your latest value */
 function growthRate(p, st) {
@@ -1114,8 +1166,8 @@ function priceOn(sym, date, cur) {   /* USD price of a troy ounce on a date, in 
 const state = { tab: 'overview', propertyId: null };
 let PFROM = {};   /* 1.18: per account, the first day a bank file covered (cleared at each render) */
 const view = () => document.getElementById('view');
-function setTitle(t, back) {
-  document.getElementById('title').textContent = t;
+function setTitle(t, back, badge) {   /* 3.4: badge: a small bubble after the name (a vacant property) */
+  const el = document.getElementById('title'); if (badge) el.innerHTML = `<span class="tt">${esc(t)}</span>${badge}`; else el.textContent = t;
   document.getElementById('back').hidden = !back;
 }
 /* Menus: Overview · Assets (Accounts, Property, Metals, Loans, Other assets) · Cash flow · Prices (metal prices, currencies) */
@@ -1223,7 +1275,7 @@ function renderOverview() {
   if (!nAll) {
     h += `<div class="card"><h2>Welcome</h2><p class="sub">Add what you own. Everything stays on this device, in one file you can export at any time.</p>
       <div class="btns"><button class="btn" data-act="add-metal">Add precious metal</button><button class="btn" data-act="add-property">Add property</button><button class="btn" data-act="add-account">Add bank account</button><button class="btn" data-act="add-asset">Add other asset</button></div>
-      <div class="btns"><button class="btn light" data-act="mmex-import">Bring my data from MMEX</button><button class="btn light" data-act="merge-file">From my other device (file)</button></div>${moodVerse('start')}</div>`;
+      <div class="btns"><button class="btn light" data-act="app-import">Bring my data from MMEX, GnuCash, KMyMoney, HomeBank or YNAB</button><button class="btn light" data-act="merge-file">From my other device (file)</button></div>${moodVerse('start')}</div>`;
   }
   const M = mcur(), mGain = t.metalsPaidM - t.metalsCostM;
   h += remindersCard();
@@ -1809,8 +1861,8 @@ function renderProperties() {
 function renderProperty(id) {
   const p = q('SELECT * FROM properties WHERE id=?', [id])[0];
   if (!p) { state.propertyId = null; return renderProperties(); }
-  setTitle(p.name, true);
   const s = propertyStats(p), c = p.currency || home(), k = s.share, sh = v => whole(v * k, c);
+  setTitle(p.name, true, !p.main_home && !rentNow(p, s.periods).on ? '<span class="rbadge vac">Vacant</span>' : '');
   const n12 = propNext12(p, s, fcMonths()), gr = growthRate(p, s);
   let h = `<div class="card"><div class="phead"><span class="pbadge">${propIcon(p.type)}</span><div><h3>${(PROP_TYPES[p.type] || PROP_TYPES.house)[0]} ${rentBadge(p, s.periods)}</h3>${p.address ? `<div class="sub">${esc(p.address)}</div>` : ''}</div></div>
     ${s.share < 1 ? `<div class="note" style="margin-top:10px">Your share is ${shareLbl(p)}${p.co_owners ? ' (owned with ' + esc(p.co_owners) + ')' : ''}: amounts show your share. Whole property value ${whole(s.value, c)}.</div>` : ''}
@@ -2003,7 +2055,7 @@ function renderAccounts() {
         ${cr && a.credit_limit ? `<div class="sub">limit ${money(a.credit_limit, c, { dec: 0 })}${b ? ` · <b class="${a.credit_limit + b.balance < 0 ? 'down' : 'up'}">${money(a.credit_limit + b.balance, c, { dec: 0 })} left</b>` : ''}</div>` : ''}</div>
         <div class="ar"><div class="av${mine < 0 ? ' down' : ''}${a.no_total ? ' nototv' : ''}">${mine == null ? '—' : money(mine, c)}</div>${c !== H && hv != null ? `<div class="sub">${money(hv, H)}</div>` : ''}${used != null ? `<div class="sub${used > .7 ? ' down' : ''}">${Math.round(used * 100)}% used</div>` : ''}</div>
         ${used != null ? limitBar(used) : ''}</div>`; }).join('');
-    body += `<div class="card acard${folded().has('accounts:grp:' + type) ? ' folded' : ''}" data-t="${type}"><h2 class="gh" data-agrp="${type}" title="Fold or unfold"><span class="ghl"><span class="gbadge">${acctIcon(type)}</span><span class="gname">${ACCT_GROUP[type] || label}</span>${list.length > 1 ? `<span class="gcount">${list.length}</span>` : ''}</span><span class="gt ${gsum < -0.005 ? 'down' : ''}">${list.some(x => x.no_total) ? `<small class="sub" title="Left out of this total">⊘ ${list.filter(x => x.no_total).length} left out</small> ` : ''}${money(gsum, H)}</span><svg class="gfold" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></h2><div class="alist">${rowsH}</div></div>`;
+    body += `<div class="card acard${folded().has('accounts:grp:' + type) ? ' folded' : ''}" data-t="${type}"${typeColor(type) ? ` style="--tc:${typeColor(type)}"` : ''}><h2 class="gh" data-agrp="${type}" title="Fold or unfold"><span class="ghl"><span class="gbadge">${acctIcon(type)}</span><span class="gname">${ACCT_GROUP[type] || label}</span>${list.length > 1 ? `<span class="gcount">${list.length}</span>` : ''}</span><span class="gt ${gsum < -0.005 ? 'down' : ''}">${list.some(x => x.no_total) ? `<small class="sub" title="Left out of this total">⊘ ${list.filter(x => x.no_total).length} left out</small> ` : ''}${money(gsum, H)}</span><svg class="gfold" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></h2><div class="alist">${rowsH}</div></div>`;
   }
   h += `<h2 class="sect">Total</h2><div class="card hero"><div class="label">Cash & bank (${H})</div><div class="big">${whole(total, H)}</div>
     ${owed > 0.005 ? `<div class="sub">${whole(total + owed, H)} in accounts and cash, less ${whole(owed, H)} owed</div>` : ''}
@@ -2032,7 +2084,7 @@ function renderAccounts() {
   if (seenOff) { const off = body; body = offBody; offBody = off; }   /* body = the open ones; offBody = hidden and closed */
   h += as.length ? (body || '<div class="card empty">Every account is hidden or closed.</div>') : `<div class="card empty">No accounts yet. Add your chequing and savings accounts, credit cards, and cash on hand.</div>`;
   if (offBody) h += `<h2 class="sect" data-fdef="1" data-ftot="${esc(whole(offSum, H))}">Hidden and closed <span class="sub">${(groups._off || []).length} · still counted if they hold money</span></h2>` + offBody;
-  h += `<button class="btn wide" data-act="add-account">+ Add account</button>`;
+  h += `<button class="btn wide" data-act="add-account">+ Add account</button><button class="btn wide light" data-act="colours">🎨 Colours of accounts and kinds of account</button>`;
   if (as.length) h += `<button class="btn wide light" data-act="recon" data-id="">Reconcile with the bank</button>`;
   view().innerHTML = h;
 }
@@ -2228,14 +2280,28 @@ function curBadge(c) {
   const s = CUR_SIGN[c] || String(c).slice(0, 2);
   return `<span class="cbadge${s.length > 2 ? ' sm' : ''}" style="background:${col}" aria-hidden="true">${esc(s)}</span>`;
 }
+/* 3.4: the Prices page is made of sections you can put in any order (Arrange) */
+const PRICE_SECS = [['metals', 'Precious metals'], ['chart', 'Price over time'], ['watch', 'Stocks & funds'], ['fx', 'Favourite currencies'], ['conv', 'Currency converter'], ['pair', 'Sources for the converter\'s pair']];
+function priceOrder() { let o = []; try { o = JSON.parse(getSetting('prices_order', '[]')) || []; } catch (e) { o = []; }
+  o = o.filter(k => PRICE_SECS.some(x => x[0] === k)); for (const [k] of PRICE_SECS) if (!o.includes(k)) o.push(k); return o; }
+function arrangePrices() {
+  const draw = box => { const o = priceOrder(), nm = k => PRICE_SECS.find(x => x[0] === k)[1];
+    box.querySelector('#arr').innerHTML = o.map((k, i) => `<div class="item nolink"><span class="fn"><b>${i + 1}.</b> ${esc(nm(k))}</span><span class="favmv"><button class="mv" data-mv="${k}|-1" aria-label="Move ${esc(nm(k))} up"${i === 0 ? ' disabled' : ''}>▲</button><button class="mv" data-mv="${k}|1" aria-label="Move ${esc(nm(k))} down"${i === o.length - 1 ? ' disabled' : ''}>▼</button><button class="mv" data-mv="${k}|top" aria-label="Move ${esc(nm(k))} to the top"${i === 0 ? ' disabled' : ''}>⤒</button></span></div>`).join(''); };
+  openSheet(`<h2>Arrange the Prices page</h2><p class="sub">▲ ▼ move a section; ⤒ puts it at the top.</p><div class="list" id="arr"></div>
+    <div class="btns"><button class="btn" data-f="done">Done</button><button class="btn light" data-f="reset">Back to the usual order</button></div>`, box => {
+    draw(box);
+    box.onclick = e => { const m = e.target.closest('[data-mv]'), f = e.target.closest('[data-f]');
+      if (m) { const [k, d] = m.dataset.mv.split('|'), o = priceOrder(), i = o.indexOf(k); o.splice(i, 1); o.splice(d === 'top' ? 0 : Math.max(0, Math.min(o.length, i + +d)), 0, k);
+        setSetting('prices_order', JSON.stringify(o)); save('auto'); draw(box); render(); }
+      else if (f) { if (f.dataset.f === 'reset') { setSetting('prices_order', '[]'); save('auto'); render(); } closeSheet(); } }; });
+}
 function renderMarkets() {
   const M = mcur();
-  const pre = `<h2 class="sect">${secIcon('metals')}Precious metals <span class="sub">${M} per ${pname()}</span></h2><div class="card">${mcurSegs()}${unitSegs()}${priceStrip()}
-    <details class="fold"><summary><h2>Compare the sources</h2></summary>${metalSourcesHtml()}</details></div>
-    <h2 class="sect">${secIcon('chart')}Price over time</h2>` + chartCard();
-  renderCurrency(pre); bindChart();
+  renderCurrency({ metals: `<h2 class="sect">${secIcon('metals')}Precious metals <span class="sub">${M} per ${pname()}</span></h2><div class="card">${mcurSegs()}${unitSegs()}${priceStrip()}
+    <details class="fold"><summary><h2>Compare the sources</h2></summary>${metalSourcesHtml()}</details></div>`,
+    chart: `<h2 class="sect">${secIcon('chart')}Price over time</h2>` + chartCard() }); bindChart();
 }
-function renderCurrency(prefix) {
+function renderCurrency(SEC) {
   setTitle('Prices');
   const from = getSetting('conv_from', 'USD'), to = getSetting('conv_to', home()), amt = num(getSetting('conv_amt', '100')) || 0;
   const r1 = conv(1, from, to), res = conv(amt, from, to);
@@ -2243,15 +2309,16 @@ function renderCurrency(prefix) {
   let h = missingWarn();
   /* favourites (1.49: inside the currency box, above the converter) */
   const f = favs(), H = home();
-  let favH = `<h3 class="convh">Favourite currencies <span class="sub">1 ${H} is worth</span></h3><div class="list">` +
+  let favH = `<p class="sub" style="margin:0 0 4px">1 ${H} is worth</p><div class="list">` +
     (f.length ? f.map(c => { const v = conv(1, H, c), inv = conv(1, c, H), v0 = convOn(1, H, c, dstr(dnum(today()) - 1)), ch = v != null && v0 ? v / v0 - 1 : null;
       return `<div class="item nolink fav">${curBadge(c)}<span class="fn"><b>${c}</b> <span class="sub">${esc(curName(c))}</span></span>
       <span class="r">${v == null ? '—' : fmtNum(v, 4)}${ch != null && Math.abs(ch) > 0.00005 ? ` <small class="pc ${signCls(ch)}">${ch > 0 ? '▲' : '▼'}${Math.abs(ch * 100).toFixed(2)}%</small>` : ''}<small class="sub">1 ${c} = ${inv == null ? '—' : money(inv, H, { dec: 4 })}</small></span>
       <span class="favmv"><button class="mv" data-favmv="${c}|-1" aria-label="Move ${c} up"${f.indexOf(c) === 0 ? ' disabled' : ''}>▲</button><button class="mv" data-favmv="${c}|1" aria-label="Move ${c} down"${f.indexOf(c) === f.length - 1 ? ' disabled' : ''}>▼</button></span>
       <button class="iconbtn star on" data-unfav="${c}" aria-label="Remove ${c} from favourites">★</button></div>`; }).join('') : '<p class="sub">No favourites yet.</p>') +
     `</div><div class="addfav"><select id="fav-add"><option value="">+ Add a favourite currency…</option>${allCurrencies().filter(c => !f.includes(c) && c !== H).map(c => `<option value="${c}">${c} · ${esc(curName(c))}</option>`).join('')}</select></div>`;
-  h += playDoor(true) + (prefix || '') + watchHtml();
-  h += `<h2 class="sect">${secIcon('fx')}Currencies</h2><div class="card conv">${favH}<h3 class="convh" style="margin-top:16px">Currency converter</h3>
+  SEC = SEC || {}; SEC.watch = watchHtml();
+  SEC.fx = `<h2 class="sect">${secIcon('fx')}Favourite currencies</h2><div class="card conv">${favH}</div>`;
+  SEC.conv = `<h2 class="sect">${secIcon('fx')}Currency converter</h2><div class="card conv">
     <label class="f"><span>Amount</span><input id="cv-amt" value="${esc(fmtNum(amt))}" inputmode="decimal" autocomplete="off"></label>
     <div class="convrow"><label class="f"><span>${curBadge(from)} From</span>${curSelect('cv-from', from)}</label>
       <button class="iconbtn swap" id="cv-swap" aria-label="Swap"><svg viewBox="0 0 24 24"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button>
@@ -2262,8 +2329,9 @@ function renderCurrency(prefix) {
   const fx = quotes('fx');
   const rows = FX_SOURCES.map(s => { const a = (fx[from] || {})[s.id], b = (fx[to] || {})[s.id]; return [s, a > 0 && b > 0 ? b / a : null]; });
   const vals = rows.map(r => r[1]).filter(Boolean), md = median(vals);
-  h += `<h2 class="sect">${secIcon('shield')}Sources for ${from} → ${to}</h2><div class="card"><div class="list">${rows.map(([s, v]) => `<div class="item nolink"><span>${esc(s.name)}</span><span class="r">${v == null ? '<span class="sub">no rate</span>' : fmtNum(v, 6)}${v != null && md ? `<small class="sub"> ${((v / md - 1) * 100 >= 0 ? '+' : '')}${((v / md - 1) * 100).toFixed(2)}%</small>` : ''}</span></div>`).join('')}</div>
+  SEC.pair = `<h2 class="sect">${secIcon('shield')}Sources for ${from} → ${to}</h2><div class="card"><div class="list">${rows.map(([s, v]) => `<div class="item nolink"><span>${esc(s.name)}</span><span class="r">${v == null ? '<span class="sub">no rate</span>' : fmtNum(v, 6)}${v != null && md ? `<small class="sub"> ${((v / md - 1) * 100 >= 0 ? '+' : '')}${((v / md - 1) * 100).toFixed(2)}%</small>` : ''}</span></div>`).join('')}</div>
     <p class="sub" style="margin:8px 0 0">${vals.length === 1 ? 'Only ' + esc(rows.find(r => r[1])[0].name) + ' has a rate for this pair. ' : ''}${vals.length > 1 ? `The app uses ${getSetting('fx_source', 'auto') === 'auto' ? 'the middle value of the ' + vals.length + ' sources' : esc(SRC_NAME[getSetting('fx_source')])} (change it in Settings).` : vals.length ? '' : 'Press ↻ when you are online to compare the sources.'} Updated ${when(getSetting('prices_updated'))}.</p></div>`;
+  h += playDoor(true) + `<div class="arrbar"><button class="btn light small" data-act="arrange-prices">⇅ Arrange this page</button></div>` + priceOrder().map(k => SEC[k] || '').join('');
   h += `<button class="btn wide light" data-go="sources">Price sources: where prices come from ›</button>`;
   view().innerHTML = h;
   const keep = () => { setSetting('conv_from', document.getElementById('cv-from').value); setSetting('conv_to', document.getElementById('cv-to').value); save('auto'); };
@@ -2344,7 +2412,8 @@ function renderMore() {
     <label class="f"><span>Text size</span><select id="set-size">${[['', 'Normal'], ['large', 'Large'], ['larger', 'Larger']].map(([v, l]) => `<option value="${v}"${(PREFS.size || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label><label class="f"><span>Spacing</span><select id="set-density">${[['', 'Compact (more on screen)'], ['roomy', 'Roomy (as before 2.5)']].map(([v, l]) => `<option value="${v}"${(PREFS.density || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="switch"><span>Show totals in section headings and folded cards</span><input type="checkbox" id="set-ftot"${getSetting('fold_totals', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide those totals, for privacy.</p>
-    <div class="switch"><span>Negative amounts in red, everywhere</span><input type="checkbox" id="set-negred"${getSetting('neg_red', '1') === '1' ? ' checked' : ''}></div></div>`;
+    <div class="switch"><span>Negative amounts in red, everywhere</span><input type="checkbox" id="set-negred"${getSetting('neg_red', '1') === '1' ? ' checked' : ''}></div>
+    <div class="btns"><button class="btn light" data-act="colours">🎨 Colours of accounts, kinds of account and categories</button></div></div>`;
   h += `<h2 class="sect">Transactions</h2><div class="card"><label class="f"><span>Account for a new transaction</span><select id="set-txdef" class="nosearch"><option value="">The last one I used</option>${q('SELECT id, name FROM accounts ORDER BY name').filter(a => acctOpen(q('SELECT * FROM accounts WHERE id=?', [a.id])[0])).map(a => `<option value="${a.id}"${getSetting('tx_acct_def', '') === String(a.id) ? ' selected' : ''}>Always ${esc(a.name)}</option>`).join('')}</select></label><label class="f"><span>Colour coding in transaction lists</span><select id="set-txcolor">${[['cat', 'By category'], ['acct', 'By account'], ['off', 'No colours']].map(([k, l]) => `<option value="${k}"${txColorBy() === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="sub" style="margin:4px 0 0">Icons and colours of categories: Cash flow › Categories, tap a category.</p></div>`;
   h += `<h2 class="sect">Stewards</h2><div class="card"><p class="sub" style="margin-top:0">Also on the bottom bar (the cross). Bible verses on work, honesty and the right use of money (King James Version).</p>
@@ -2378,10 +2447,8 @@ function renderMore() {
     <p class="sub">Everything is kept in one SQLite database file on this device. Export it to back it up or to move it to another phone or computer; import it there.</p>
     <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button></div>
     <p class="sub" style="margin-top:4px">Import asks first: merge the file into your data, or replace everything with it.</p>
-    <h3 class="ieh">From MMEX (Money Manager Ex)</h3><p class="sub">Brings your accounts, categories, payees, every transaction (cash too), scheduled bills and assets from an MMEX database (.mmb). Import the same file again later and only what is new is added.</p>
-    <div class="btns"><button class="btn" data-act="mmex-import">Import MMEX file</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the last import</button>' : ''}</div>
-    <h3 class="ieh">From another money program</h3><p class="sub">GnuCash (.gnucash, XML or SQLite), KMyMoney (.kmy), HomeBank (.xhb) or YNAB (the register CSV, or Budget.yfull of YNAB 4): accounts, categories, payees and every transaction, with the same care as MMEX.</p>
-    <div class="btns"><button class="btn" data-act="app-import">Import from another program</button></div>
+    <h3 class="ieh">From another money program</h3><p class="sub">Choose the file from <b>Money Manager Ex</b> (.mmb), <b>GnuCash</b> (.gnucash, XML or SQLite), <b>KMyMoney</b> (.kmy), <b>HomeBank</b> (.xhb) or <b>YNAB</b> (the register CSV, or Budget.yfull of YNAB 4). The app sees which program it comes from. Accounts, categories, payees and every transaction come in; from Money Manager Ex also scheduled bills and assets. Import the same file again later and only what is new is added.</p>
+    <div class="btns"><button class="btn" data-act="app-import">Import from MMEX, GnuCash, KMyMoney, HomeBank or YNAB</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the last import</button>' : ''}</div>
     <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF, CSV, CAMT.053 or MT940), or use a spreadsheet (Excel or LibreOffice), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
     <div class="btns"><button class="btn" data-act="bank-import">Import bank file</button></div>
     ${importsHtml()}
@@ -2722,11 +2789,11 @@ document.getElementById('tabs').onclick = e => { const b = e.target.closest('but
   if (state.tab === t || b.dataset.tab === 'assetsgroup') { state.propertyId = null; state.accountId = null; state.assetId = null; state.loanId = null; state.invId = null; }
   navRoot(); state.tab = t; render(); view().scrollTop = 0; };
 document.getElementById('refresh').onclick = () => updatePrices(false);
-document.getElementById('undo').onclick = () => undo();
-document.getElementById('redo').onclick = () => redo();
+document.getElementById('undo').onclick = () => undoAsk(false);
+document.getElementById('redo').onclick = () => undoAsk(true);
 document.addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.altKey) return; const k = e.key.toLowerCase();
   if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;   /* typing keeps its own undo */
-  if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); } });
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoAsk(false); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); undoAsk(true); } });
 document.getElementById('eye').onclick = () => { PREFS.hideAmt = !PREFS.hideAmt; applyLook(); savePrefs(); toast(PREFS.hideAmt ? 'Amounts hidden' : 'Amounts shown'); };
 document.getElementById('search').onclick = () => { navRoot(); Object.assign(state, { tab: 'money', msec: 'tx', txPer: 'all', txCat: '', propertyId: null, accountId: null, assetId: null, loanId: null, invId: null }); render();
   const s = document.getElementById('tx-search'); if (s) { s.focus(); s.scrollIntoView({ block: 'center' }); } };
@@ -2895,6 +2962,8 @@ view().addEventListener('click', e => {
     case 'chk-later': { let L = []; try { L = JSON.parse(getSetting('chk_later', '[]')); } catch (e) {} L.push(d.key); setSetting('chk_later', JSON.stringify(L.slice(-500))); save('auto'); render(); break; }
     case 'asset-report': assetReport(el.dataset.which || null); break;
     case 'mmex-import': mmexImport(); break;
+    case 'arrange-prices': arrangePrices(); break;
+    case 'colours': coloursSheet(); break;
     case 'mmex-undo': mmexRestore(); break;
     case 'undo-import': undoImport(+d.id); break;
     case 'start-fresh': startFresh(); break;
@@ -3286,6 +3355,35 @@ const ACOL = {}; function acctColor(id) { if (!(id in ACOL)) { const r = q('SELE
 const txColorBy = () => getSetting('txcolor', 'cat');   /* 'cat', 'acct' or 'off' */
 const catIco = id => { const i = catIcon(id); return i ? `<span class="cico" aria-hidden="true">${esc(i)}</span>` : ''; };
 /* 1.39: your own colour for an account, a property, an investment, a loan or another asset (chosen when you edit it) */
+/* 3.4: colours you choose: each kind of account (Chequing, Savings…), each account, each category */
+function typeColors() { try { return JSON.parse(getSetting('type_colors', '{}')) || {}; } catch (e) { return {}; } }
+function typeColor(t) { const c = typeColors()[t]; return /^#[0-9a-f]{6}$/i.test(c || '') ? c : null; }
+const TYPE_DEF = { chequing: '--cat-o', savings: '--cat-c', cash: '--cat-m', gic: '--cat-p', credit: '--cat-l', loc: '--cat-l', other: '--muted' };
+function coloursSheet(open) {
+  const dot = (c, auto) => `<span class="cdot${c ? '' : ' auto'}" style="${c ? 'background:' + c : auto ? 'background:var(' + auto + ')' : ''}"></span>`;
+  const picker = (key, cur) => `<div class="swatches">${['', ...CAT_COLORS].map(k => `<button type="button" class="swb${(cur || '') === k ? ' on' : ''}" data-col="${key}|${k}" style="${k ? 'background:' + k : ''}" aria-label="${k || 'automatic'}">${k ? '' : 'auto'}</button>`).join('')}
+    <label class="swb custom" title="Any colour"><input type="color" data-colin="${key}" value="${cur && /^#[0-9a-f]{6}$/i.test(cur) ? cur : '#888888'}" aria-label="Any colour"><span>other…</span></label></div>`;
+  const row = (key, name, cur, auto, sub) => `<details class="crow"${open === key ? ' open' : ''}><summary>${dot(cur, auto)}<span class="cn">${esc(name)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ''}</span><span class="sub">${cur ? 'change' : 'auto · change'}</span></summary>${picker(key, cur)}</details>`;
+  const TC = typeColors(), A = q('SELECT id, name, type, color FROM accounts ORDER BY abc(name)'), C = cats();
+  const kinds = Object.keys(ACCT_TYPES).filter(t => A.some(a => (a.type || 'other') === t) || ['chequing', 'savings', 'credit'].includes(t));
+  const tops = C.rows.filter(c => !c.parent_id);
+  openSheet(`<h2>Colours</h2><p class="sub">Tap one to choose its colour; <b>auto</b> gives back the usual one.</p>
+    <h3 class="ieh">Kinds of account</h3><p class="sub" style="margin:0 0 4px">The heading of each group on the Accounts page.</p>${kinds.map(t => row('type:' + t, ACCT_TYPES[t], TC[t], TYPE_DEF[t])).join('')}
+    <h3 class="ieh">Accounts</h3><p class="sub" style="margin:0 0 4px">A stripe beside the account, its balance chip and its line in charts.</p>${A.map(a => row('acct:' + a.id, a.name, a.color, null, ACCT_TYPES[a.type] || '')).join('') || '<p class="sub">No accounts yet.</p>'}
+    <h3 class="ieh">Categories</h3><p class="sub" style="margin:0 0 4px">Main categories; a subcategory takes its main category's colour unless you give it one (Cash flow › Categories).</p>${tops.map(c => row('cat:' + c.id, (c.icon ? c.icon + ' ' : '') + c.name, c.color, null, c.kind === 'in' ? 'money in' : '')).join('')}
+    <div class="btns"><button class="btn" data-f="done">Done</button></div>`, box => {
+    const put = (key, v) => { const [k, id] = key.split(':'); v = v || null;
+      if (k === 'type') { const o = typeColors(); if (v) o[id] = v; else delete o[id]; setSetting('type_colors', JSON.stringify(o)); }
+      else if (k === 'acct') { run('UPDATE accounts SET color=? WHERE id=?', [v, +id]); for (const x in ACOL) delete ACOL[x]; }
+      else if (k === 'cat') { run('UPDATE categories SET color=? WHERE id=?', [v, +id]); clearCats(); }
+      save(); render(); const sc = box.scrollTop; coloursSheet(key); document.querySelector('#sheet .sheet-box').scrollTop = sc; };
+    box.onclick = e => { const b = e.target.closest('[data-col]'); if (b) { const i = b.dataset.col.lastIndexOf('|'); put(b.dataset.col.slice(0, i), b.dataset.col.slice(i + 1)); return; }
+      if (e.target.closest('[data-f=done]')) closeSheet(); };
+    box.onchange = e => { const x = e.target.closest('[data-colin]'); if (x) put(x.dataset.colin, x.value); };
+  });
+}
+document.addEventListener('toggle', e => { const d = e.target; if (!d || !d.classList || !d.classList.contains('odfold')) return; state.odOpen = d.open;
+  const t = d.querySelector('summary .sub'); if (t) t.textContent = d.open ? 'tap to hide' : 'tap to see'; }, true);
 function colorField(tbl, id, cur) {
   if (!id) return '';
   return `<div class="f"><span class="flabel">Colour</span><div class="swatches">${['', ...CAT_COLORS].map(k => `<label class="swc"><input type="radio" name="icolor" data-tbl="${tbl}" data-id="${id}" value="${k}"${(cur || '') === k ? ' checked' : ''}><span style="${k ? 'background:' + k : ''}">${k ? '' : 'auto'}</span></label>`).join('')}</div></div>`;
@@ -3677,14 +3775,21 @@ function remindersCard() {
       <div class="txn-body"><div class="sub">${i.kind === 'gic' ? 'GIC' : 'Bond'}: decide to renew or move the money, then mark it cashed.</div><div class="r"><div class="strongv">${money(fixedValue(i, i.maturity), i.currency || home())}</div></div></div></div>`).join('');
   const cardRows = cards.map(([a, e]) => `<div class="txn cost" data-acct="${a.id}"><div class="txn-top"><span class="txn-date warn-t">${e.gone ? 'expired · ' : 'expires · '}${e.label}</span><span class="txn-desc">${esc(a.name)}</span></div>
       <div class="txn-body"><div class="sub">${e.gone ? 'This card has expired. ' : `In ${e.days} day${e.days === 1 ? '' : 's'}. `}Activate the new card, update payments that use it, then change the date here.</div></div></div>`).join('');
-  const loanRows = ls.map(l => { const s = loanStats(l); if (s.owed <= 0.005) return ''; const late = l.due_date < now;
+  const loanRow1 = l => { const s = loanStats(l); if (s.owed <= 0.005) return ''; const late = l.due_date < now;
     return `<div class="txn ${late ? 'cost od' : 'inc'}" data-go="loans" data-loanid="${l.id}"><div class="txn-top"><span class="txn-date${late ? ' warn-t' : ''}">${late ? 'overdue · ' : ''}${fmtDate(l.due_date)}</span><span class="txn-desc">${esc(l.person)} repays you</span></div>
-      <div class="txn-body"><div class="sub">loan of ${money(l.amount, l.currency || home(), { dec: 0 })}</div><div class="r"><div class="strongv">${money(s.owed, l.currency || home())}</div></div></div></div>`; }).join('');
-  return `<h2 class="sect" data-ftot="${rs.length + ls.length + cards.length + mats.length} coming">Coming up <span class="sub">next 14 days</span></h2><div class="card"><div class="txns" style="margin-top:0">` + cardRows + matRows + loanRows + rs.map(r => {
+      <div class="txn-body"><div class="sub">loan of ${money(l.amount, l.currency || home(), { dec: 0 })}</div><div class="r"><div class="strongv">${money(s.owed, l.currency || home())}</div></div></div></div>`; };
+  const loanRows = ls.map(loanRow1).join('');
+  /* 3.4: what is overdue is counted in the heading ("3 overdue") and folded: tap to see them */
+  const recRow = r => {
     const a = q('SELECT * FROM accounts WHERE id=?', [r.account_id])[0], c = (a && a.currency) || home(), due = r.next_date <= now;
     return `<div class="txn tap ${r.kind === 'in' ? 'inc' : 'cost'}${due && r.next_date < now ? ' od' : ''}" data-rec="${r.id}"><div class="txn-top"><span class="txn-date${due ? ' warn-t' : ''}">${due ? (r.next_date < now ? '⚠ OVERDUE · ' : 'today · ') : ''}${fmtDate(r.next_date)}</span><span class="txn-desc">${esc(r.payee || cats().label(r.category_id))}</span></div>
       <div class="txn-body"><div class="sub">${esc(FREQS[r.freq] || '')} · ${esc(a ? a.name : '')}${r.auto ? ' · added by itself' : ''}</div><div class="r"><div class="strongv">${r.kind === 'in' ? '+' : '−'}${money(r.amount, c)}</div></div></div>
-      ${!r.auto && due ? `<div class="btns" style="margin-top:6px"><button class="btn" data-remdo="${r.id}">Add it</button><button class="btn light" data-remskip="${r.id}">Skip this time</button></div>` : ''}</div>`; }).join('') + `</div></div>`;
+      ${!r.auto && due ? `<div class="btns" style="margin-top:6px"><button class="btn" data-remdo="${r.id}">Add it</button><button class="btn light" data-remskip="${r.id}">Skip this time</button></div>` : ''}</div>`; };
+  const odR = rs.filter(r => r.next_date < now), odL = ls.filter(l => l.due_date < now && loanStats(l).owed > 0.005), nOd = odR.length + odL.length;
+  const rest = rs.filter(r => r.next_date >= now), restL = ls.filter(l => !odL.includes(l)), nAll = rs.length + ls.length + cards.length + mats.length;
+  const odHtml = nOd ? `<details class="odfold"${state.odOpen ? ' open' : ''}><summary><span class="odbadge">⚠ ${nOd} overdue</span><span class="sub">${state.odOpen ? 'tap to hide' : 'tap to see ' + (nOd > 1 ? 'them' : 'it')}</span></summary>${odL.map(loanRow1).join('')}${odR.map(recRow).join('')}</details>` : '';
+  const restHtml = cardRows + matRows + restL.map(loanRow1).join('') + rest.map(recRow).join('');
+  return `<h2 class="sect" data-ftot="${nAll} coming">Coming up${nOd ? ` <span class="odbadge">${nOd} overdue</span>` : ''} <span class="sub">next 14 days</span></h2><div class="card">${odHtml}<div class="txns" style="margin-top:${nOd ? 6 : 0}px">` + restHtml + `</div></div>`;
 }
 /* ---- money tab ---- */
 const MSECS = [['tx', 'Transactions'], ['recurring', 'Recurring'], ['giving', 'Giving'], ['categories', 'Categories'], ['payees', 'Payees'], ['reports', 'Reports']];
@@ -4889,6 +4994,28 @@ function descSim(a, b) {   /* { v: 'same'|'likely'|'unknown'|'different', score 
   return { v: 'unknown', score: 0 };
 }
 const txText = t => [t.payee, t.note, t.memo].filter(Boolean).join(' ');
+/* 3.4: entries (and scheduled entries due) that one bank line may pay together; null when none adds up exactly */
+function groupMatch(x, have, used, accountId, acur, EQ, ownLeg, legAmt) {
+  const kind = x.amount >= 0 ? 'in' : 'out', abs = Math.abs(x.amount), MU = v => Math.round(v * minorOf(acur)), D = dnum(x.date);
+  const pool = have.filter(t => !used.has(t.id) && t.account_id === accountId && t.kind === kind && ownLeg(t) && (!t.nobal || isExpRent(t)) && t.amount > 0 && MU(t.amount) < MU(abs) && Math.abs(dnum(txDay(t, accountId)) - D) <= 7)
+    .map(t => ({ t, amt: +t.amount, date: txDay(t, accountId), payee: t.payee, cat: t.category_id }));
+  for (const r of q('SELECT * FROM recurring WHERE active=1 AND (auto IS NULL OR auto=0) AND account_id=? AND kind=?', [accountId, kind]))
+    if (r.amount > 0 && MU(r.amount) < MU(abs) && Math.abs(dnum(r.next_date) - D) <= 7) pool.push({ rec: r, amt: +r.amount, date: r.next_date, payee: r.payee, cat: r.category_id });
+  if (pool.length < 2) return null;
+  const keyOf = m => m.payee ? 'p:' + nicePayee(m.payee).toLowerCase() : m.cat ? 'c:' + m.cat : null, groups = new Map();
+  for (const m of pool) for (const k of [m.payee ? 'p:' + nicePayee(m.payee).toLowerCase() : null, m.cat ? 'c:' + m.cat : null].filter(Boolean)) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m); }
+  let best = null;
+  for (const [, G0] of groups) {
+    if (G0.length < 2) continue; const G = G0.sort((p1, p2) => Math.abs(dnum(p1.date) - D) - Math.abs(dnum(p2.date) - D)).slice(0, 16), want = MU(abs);
+    const pick = [], go = (i, sum) => {   /* the smallest set, then the closest days, that adds up to the cent */
+      if (sum === want && pick.length >= 2) { const sc = pick.length * 100 + pick.reduce((n, m) => n + Math.abs(dnum(m.date) - D), 0); if (!best || sc < best.sc) best = { sc, set: pick.slice() }; return; }
+      if (i >= G.length || sum > want || pick.length >= 8) return;
+      pick.push(G[i]); go(i + 1, sum + MU(G[i].amt)); pick.pop(); go(i + 1, sum);
+    };
+    go(0, 0);
+  }
+  return best ? best.set.sort((p1, p2) => p1.date < p2.date ? -1 : 1) : null;
+}
 function prepareImport(parsed, accountId, opts) {
   opts = opts || {};
   const a = q('SELECT * FROM accounts WHERE id=?', [accountId])[0], credit = a && a.type === 'credit';
@@ -4923,7 +5050,10 @@ function prepareImport(parsed, accountId, opts) {
     const olds = x.ref ? [iid, `ref:${parsed.acctId || ''}:${x.ref}`] : [iid, `h:${base0}|${seen['0' + base0]}`];
     /* every line already here under this id (or a second real one you kept: id~2, ~3…): the one that agrees, if any */
     const same = ls0 => ls0 != null && EQ(ls0, x.amount);
-    const hits = []; for (const [k, t] of legOf) if (olds.includes(k) || olds.some(o => k.startsWith(o + '~'))) hits.push(t);
+    const hits = [], partK = []; for (const [k, t] of legOf) if (olds.includes(k) || olds.some(o => k.startsWith(o + '~'))) { hits.push(t); if (/~part\d+$/.test(k)) partK.push(t); }
+    if (partK.length && !inFile.has(iid)) {   /* 3.4: a charge that paid several of your entries came in before: the same line again when they still add up to it */
+      const parts = hits.filter(t => !used.has(t.id)), tot = parts.reduce((n, t) => n + (legSigned(t) || 0), 0);
+      if (parts.length >= 2 && EQ(tot, x.amount)) { parts.forEach(t => used.add(t.id)); inFile.set(iid, x); rows.push(Object.assign({}, x, { iid, dup: 'dup', kind: x.amount >= 0 ? 'in' : 'out', cat: null })); continue; } }
     const hit = hits.find(t => !used.has(t.id) && same(legSigned(t)) && (Math.abs(dnum(txDay(t, accountId)) - dnum(x.date)) <= 3 || t.plan_date === x.date)) || hits.find(t => !used.has(t.id)) || null;
     let dup = false;
     if (inFile.has(iid)) {   /* the same bank id twice in one file: one transaction, unless the two lines disagree (then you are asked) */
@@ -4957,6 +5087,12 @@ function prepareImport(parsed, accountId, opts) {
         if (own(t) && exact && days <= 3 && d.v !== 'different') { dup = 'match'; x.matchId = t.id; }
         else { dup = 'maybe'; x.maybe = t; x.why = (exact ? 'same amount' : 'nearly the same amount (' + money(t.amount, acur) + ')') + (days ? `, ${days} day${days > 1 ? 's' : ''} apart` : ', same day') + (own(t) ? (d.v === 'different' ? ', different description' : '') : ', already from another bank file'); } }
     }
+    if (!dup && x.amount && !opts.noGroups) {   /* 3.4: ONE bank charge that pays several of your entries (an insurer or a condo board charging once for two
+       properties): entries of this account not yet confirmed by the bank, the same way, within 7 days, with the same payee or the same
+       category, and scheduled entries due then, whose amounts add up exactly to the line. Never taken by itself: you are asked. */
+      const g = groupMatch(x, have, used, accountId, acur, EQ, ownLeg, legAmt);
+      if (g) { dup = 'maybe'; x.group = g; for (const m of g) if (m.t) used.add(m.t.id);
+        x.why = `one charge of ${money(Math.abs(x.amount), acur)} that adds up exactly to ${g.length} of yours`; } }
     const nr = matchRule(x.payee, rules, 'name'); if (nr && nr.name && nr.name !== x.payee) { if (!x.memo) x.memo = x.payee; x.payee = nr.name; }   /* 1.35: a name you taught it */
     const kind = x.amount >= 0 ? 'in' : 'out', rule = matchRule(x.payee, rules) || (nr && (nr.category_id || nr.to_account_id) ? nr : null);
     let cat = null, transferTo = null;
@@ -5024,6 +5160,16 @@ function commitImport(parsed, id, prep) {
     db.exec('SAVEPOINT impline');
     try {
     const rawLine = { date: r.date, amount: r.amount, payee: r.payee0 || r.payee, memo: r.memo || '', ref: r.ref || null, num: r.num || null, text: r.line || null, row: r.row != null ? r.row : null, file: parsed.digest || null, format: parsed.format || null }; let status = '', tid = null;
+    if (r.dup === 'maybe' && r.same === true && r.group) {   /* 3.4: you said: this one charge pays these. Each entry stays (each property keeps its
+       own cost), confirmed by the bank line, on the bank's day; the first carries the bank id, the others the same id with ~part2, ~part3… */
+      const ids = []; r.group.forEach((m, k) => {
+        let tid = m.t ? m.t.id : null;
+        if (m.rec) { const rr = q('SELECT * FROM recurring WHERE id=?', [m.rec.id])[0]; if (!rr) return; addFromRecurring(rr, r.date); tid = q('SELECT last_insert_rowid() id')[0].id; LOG.ins.push(tid); advance(rr); }
+        const t = q('SELECT * FROM transactions WHERE id=?', [tid])[0]; if (!t) return; const bid = k ? `${r.iid}~part${k + 1}` : r.iid;
+        if (isExpRent(t)) runL('UPDATE transactions SET nobal=NULL, bank_ok=2, import_id2=?, date=?, note=? WHERE id=?', [bid, r.date, String(t.note || '').replace(/^Expected:? ?/, '').replace(/^\w/, ch => ch.toUpperCase()), t.id]);
+        else confirmLeg(t, Object.assign({}, r, { iidUsed: bid, amount: Math.sign(r.amount) * t.amount }), false);
+        ids.push(t.id); });
+      lines.push([rawLine, `one charge for ${ids.length} entries`, ids[0] || null, r.iid]); continue; }
     if (r.dup === 'match' && r.rentExp) {   /* 1.62: the expected rent arrived: it becomes the real one, with the bank's date and amount */
       const t = q('SELECT note FROM transactions WHERE id=?', [r.matchId])[0] || {};
       runL('UPDATE transactions SET nobal=NULL, bank_ok=2, import_id2=?, date=?, amount=?, note=? WHERE id=?', [r.iid, r.date, Math.abs(r.amount), String(t.note || '').replace(/^Expected:? ?/, '').replace(/^\w/, ch => ch.toUpperCase()), r.matchId]);
@@ -5304,7 +5450,10 @@ function importReview(parsed, accountId) {
             + (lo ? `<p class="sub" style="margin:0 0 8px">🔁 <b>${lo}</b> look${lo === 1 ? 's' : ''} like a transfer with no other side yet (BR TO BR…). After the import, say where ${lo === 1 ? 'it' : 'each'} went under Reconcile.</p>` : ''); })()}
         ${atm ? `<p class="sub" style="margin:0 0 8px">💵 <b>${atm}</b> cash withdrawal${atm > 1 ? 's go' : ' goes'} to ${cashA ? esc(cashA.name) : 'a new "Cash in hand" account'}: moving money to your wallet is not spending.</p>` : ''}
         ${older ? `<p class="sub" style="margin:0 0 8px"><b>${older}</b> new line${older > 1 ? 's are' : ' is'} older than your newest entry typed by hand: nothing in the app matches ${older > 1 ? 'them' : 'it'}, so ${older > 1 ? 'they are' : 'it is'} added. Look at the preview if that is not right.</p>` : ''}
-        ${maybes.length ? `<h3 class="ieh">Same as yours, or both real? Choose for each (${open ? open + ' left' : 'all chosen'})</h3>${maybes.length > 2 ? '<div class="btns" style="margin:0 0 6px"><button type="button" class="btn light small" data-f="mball" data-v="same">All: the same</button><button type="button" class="btn light small" data-f="mball" data-v="new">All: both real</button></div>' : ''}<div class="maybes">${maybes.map(([r, i]) => `<div class="maybe mbq"><span style="display:block;margin-bottom:4px"><b>${fmtDate(r.date)} ${esc((r.payee || '').slice(0, 24))} ${money(Math.abs(r.amount), c)}</b><br><small>looks like ${fmtDate(r.maybe.date)} ${esc(r.maybe.payee || cats().label(r.maybe.category_id))}${r.maybe.note ? ' · ' + esc(String(r.maybe.note).slice(0, 40)) : ''}${r.memo ? `<br>bank says: ${esc(String(r.memo).slice(0, 50))}` : ''}${r.why ? `<br><i>${esc(r.why)}</i>` : ''}</small></span>
+        ${maybes.length ? `<h3 class="ieh">Same as yours, or both real? Choose for each (${open ? open + ' left' : 'all chosen'})</h3>${maybes.length > 2 ? '<div class="btns" style="margin:0 0 6px"><button type="button" class="btn light small" data-f="mball" data-v="same">All: the same</button><button type="button" class="btn light small" data-f="mball" data-v="new">All: both real</button></div>' : ''}<div class="maybes">${maybes.map(([r, i]) => r.group ? `<div class="maybe mbq"><span style="display:block;margin-bottom:4px"><b>${fmtDate(r.date)} ${esc((r.payee || '').slice(0, 24))} ${money(Math.abs(r.amount), c)}</b><br><small>One charge that adds up exactly to ${r.group.length} of yours:</small></span>
+          <div class="grp">${r.group.map(m => `<div class="rrow"><span>${fmtDate(m.date)} · ${esc(m.payee || cats().label(m.cat) || '')}${m.rec ? ' <span class="sub">(scheduled)</span>' : m.t && m.t.nobal ? ' <span class="sub">(expected)</span>' : ''}${m.t && m.t.note ? ' <span class="sub">· ' + esc(String(m.t.note).slice(0, 40)) + '</span>' : ''}</span><b>${money(m.amt, c)}</b></div>`).join('')}<div class="rrow tot"><span>Together</span><b>${money(r.group.reduce((n, m) => n + m.amt, 0), c)}</b></div></div>
+          <label class="mbch"><input type="radio" name="mb${i}" data-mbx="${i}" value="same"${r.same ? ' checked' : ''}> Yes: this one charge pays these ${r.group.length} (each stays, confirmed by the bank)</label>
+          <label class="mbch"><input type="radio" name="mb${i}" data-mbx="${i}" value="new"${r.include ? ' checked' : ''}> No: add the bank's line on its own</label></div>` : `<div class="maybe mbq"><span style="display:block;margin-bottom:4px"><b>${fmtDate(r.date)} ${esc((r.payee || '').slice(0, 24))} ${money(Math.abs(r.amount), c)}</b><br><small>looks like ${fmtDate(r.maybe.date)} ${esc(r.maybe.payee || cats().label(r.maybe.category_id))}${r.maybe.note ? ' · ' + esc(String(r.maybe.note).slice(0, 40)) : ''}${r.memo ? `<br>bank says: ${esc(String(r.memo).slice(0, 50))}` : ''}${r.why ? `<br><i>${esc(r.why)}</i>` : ''}</small></span>
           <label class="mbch"><input type="radio" name="mb${i}" data-mbx="${i}" value="same"${r.same ? ' checked' : ''}> ${r.fp ? 'The same line again: add nothing' : r.conflict ? 'The same: use the file\'s version' : `The same: keep mine (the bank confirms it${Math.abs(r.maybe.amount - Math.abs(r.amount)) >= 0.005 ? ', with the bank\'s amount' : ''})`}</label>
           <label class="mbch"><input type="radio" name="mb${i}" data-mbx="${i}" value="new"${r.include ? ' checked' : ''}> Both are real: add the bank's line</label></div>`).join('')}</div>` : ''}
         <p class="hint">Transactions without a category can be sorted later: tap one under Cash flow. Next time, the same payee gets the same category by itself.</p>`;
@@ -6314,7 +6463,7 @@ const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', '
   'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades', 'bank_lines', 'tx_sources', 'bank_files'];   /* 2.4: the bank lines and joined entries go to every device too */
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
-const SYNC_SETTINGS = /^(home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
+const SYNC_SETTINGS = /^(type_colors|home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
 function syncMeta() {
   run('CREATE TABLE IF NOT EXISTS sync_tomb (tbl TEXT NOT NULL, uid TEXT NOT NULL, mod INTEGER, PRIMARY KEY(tbl, uid))');
   run('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); run('DELETE FROM sync_busy');
@@ -6952,7 +7101,7 @@ function ynab4(j) {
 }
 /* one button for all of them: the file says what it is */
 async function appImport() {
-  const r = await native('importDb', { title: 'Choose the file from GnuCash, KMyMoney, HomeBank or YNAB', filter: 'apps' });
+  const r = await native('importDb', { title: 'Choose the file from Money Manager Ex, GnuCash, KMyMoney, HomeBank or YNAB', filter: 'apps' });
   if (!r.b64) { if (r.error) toast('Could not open the file: ' + r.error); return; }
   let b = b64ToBytes(r.b64), L = null;
   try {
@@ -6967,7 +7116,7 @@ async function appImport() {
       else if (/^\s*\{/.test(t) && /"masterCategories"/.test(t)) L = ynab4(JSON.parse(t));
       else { const rows = csvRows(t); const h = (rows[0] || []).map(x => low(x).replace(/^﻿/, '')); if (h.includes('account') && h.includes('outflow') && h.includes('inflow')) L = ynabCsv(rows); } }
   } catch (e) { return bad('Could not read this file: ' + e.message); }
-  if (!L) return bad('This file was not recognised. It can be: GnuCash (.gnucash, saved as XML or SQLite), KMyMoney (.kmy), HomeBank (.xhb), YNAB (the register CSV, or Budget.yfull of YNAB 4), or MMEX (.mmb). For a bank file, use “Import bank file”.');
+  if (!L) return bad('This file was not recognised. It can be: Money Manager Ex (.mmb; an .emb must be saved as .mmb in MMEX first), GnuCash (.gnucash, saved as XML or SQLite), KMyMoney (.kmy), HomeBank (.xhb), or YNAB (the register CSV, or Budget.yfull of YNAB 4). For a bank file, use “Import bank file”.');
   if (!L.txs.length && !Object.keys(L.opening).length) return bad('No transactions found in this file.');
   const m = ledgerToMmex(L);
   mmexSheet(m, { label: L.label, prefix: L.prefix, note: `${L.txs.length.toLocaleString('en-CA')} transactions found in the ${esc(L.label)} file.${/GnuCash|KMyMoney/.test(L.label) ? ' Investment accounts come in as accounts; buying shares shows as money moved into them.' : ''}` });
