@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.9",
+  "version": "3.10",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "7a40830cb076cd59261ed5ce7d0340aa995c44740580f739371e8226fbb54b4c",
-  "notes": "Audit 3.8 fixes: reports add up by month, line and part; certain-only dividend matching; property net from actual money; pending and partial rent; unknown rates never zero; loan recoveries; net worth history with money in flight."
+  "sha256": "db510b323f08969527d6f5b81f1824081d0de727651f70a48210334aa98e4aa4",
+  "notes": "New: the other owner can take care of a shared property. They get the rent and pay the costs; you see both, and each payment from them counts as your share of the rent less your share of the costs."
  },
  "linux": {
-  "version": "3.9",
+  "version": "3.10",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Audit 3.8 fixes: reports add up by month, line and part; certain-only dividend matching; property net from actual money; pending and partial rent; unknown rates never zero; loan recoveries; net worth history with money in flight.",
+  "notes": "New: the other owner can take care of a shared property. They get the rent and pay the costs; you see both, and each payment from them counts as your share of the rent less your share of the costs.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "32e692200d06443933d60ae447ffbf8d054a880e8a95e5821dd52643b0678155"
+   "sha256": "e0f11ccd0beb9a147a35b4a94abc7920061fd8794e233c9f929f15539abe6b34"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "b49866a0081749032fe3aec17693336a443415284a0b35bdd9bc5398e0b875ef"
+   "sha256": "c450a1b3d882ebf07f1d7c21e189f5003069790034de74cc7ab73d5d45a6d33d"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "5c1bab2c8ee5331041b8ea348412caeec94154cad804d081a8b420b9080cbebf"
+   "sha256": "c9119508123d9775ee9be3d29599d9b5e9e3add95c426f69d2a12b15b61fc4fc"
   }
  }
 }
