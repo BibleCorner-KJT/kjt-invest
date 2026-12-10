@@ -1,25 +1,27 @@
 {
- "android": {
-  "version": "3.2",
-  "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "1bac9babf67a74e7a5b119a65b97a5fca6da630cd6b89f459a9c9efa45c77f7e",
-  "notes": "About \u203a Sources: every place the app takes information from, and every text it quotes."
- },
- "linux": {
-  "version": "3.2",
-  "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "About \u203a Sources: every place the app takes information from, and every text it quotes.",
-  "x86_64": {
-   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "d471682fe628a4720c787b82cd17c0c8d250e1eedaa2a26b94ee804b841e5b00"
+  "android": {
+    "version": "3.2",
+    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
+    "sha256": "1bac9babf67a74e7a5b119a65b97a5fca6da630cd6b89f459a9c9efa45c77f7e",
+    "notes": "About \u203a Sources: every place the app takes information from, and every text it quotes."
   },
-  "aarch64": {
-   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "c4d6669043b5a2c1b48e94b4e839d593b631a2ef19a6a04ad2336689b0f153a9"
+  "linux": {
+    "version": "3.2",
+    "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
+    "notes": "About \u203a Sources: every place the app takes information from, and every text it quotes.",
+    "x86_64": {
+      "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
+      "sha256": "d471682fe628a4720c787b82cd17c0c8d250e1eedaa2a26b94ee804b841e5b00"
+    },
+    "aarch64": {
+      "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
+      "sha256": "c4d6669043b5a2c1b48e94b4e839d593b631a2ef19a6a04ad2336689b0f153a9"
+    },
+    "zip": {
+      "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
+      "sha256": "fb7403c010c69addec735bada803b9e83cae5633c150332d261e0aaf5585b0ae"
+    }
   },
-  "zip": {
-   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "fb7403c010c69addec735bada803b9e83cae5633c150332d261e0aaf5585b0ae"
-  }
- }
+  "version": "3.3",
+  "notes": "Merge two accounts that are really one: everything moves into the account you keep, the same bank line is kept once, transfers between the two disappear (Edit account \u203a Merge into another\u2026). Any account can be deleted. MMEX asset accounts in plain words. Settings menu goes back up to a section."
 }
