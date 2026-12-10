@@ -1222,3 +1222,4 @@ details.pdm>summary::-webkit-details-marker{display:none}
 .txns .txn .txn-top .strongv { white-space: nowrap; }
 .txn { min-width: 0; overflow: hidden; }
 .srcrow a { color: var(--brand-ink, var(--brand)); font-weight: 600; text-decoration: none; } .srcrow { padding: 4px 0; }
+.snmark { display: block; height: 0; margin: 0; padding: 0; }

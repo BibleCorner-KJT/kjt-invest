@@ -5768,7 +5768,10 @@ function settingsNav() {
   nav.onclick = e => { const b = e.target.closest('[data-sn]'); if (!b) return; const h = hs[+b.dataset.sn];
     if (h.classList.contains('closed')) h.click();
     nav.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    v.scrollTo({ top: h.offsetTop - (window.innerWidth >= 980 ? 8 : nav.offsetHeight + 12), behavior: 'smooth' }); };
+    /* 3.3: measured from a marker just before the heading: a heading pinned at the top (sticky) reports where it is pinned, not where its section starts, so going UP did nothing */
+    let mk = h.previousElementSibling; if (!mk || !mk.classList.contains('snmark')) { mk = document.createElement('span'); mk.className = 'snmark'; h.before(mk); }
+    const top = v.scrollTop + mk.getBoundingClientRect().top - v.getBoundingClientRect().top - (window.innerWidth >= 980 ? 8 : nav.offsetHeight + 12);
+    v.scrollTo({ top: Math.max(0, top), behavior: 'smooth' }); };
 }
 /* 1.20: an error you cannot trace: recorded as a balance correction (not spending, not income), so the balance matches the bank */
 function addCorrection(id, date, diff, note, created) {
