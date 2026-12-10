@@ -16,7 +16,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   setup(); if (saveTimer) await saveNow(); await W(300); const c0 = bal(1);
   ok('Before: chequing has the two transfers', c0 === 1500, c0);
   deleteAccountSheet(2); await W(200); let box = document.querySelector('#sheet');
-  ok('Delete is offered, with the three choices and what they do', /Delete Old savings\?/.test(box.textContent) && box.querySelectorAll('[name=how]').length === 3 && /Keep their side/.test(box.textContent));
+  ok('Delete is offered, with the three choices and what they do', /Delete Old savings\?/.test(box.textContent) && box.querySelectorAll('[name=how]').length === 4 && /Keep their side/.test(box.textContent) && /merge them/.test(box.textContent));
   box.querySelector('[data-f=go]').click(); await W(400); if (saveTimer) await saveNow(); await W(200);
   ok('Deleted (keep their side): the account and its own lines are gone', !n("SELECT COUNT(*) n FROM accounts WHERE id=2") === false ? false : n("SELECT COUNT(*) n FROM accounts WHERE id=2") === 0 && n("SELECT COUNT(*) n FROM transactions WHERE account_id=2 OR to_account_id=2") === 0);
   ok('…chequing\'s balance does not change', bal(1) === c0, bal(1));

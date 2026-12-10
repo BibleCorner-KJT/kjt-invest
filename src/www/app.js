@@ -2132,7 +2132,7 @@ function accountForm(id, copyOf) {
     ${id ? `<label class="f"><span>Show this account</span><select name="status"><option value="">Open: in all lists</option><option value="hidden"${a.status === 'hidden' ? ' selected' : ''}>Hidden: not in lists, still counted in totals</option><option value="closed"${a.status === 'closed' ? ' selected' : ''}>Closed: not in lists</option></select></label>` : ''}
     <label class="switch"><span>⊘ Leave it out of the totals<small class="sub" style="display:block">Still open and in the lists, with its balance. Its group, Cash & bank and your net worth add up without it.</small></span><input type="checkbox" name="no_total"${a.no_total ? ' checked' : ''}></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
-    ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn danger" data-f="delete">Delete account</button></div>' : ''}`, box => {
+    ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn light" data-f="merge">Merge into another…</button><button class="btn danger" data-f="delete">Delete account</button></div>' : ''}`, box => {
     const ts = box.querySelector('[name=type]'), sync = () => { const cr = ts.value === 'credit', lc = ts.value === 'loc', ch = ts.value === 'chequing';
       box.querySelector('#limit-wrap').style.display = cr || lc || ch ? '' : 'none'; box.querySelector('#exp-wrap').style.display = cr ? '' : 'none';
       box.querySelector('[name=credit_limit]').closest('label').querySelector('span').textContent = ch ? 'Overdraft limit (optional)' : 'Credit limit';
@@ -2145,6 +2145,7 @@ function accountForm(id, copyOf) {
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return accountForm(null, cp); }
       if (f === 'delete') { closeSheet(); return setTimeout(() => deleteAccountSheet(id), 250); }   /* 3.3: your choice, always */
+      if (f === 'merge') { closeSheet(); return setTimeout(() => mergeAccountSheet(id), 250); }
       const d = formData(box), rate = num(d.interest_rate), bal = id ? null : num(d.balance);
       if (!d.name.trim()) return bad('Give the account a name.');
       if (Number.isNaN(rate) || Number.isNaN(bal)) return bad('Check the amounts.');
@@ -3444,6 +3445,62 @@ function sourcesHtml() {
     ${SOURCES.map(([g, L]) => `<h3 class="ieh">${esc(g)}</h3>${L.map(([n, u, what]) => `<div class="rrow srcrow"><span>${u ? `<a href="#" data-act="open-url" data-url="${esc(u)}">${esc(n)}</a>` : `<b>${esc(n)}</b>`}<small class="sub" style="display:block">${esc(what)}</small></span></div>`).join('')}`).join('')}</div>`;
 }
 /* 3.3: deleting an account is always allowed. With transfers to or from your other accounts you choose what happens to their side. */
+/* 3.3: two accounts that are really one (e.g. the same bank account imported twice under slightly different names): everything of
+   "from" moves into "into". The same bank line in both is kept once; transfers between the two disappear (inside one account they are nothing). */
+function mergeAccountRun(from, into) {
+  const A = q('SELECT * FROM accounts WHERE id=?', [from])[0], B = q('SELECT * FROM accounts WHERE id=?', [into])[0]; if (!A || !B || from === into) return null;
+  const st = { moved: 0, same: 0, between: 0, bal: 0, balSame: 0 };
+  const legIds = acc => { const S = new Set(); for (const t of q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=?', [acc, acc])) { const inLeg = t.kind === 'transfer' && t.to_account_id === acc && t.account_id !== acc; const x = inLeg ? t.import_id2 : legEvid(t); if (x) S.add(x); if (!inLeg && t.import_id && t.import_id !== x) S.add(t.import_id); } return S; };
+  const have = legIds(into);
+  for (const t of q('SELECT * FROM transactions WHERE (account_id=? AND to_account_id=?) OR (account_id=? AND to_account_id=?)', [from, into, into, from])) { run('DELETE FROM transactions WHERE id=?', [t.id]); st.between++; }
+  for (const t of q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=?', [from, from])) {
+    const inLeg = t.kind === 'transfer' && t.to_account_id === from && t.account_id !== from, ev = inLeg ? t.import_id2 : legEvid(t);
+    if (ev && have.has(ev) && (BANKID(ev) || /^(mmex|rent|coown|pitem):/.test(ev))) { run('DELETE FROM transactions WHERE id=?', [t.id]); st.same++; continue; }   /* the same line, already in the kept account */
+    if (inLeg) run('UPDATE transactions SET to_account_id=? WHERE id=?', [into, t.id]); else run('UPDATE transactions SET account_id=? WHERE id=?', [into, t.id]);
+    if (ev) have.add(ev); st.moved++;
+  }
+  const kb = new Set(q('SELECT date, balance, compare FROM account_balances WHERE account_id=?', [into]).map(b => b.date + '|' + Math.round(b.balance * 1000)));
+  for (const b of q('SELECT * FROM account_balances WHERE account_id=?', [from])) {
+    if (kb.has(b.date + '|' + Math.round(b.balance * 1000))) { run('DELETE FROM account_balances WHERE id=?', [b.id]); st.balSame++; continue; }
+    run('UPDATE account_balances SET account_id=?, compare=CASE WHEN compare IS NULL OR compare=0 THEN 1 ELSE compare END WHERE id=?', [into, b.id]); st.bal++;   /* its bank balances are compared with, never take over the kept account's balance */
+  }
+  run('UPDATE recurring SET account_id=? WHERE account_id=?', [into, from]); run('UPDATE recurring SET to_account_id=? WHERE to_account_id=?', [into, from]);
+  run('DELETE FROM recurring WHERE account_id=to_account_id');
+  run('UPDATE payee_rules SET to_account_id=? WHERE to_account_id=?', [into, from]);
+  try { run('UPDATE properties SET rent_account=? WHERE rent_account=?', [into, from]); } catch (e) {}
+  run('UPDATE bank_lines SET account_id=? WHERE account_id=?', [into, from]); run('UPDATE import_batches SET account_id=? WHERE account_id=?', [into, from]);
+  run('DELETE FROM accounts WHERE id=?', [from]);
+  return st;
+}
+function mergeAccountSheet(id) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
+  const L = q('SELECT * FROM accounts WHERE id<>? ORDER BY (currency IS ?) DESC, name', [id, a.currency]);
+  if (!L.length) return toast('No other account to merge it into');
+  const sim = x => { const w = s0 => low(s0).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean); const p = w(a.name), q0 = w(x.name); return p.filter(t => q0.includes(t)).length; };
+  const best = [...L].sort((x, y) => (y.currency === a.currency) - (x.currency === a.currency) || sim(y) - sim(x))[0];
+  openSheet(`<h2>Merge ${esc(a.name)}</h2>
+    <p class="sub" style="margin-top:0">When two accounts are really the same one. Everything of <b>${esc(a.name)}</b> moves into the account you keep, and <b>${esc(a.name)}</b> goes. The same bank line in both is kept once; transfers between the two disappear. Its bank balances are kept, to compare with. Undo ↶ brings everything back.</p>
+    <label class="f"><span>Keep this account</span><select name="into" class="nosearch">${L.map(x => `<option value="${x.id}"${x.id === best.id ? ' selected' : ''}>${esc(x.name)}${x.currency !== a.currency ? ' (' + esc(x.currency || home()) + ')' : ''}</option>`).join('')}</select></label>
+    <div id="mg-out" class="rblock"></div>
+    <div class="btns"><button class="btn" data-f="go">Merge</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    const out = box.querySelector('#mg-out'), go = box.querySelector('[data-f=go]');
+    const show = () => { const into = +box.querySelector('[name=into]').value, B = L.find(x => x.id === into), c = B.currency || home();
+      if ((B.currency || home()) !== (a.currency || home())) { out.innerHTML = `<div class="warn">${esc(a.name)} is in ${esc(a.currency || home())} and ${esc(B.name)} in ${esc(c)}: they cannot be the same account.</div>`; go.disabled = true; return; }
+      let st = null; const D = dryRun(() => { st = mergeAccountRun(id, into); return st; }, [into]);
+      st = D.r || st; go.disabled = false;
+      out.innerHTML = `<div class="rrow"><span>Moved into ${esc(B.name)}</span><b>${st.moved} transaction${st.moved === 1 ? '' : 's'}</b></div>
+        ${st.same ? `<div class="rrow"><span>In both (kept once)</span><b>${st.same}</b></div>` : ''}${st.between ? `<div class="rrow"><span>Transfers between the two (removed)</span><b>${st.between}</b></div>` : ''}
+        <div class="rrow"><span>Bank balances moved (to compare with)</span><b>${st.bal}${st.balSame ? ' · ' + st.balSame + ' already there' : ''}</b></div>
+        <div class="rrow"><span>${esc(B.name)} today</span><b>${D.before[0] == null ? '—' : money(D.before[0], c)} → ${D.after[0] == null ? '—' : money(D.after[0], c)}</b></div>
+        <div class="sub">Lines without a bank id that are in both (typed by hand, or from files with no ids) are checked after: Tidy › Duplicates lists them.</div>`; };
+    box.onchange = show; show();
+    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') return closeSheet(); if (f !== 'go' || go.disabled) return;
+      const into = +box.querySelector('[name=into]').value; let st;
+      db.exec('BEGIN'); try { st = mergeAccountRun(id, into); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was changed: ' + er.message); }
+      BALC = {}; state.accountId = into; save(); closeSheet(); toast(`Merged: ${st.moved} moved${st.same ? ', ' + st.same + ' in both kept once' : ''} (Undo ↶ takes it back)`); render();
+      const dp = dupPairs ? dupPairs().filter(p => p.a.account_id === into || p.b.account_id === into) : []; if (dp.length) setTimeout(() => toast(`${dp.length} possible duplicate${dp.length > 1 ? 's' : ''} without a bank id: see To check`), 2500); };
+  });
+}
 function deleteAccountRun(id, how) {
   const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
   const XC = transferCat(), note = t => ((t.note ? t.note + ' · ' : '') + (t.account_id === id ? 'from ' : 'to ') + a.name + ' (deleted account)').slice(0, 200);
@@ -3481,12 +3538,15 @@ function deleteAccountSheet(id) {
     ${xt ? `<p class="sub">${xt} of them ${xt > 1 ? 'are transfers' : 'is a transfer'} with ${others.map(esc).join(', ')}. What happens to their side?</p>
       <label class="freqo nbo"><input type="radio" name="how" value="keep" checked><span><b>Keep their side</b> (recommended)<small style="display:block">In ${others.map(esc).join(', ')}, each one stays as money in or out (a transfer, not income or spending). Their balances do not change.${cKeep.length ? ' Changes: ' + cKeep.join('; ') : ''}</small></span></label>
       <label class="freqo nbo"><input type="radio" name="how" value="all"><span><b>Delete them too</b><small style="display:block">${cAll.length ? 'Their balances change: ' + cAll.join('; ') : 'Their balances do not change.'}</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="how" value="merge"><span><b>It is the same as another account: merge them</b><small style="display:block">Everything moves into the account you keep; the same line in both is kept once.</small></span></label>
       <label class="freqo nbo"><input type="radio" name="how" value="close"><span><b>Close it instead</b><small style="display:block">It keeps everything and leaves the lists; Edit › Status brings it back.</small></span></label>` : ''}
+    ${xt ? '' : '<p class="sub">Is it the same as another account (a duplicate)? <a href="#" data-f="merge">Merge them instead</a>, so nothing of either is lost.</p>'}
     <div class="btns"><button class="btn danger" data-f="go">Delete</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     const go = box.querySelector('[data-f=go]');
-    box.onchange = () => { const h = (box.querySelector('[name=how]:checked') || {}).value; go.textContent = h === 'close' ? 'Close it' : 'Delete'; go.className = h === 'close' ? 'btn' : 'btn danger'; };
-    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') return closeSheet(); if (f !== 'go') return;
+    box.onchange = () => { const h = (box.querySelector('[name=how]:checked') || {}).value; go.textContent = h === 'close' ? 'Close it' : h === 'merge' ? 'Choose the account to keep…' : 'Delete'; go.className = h === 'close' || h === 'merge' ? 'btn' : 'btn danger'; };
+    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') return closeSheet(); if (f === 'merge') { e.preventDefault(); closeSheet(); return setTimeout(() => mergeAccountSheet(id), 250); } if (f !== 'go') return;
       const how = (box.querySelector('[name=how]:checked') || {}).value || 'keep';
+      if (how === 'merge') { closeSheet(); return setTimeout(() => mergeAccountSheet(id), 250); }
       if (how === 'close') { run("UPDATE accounts SET status='closed' WHERE id=?", [id]); state.accountId = null; save(); closeSheet(); toast('Closed (Edit › Status brings it back)'); return render(); }
       db.exec('BEGIN'); try { deleteAccountRun(id, how); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was deleted: ' + er.message); }
       BALC = {}; state.accountId = null; save(); closeSheet(); toast(`${a.name} deleted (Undo ↶ brings it back)`); render(); };
