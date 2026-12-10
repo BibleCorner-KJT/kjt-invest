@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.5",
+  "version": "3.6",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "a15c6e0ddd618e0a1d4422511105ad8890c386fcbe03eaa43ce22fc2ef2eee39",
-  "notes": "Income by category and rent by property, counted once (rent that arrived, linked or not; set rent only when your accounts don't follow it). Back always goes to the page before: Alt+Left, Backspace, mouse back."
+  "sha256": "b474048257709eead7efe7432d2c145dc78a5bbd7cb95f46e713f65aff4d9eb2",
+  "notes": "Reports count actual money only, each amount once, on its own day (audit fixes). Expected amounts listed apart. Check my reports lists anything that could make a report wrong."
  },
  "linux": {
-  "version": "3.5",
+  "version": "3.6",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Income by category and rent by property, counted once (rent that arrived, linked or not; set rent only when your accounts don't follow it). Back always goes to the page before: Alt+Left, Backspace, mouse back.",
+  "notes": "Reports count actual money only, each amount once, on its own day (audit fixes). Expected amounts listed apart. Check my reports lists anything that could make a report wrong.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "81c77c1b1932d458886f0f53eb998e4119ae02ad995c7b62053a028641ba2128"
+   "sha256": "49b202ef1efc8a46f43591dc683dbfa91c549ece53a97c7bc6ee55e0a762036c"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "1060e9688c074cfc899d8b91352c8039e0166164071446a5e54127d56241a73e"
+   "sha256": "c0a8f36753a45eb411cbbd0d9ae5183022659d175f2da1b7590487479cbe28ee"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "c9b2256f91fdf12a8cf091d0d75a34063d21a1f72fc6064841e6a558776a70b2"
+   "sha256": "f178bd6716dba5b01fdab286b13d7905a90a2deefe5ab0c74687870c217c5f47"
   }
  }
 }
