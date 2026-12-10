@@ -1,9 +1,9 @@
-/* KJT Finance 3.9 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.10 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.9';
+const APP_VERSION = '3.10';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -726,7 +726,7 @@ function growAnchors(an, g) {
   out.push([now, grown(v0, d0, now, g)]);
   return out;
 }
-function propertyStats(p) {
+function propertyStats(p, opts) {
   const periods = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date', [p.id]);
   const items = q('SELECT * FROM property_items WHERE property_id=? ORDER BY start_date', [p.id]);
   const share = shareOf(p), owners = share < 1 ? Math.max(2, Math.round(1 / share)) : 1;
@@ -778,7 +778,7 @@ function propertyStats(p) {
   /* 3.9: net cashflow = this property's actual money from the one list every report uses (no pending, no expected, each amount
      once, your share once), turned back into whole-property figures so that × your share gives your amount */
   const sumNetPlan = sumNet; sumNet = 0;
-  { const ME = BALC.__meAll || (BALC.__meAll = moneyEvents('0000-01-01', today())), Hh = home(), k0 = share || 1; let mine = 0, unk = false;
+  if (!(opts && opts.plan)) { const ME = BALC.__meAll || (BALC.__meAll = moneyEvents('0000-01-01', today())), Hh = home(), k0 = share || 1; let mine = 0, unk = false;   /* opts.plan: the plan only (no loop with the list of money) */
     for (const e of ME.ev) if (e.prop === p.id && (e.cls === 'inc' || e.cls === 'spend')) mine += e.cls === 'inc' ? e.v : -e.v;
     for (const m of ME.missing) if (m.t && (String(m.t.link || '').startsWith('property:' + p.id) || String(m.t.link_split || '').includes('"property:' + p.id))) unk = true;
     const inPc = conv(mine, Hh, p.currency || Hh); sumNet = unk || inPc == null ? null : inPc / k0; }
@@ -794,7 +794,14 @@ function propertyStats(p) {
   const l12 = last12.slice(-12), perMonth = l12.length ? l12.reduce((s, f) => s + f.net, 0) / l12.length : null;
   /* 2.0: settling with the other owner, since the app keeps it (the "Starting from" date): their share of what is left each month, and what was paid */
   let owner = null;
-  if (caretaker && p.rent_from) { const from = p.rent_from.slice(0, 7), nowKey = now.slice(0, 7); let due = 0, paid = 0;
+  if (caretaker && pmode(p) === 'other' && (p.rent_from || p.purchase_date)) {   /* 3.10: they manage it: your share of what is left each month, and what they paid you */
+    const from = (p.rent_from || p.purchase_date).slice(0, 7), nowKey = now.slice(0, 7); let due = 0, got = 0;
+    const pd = p.payout_day || 31, dueBy = key => { const dim = new Date(Date.UTC(+key.slice(0, 4), +key.slice(5, 7), 0)).getUTCDate(); return key + '-' + String(Math.min(pd, dim)).padStart(2, '0'); };
+    for (const yr of years) yr.months.forEach((f, m) => { const key = `${yr.year}-${String(m + 1).padStart(2, '0')}`; if (key < from || key > nowKey || f.future || !f.owned || dueBy(key) > now) return; due += f.net * share; });
+    for (const t of q("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.link=? AND (t.nobal IS NULL OR t.nobal=0) AND (t.clr IS NULL OR t.clr<>'p') AND t.date<=?", ['property:' + p.id + ':payout', now]))
+      if (t.date.slice(0, 7) >= from) got += (conv(t.amount, t.acur || home(), p.currency || home()) || 0) * (t.kind === 'in' ? 1 : -1);
+    owner = { due, paid: got, rest: -(due - got), from, other: true }; }
+  else if (caretaker && p.rent_from) { const from = p.rent_from.slice(0, 7), nowKey = now.slice(0, 7); let due = 0, paid = 0;
     const pd = p.payout_day || 31, dueBy = key => { const dim = new Date(Date.UTC(+key.slice(0, 4), +key.slice(5, 7), 0)).getUTCDate(); return key + '-' + String(Math.min(pd, dim)).padStart(2, '0'); };
     for (const yr of years) yr.months.forEach((f, m) => { const key = `${yr.year}-${String(m + 1).padStart(2, '0')}`; if (key < from || key > nowKey || f.future || dueBy(key) > now) return; due += f.net * (1 - share); });   /* months whose day to pay has come */
     for (const [key, v] of Object.entries(lkP)) if (key >= from) paid += v;
@@ -804,6 +811,9 @@ function propertyStats(p) {
 }
 /* your share of something owned with others: a percentage (1.8), or equal shares from earlier versions */
 function shareOf(r) { if (r && r.share_pct > 0 && r.share_pct <= 100) return r.share_pct / 100; return 1 / Math.max(1, (r && r.owners) || 1); }
+/* 3.10: who takes care of a property you own with others: 'me' (all rent and costs through your accounts, you pay the other owner
+   their share), 'each' (each owner gets and pays their own share), 'other' (the other owner gets the rent, pays the costs and pays you your share) */
+const pmode = p => !p || shareOf(p) >= 1 ? 'me' : p.rent_mode === 'mine' ? 'each' : p.rent_mode === 'other' ? 'other' : 'me';
 function shareLbl(r) { return +(shareOf(r) * 100).toFixed(2) + '%'; }
 function shareFields(r) {
   return `<div class="f2">${field('share_pct', 'Your share (%)', r && r.share_pct ? +(+r.share_pct).toFixed(4) : (r && r.owners > 1 ? +(100 / r.owners).toFixed(4) : 100), 'inputmode="decimal"')}
@@ -1923,10 +1933,11 @@ function renderProperty(id) {
       <div class="txn-body"><div class="sub">Rent${s.share < 1 ? ' (whole property)' : ''}</div><div class="r"><div class="strongv">${money(r.monthly_rent, c, { dec: 0 })} <span class="freq">a month</span></div></div></div></div>`).join('') + `</div>`;
   { const ra = p.rent_account ? (q('SELECT name FROM accounts WHERE id=?', [p.rent_account])[0] || {}).name : null;
     const nAuto = q('SELECT COUNT(*) n FROM property_items WHERE property_id=? AND auto_account IS NOT NULL', [p.id])[0].n;
-    h += (ra || nAuto) && p.rent_from ? `<div class="card note" style="margin:8px 0">🔁 <b>Added to Cash flow by itself</b>: ${ra ? `the rent on the ${ordinal(p.rent_day || 1)} into <b>${esc(ra)}</b>${shareOf(p) < 1 && p.rent_mode !== 'mine' ? ', and the other owner\'s share paid out' : ''}` : ''}${ra && nAuto ? ', ' : ''}${nAuto ? nAuto + ' cost' + (nAuto > 1 ? 's' : '') : ''}, as <i>expected</i> until it really happens (your bank file confirms it, or you tap it). <button class="linkbtn" data-act="rent-auto" data-id="${p.id}">Change</button></div>`
+    h += (ra || nAuto) && p.rent_from ? `<div class="card note" style="margin:8px 0">🔁 <b>Added to Cash flow by itself</b>: ${ra ? (pmode(p) === 'other' ? `your share from ${esc(p.coowner || 'the other owner')} on the ${ordinal(p.payout_day || 31)} into <b>${esc(ra)}</b>` : `the rent on the ${ordinal(p.rent_day || 1)} into <b>${esc(ra)}</b>${pmode(p) === 'me' && shareOf(p) < 1 ? ', and the other owner\'s share paid out' : ''}`) : ''}${ra && nAuto ? ', ' : ''}${nAuto ? nAuto + ' cost' + (nAuto > 1 ? 's' : '') : ''}, as <i>expected</i> until it really happens (your bank file confirms it, or you tap it). <button class="linkbtn" data-act="rent-auto" data-id="${p.id}">Change</button></div>`
       : (s.periods.length || q("SELECT 1 FROM property_items WHERE property_id=? AND freq IN ('monthly','yearly')", [p.id]).length) && !p.main_home ? `<div class="card note" style="margin:8px 0"><b>No need to type the rent (and costs) twice.</b> Let the app add each month's rent, and costs like condo fees or insurance, to Cash flow by itself, as expected until the bank confirms it. <div class="btns" style="margin-top:6px"><button class="btn small" data-act="rent-auto" data-id="${p.id}">🔁 Set it up</button></div></div>` : ''; }
   if (s.owner) { const o = s.owner, who = esc(p.coowner || 'the other owner'), r = o.rest;   /* 2.0: settling with the other owner */
-    h += `<div class="card note" style="margin:8px 0">🤝 <b>With ${who}</b> since ${fmtDate(o.from + '-01')}: their share of what is left (rent less costs) is <b>${money(o.due, c)}</b>; paid or scheduled <b>${money(o.paid, c)}</b>.
+    h += o.other ? `<div class="card note" style="margin:8px 0">🤝 <b>${who} takes care of it</b> since ${fmtDate(o.from + '-01')}: your share of what is left (rent less costs) is <b>${money(o.due, c)}</b>; they have paid you <b>${money(o.paid, c)}</b>.
+      <div style="margin-top:4px">${Math.abs(r) < 0.5 ? '✓ Settled' : r < 0 ? `They still owe you <b class="up">${money(-r, c)}</b>` : `You were paid <b>${money(r, c)}</b> more than your share (or you owe them for costs)`}</div><div class="sub">They get the rent and pay the costs; you see both here, and each payment from them is counted as your share of the rent less your share of the costs.</div></div>` : `<div class="card note" style="margin:8px 0">🤝 <b>With ${who}</b> since ${fmtDate(o.from + '-01')}: their share of what is left (rent less costs) is <b>${money(o.due, c)}</b>; paid or scheduled <b>${money(o.paid, c)}</b>.
       <div style="margin-top:4px">${Math.abs(r) < 0.5 ? '✓ Settled' : r > 0 ? `You still owe them <b class="down">${money(r, c)}</b>` : `They owe you <b class="up">${money(-r, c)}</b>`}</div><div class="sub">You manage it: all rent and costs go through your accounts; their share is paid after the costs.</div></div>`; }
   h += `<button class="btn wide light" data-act="add-rent" data-id="${p.id}">+ Add rent period</button></div>`;
   /* costs and other income */
@@ -3275,7 +3286,7 @@ function rentLikeTx() {   /* 3.6: an explicit category wins: only Rent (or no ca
   for (const t of q("SELECT id, date, amount, payee, category_id, account_id FROM transactions WHERE kind='in' AND (link IS NULL OR link='') AND (nobal IS NULL OR nobal=0)")) {
     const top = C.top(t.category_id), isRentCat = !!(rc && top && top.id === rc.id); if (top && !isRentCat) continue;
     const pt = new Set(toks(t.payee)); let best = null, why = 0;
-    for (const p of props) { if (p.purchase_date && t.date < p.purchase_date) continue;
+    for (const p of props) { if (p.purchase_date && t.date < p.purchase_date) continue; if (pmode(p) === 'other') continue;
       const w = toks(p.name), nums = w.filter(x => /^\d+$/.test(x)), hit = w.filter(x => pt.has(x)).length;
       const byName = hit && !nums.some(x => !pt.has(x)) && hit >= Math.min(2, w.length), r = rentOn(p, t.date), tt = r && r.tenant ? toks(r.tenant).filter(x => x.length >= 3) : [];
       const byTenant = tt.length && tt.every(x => pt.has(x));
@@ -3350,6 +3361,7 @@ function moneyEvents(a, b) {
       const E = { t, date: t.date, ym: t.date.slice(0, 7), cash: true, inflow: t.kind === 'in', amt: raw, part: parts.length > 1 ? pt.a : null };
       const l = pt.l || '', propLine = (pid, kind) => {
         const p = P[+pid] || {}, k = shareOf(p), care = k < 1 && p.rent_mode !== 'mine' && sh >= 1, mine = care ? k : 1, nm = p.name || 'Property';   /* the account's own share already splits it: not twice */
+        if (kind === 'payout' && pmode(p) === 'other') { payoutParts(E, p, raw, sgn); return; }
         if (kind === 'payout') { ev.push(Object.assign(E, { cls: 'cap', group: 'Settled with the other owner', v: raw })); return; }
         if (care && mine < 1) ev.push(Object.assign({}, E, { cls: 'cap', group: 'The other owner\'s share (' + nm + ')', v: raw * (1 - mine) }));
         const v = raw * mine;
@@ -3358,6 +3370,22 @@ function moneyEvents(a, b) {
         else if (kind && PITEMS[kind]) ev.push(Object.assign(E, { cls: 'spend', group: PITEMS[kind][0] + ' (' + nm + ')', prop: +pid, pkind: kind, v: -sgn * v }));
         else if (t.kind === 'in') ev.push(Object.assign(E, { cls: 'inc', group: 'Other property income', prop: +pid, v }));
         else ev.push(Object.assign(E, { cls: 'spend', group: 'Property costs (' + nm + ')', prop: +pid, v })); };
+      /* 3.10: the other owner takes care of it and pays you your share: the money in is the payment (once); what it is made of is
+         your share of that month's rent and of each cost (as set on the property), the rest a difference, so that it adds up exactly.
+         Only the first payment of a month is taken apart (a second one is a difference on its own). */
+      const payoutParts = (E, p, raw, sgn) => { const pc = p.currency || H, k = shareOf(p), nm = p.name || 'Property', who = p.coowner || 'the other owner';
+        ev.push(Object.assign({}, E, { cls: 'cap', group: 'Your share from ' + who + ' (' + nm + ')', v: raw, payoutOf: p.id }));
+        const fp = BALC.__fp || (BALC.__fp = {}), key = p.id + '|' + E.ym;
+        if (fp[key] === undefined) fp[key] = (q("SELECT id FROM transactions WHERE link=? AND substr(date,1,7)=? AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p') ORDER BY date, id LIMIT 1", ['property:' + p.id + ':payout', E.ym])[0] || {}).id || null;
+        const PS = BALC.__ps || (BALC.__ps = {}), st = PS[p.id] || (PS[p.id] = propertyStats(p, { plan: true })), yr = st.rows.find(r => r.year === +E.ym.slice(0, 4)), f = yr && yr.months[+E.ym.slice(5, 7) - 1];
+        const base = { t: E.t, date: E.date, ym: E.ym, cash: false, inflow: E.inflow, prop: p.id, payout: true };
+        let left = sgn * raw;
+        if (fp[key] === E.t.id && f && f.owned) { const cv = v => convOn(v * k, pc, H, E.date) ?? conv(v * k, pc, H);
+          const rent = cv(f.rentActual ? f.rent : f.rent) || 0; if (Math.abs(rent) > 0.005) { ev.push(Object.assign({}, base, { cls: 'inc', group: 'Rent: ' + nm, rent: p.id, v: rent, label: 'Your share of the rent (paid by ' + who + ')' })); left -= rent; }
+          for (const [kk, v] of Object.entries(f.byKind || {})) { if (!PITEMS[kk] || Math.abs(v) < 0.005) continue; const x = cv(v) || 0;
+            if (PITEMS[kk][1] === 'income') { ev.push(Object.assign({}, base, { cls: 'inc', group: 'Other property income', v: x, label: PITEMS[kk][0] + ': your share' })); left -= x; }
+            else { ev.push(Object.assign({}, base, { cls: 'spend', group: PITEMS[kk][0] + ' (' + nm + ')', pkind: kk, v: x, label: PITEMS[kk][0] + ': your share (paid by ' + who + ')' })); left += x; } } }
+        if (Math.abs(left) > 0.005) ev.push(Object.assign({}, base, { cls: 'inc', group: 'Other property income', v: left, label: 'Difference in what ' + who + ' paid you' })); };
       if (l.startsWith('property:')) { const [, pid, kind] = l.split(':'); propLine(pid, kind); continue; }
       if (top && (top.id === corr || top.id === XC0)) continue;
       if (l.startsWith('loan:') && (!top || top.kind === 'save')) { const lo = LO[+l.split(':')[1]]; if (lo && lo.written_off && t.date > lo.written_off && t.kind === 'in') ev.push(Object.assign(E, { cls: 'inc', group: 'Recovered from loans written off', v: raw })); else ev.push(Object.assign(E, { cls: 'cap', group: 'Loans (principal)', v: raw })); continue; }
@@ -3399,8 +3427,15 @@ function expectedEvents(a, b, actual) {
     const m = /^property:(\d+):?(\w*)/.exec(t.link || ''); if (m) nobKey.add(m[1] + '|' + (m[2] || '') + '|' + t.date.slice(0, 7));
     let v2 = v; if (m && m[2] === 'rent') { v2 = v - covered(+m[1] + '|' + t.date.slice(0, 7)); if (v2 <= 0.5) continue; }   /* 3.9: what was paid (or is pending) is taken off the expected rent */
     (t.date.slice(0, 7) < cm ? (t.kind === 'in' ? miss : null) : out)?.push({ date: t.date, ym: t.date.slice(0, 7), inflow: t.kind === 'in', v: v2, label: (t.payee || '') + (t.note ? ' · ' + t.note : '') + (v2 < v - 0.5 ? ' (the rest)' : ''), t, rent: m && m[2] === 'rent' ? +m[1] : undefined }); }
+  const gotPay = new Set((actual || []).filter(e => e.payoutOf).map(e => e.payoutOf + '|' + e.ym));
   for (const p of q('SELECT * FROM properties')) { if (p.main_home) continue;
     const st = propertyStats(p), k = st.share, c = p.currency || H;
+    if (pmode(p) === 'other') {   /* 3.10: the other owner takes care of it: what is expected is your share of what is left, from them */
+      for (const yr of st.rows) for (const f of yr.months) { const ym = `${f.y}-${String(f.m + 1).padStart(2, '0')}`; if (!f.owned || ym < a.slice(0, 7) || ym > b.slice(0, 7)) continue;
+        if (gotPay.has(p.id + '|' + ym) || nobKey.has(p.id + '|payout|' + ym)) continue; const v = convOn(f.net * k, c, H, ym + '-15') ?? conv(f.net * k, c, H); if (v == null || Math.abs(v) < 0.5) continue;
+        const e = { ym, date: ym + '-' + String(Math.min(p.payout_day || 31, 28)).padStart(2, '0'), inflow: v > 0, v: Math.abs(v), label: (v > 0 ? 'Your share from ' : 'Your part of the costs, to ') + (p.coowner || 'the other owner') + ' (' + p.name + ')' };
+        if (ym >= cm) out.push(e); else if (v > 0) miss.push(e); }
+      continue; }
     for (const yr of st.rows) for (const f of yr.months) {
       const ym = `${f.y}-${String(f.m + 1).padStart(2, '0')}`; if (!f.owned || ym < a.slice(0, 7) || ym > b.slice(0, 7)) continue;
       const plan = f.rentActual ? (f.rentPlan || 0) : f.rent, cv = v => convOn(v * k, c, H, ym + '-15') ?? conv(v * k, c, H) ?? 0;
@@ -4371,6 +4406,7 @@ function propRecurringRows() {
     if (md) { let d = mk(y, +md.slice(0, 2), +md.slice(3, 5)); if (d <= T) d = mk(y + 1, +md.slice(0, 2), +md.slice(3, 5)); return d; }
     let d = mk(y, m, day || 1); if (d <= T) d = m === 12 ? mk(y + 1, 1, day || 1) : mk(y, m + 1, day || 1); return d; };
   for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL ORDER BY abc(name)')) {
+    if (pmode(p) === 'other') continue;   /* 3.10: they receive the rent and pay the costs; your share shows as expected in Cash flow */
     const k = shareOf(p), c = p.currency || home(), care = k < 1 && p.rent_mode !== 'mine', mul = k < 1 && !care ? k : 1; let rentM = 0, costM = 0;
     if (p.rent_account && A[p.rent_account] && !p.main_home) {
       const nd = nextDue(p.rent_day), rp = q('SELECT * FROM rent_periods WHERE property_id=? AND start_date<=? AND (end_date IS NULL OR end_date>=?) ORDER BY start_date DESC', [p.id, nd, nd])[0];
@@ -8422,6 +8458,23 @@ function rentAuto() {
     const per = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date', [p.id]), k = shareOf(p), caretaker = k < 1 && p.rent_mode !== 'mine', link = 'property:' + p.id + ':rent';
     /* rent (the whole rent when you manage it for all the owners; your share otherwise) */
     const ra = !p.main_home ? acctOf(p.rent_account) : null;
+    /* 3.10: the other owner takes care of it: each month, on the day they pay you, YOUR SHARE of what is left (rent less costs) is
+       expected in your account; the rent and the costs themselves are theirs to receive and pay (you see them on the property) */
+    if (pmode(p) === 'other') {
+      if (!ra) continue; const st = propertyStats(p, { plan: true }), plink = 'property:' + p.id + ':payout', pd = p.payout_day || 31, from = p.rent_from.slice(0, 7), who = p.coowner || 'Other owner';
+      for (const yr of st.rows) yr.months.forEach((f, m) => {
+        const ym = `${yr.year}-${String(m + 1).padStart(2, '0')}`, d = dueIn(ym, pd); if (ym < from || d > T || f.future || !f.owned || d < p.rent_from) return;
+        const iid = 'coown:' + p.id + ':' + ym, v = inAcct(Math.abs(f.net) * k, p, ra); if (v == null) return;
+        const kind = f.net >= 0 ? 'in' : 'out', ex = q('SELECT * FROM transactions WHERE import_id=? OR import_id2=?', [iid, iid])[0];
+        const note = f.net >= 0 ? `Expected: your share (${+(k * 100).toFixed(2)}%) of what is left for ${p.name} in ${MONTHS[m]} (rent less costs), from ${who}` : `Expected: your part (${+(k * 100).toFixed(2)}%) of the costs for ${p.name} in ${MONTHS[m]} (more than the rent), to ${who}`;
+        const cat = propCat(kind === 'in' ? 'Your share from the other owner' : 'Your part of the costs', kind === 'in');
+        if (!ex) { if (v < 0.005) return;
+          if (q("SELECT 1 FROM transactions WHERE link=? AND substr(date,1,7)=? AND (nobal IS NULL OR nobal=0)", [plink, ym]).length) return;   /* already paid (from a bank file) */
+          run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,?,?,?,?,?,?,?,1,?)", [ra.id, d, kind, v, who, cat, note, plink, iid, Date.now() + 3]); made++; }
+        else if (ex.nobal && ex.amount > 0 && (Math.abs(ex.amount - v) >= 0.005 || ex.kind !== kind)) run('UPDATE transactions SET amount=?, kind=?, note=?, category_id=? WHERE id=?', [v, kind, note, cat, ex.id]);   /* until it is paid it follows the plan */
+      });
+      continue;
+    }
     if (ra) {
       let ym = p.rent_last && p.rent_last >= p.rent_from.slice(0, 7) ? nextYm(p.rent_last) : p.rent_from.slice(0, 7), last = p.rent_last;
       for (let g = 0; g < 240 && ym <= T.slice(0, 7); g++, ym = nextYm(ym)) {
@@ -8518,12 +8571,13 @@ function rentAutoForm(pid) {
   const aopt = (sel, none) => `<option value="">${none}</option>` + acs.map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)}</option>`).join('');
   openSheet(`<h2>🔁 Added by itself: ${esc(p.name)}</h2><p class="sub" style="margin-top:0">On the day each one is due, it is added to Cash flow as <b>expected</b>: counted for the property right away, but not in the account's balance until it really happens. Your bank file confirms it (one transaction, not two), or you tap it: paid / not paid. Anything left unconfirmed after a week shows in 🔔 To check.</p>
     <h3 class="ieh">Rent</h3>
-    <label class="f"><span>Paid into</span><select name="acct">${aopt(p.rent_account, 'Not added by itself')}</select></label>
+    <label class="f"><span>${pmode(p) === 'other' ? 'Your share paid into' : 'Paid into'}</span><select name="acct">${aopt(p.rent_account, 'Not added by itself')}</select></label>
     <div class="f2">${field('day', 'Due on day', p.rent_day || 1, 'inputmode="numeric"')}${field('from', 'Starting from', p.rent_from || first, 'type="date"')}</div>
     ${k < 1 ? `<div class="card note" style="margin:6px 0"><b>You own ${shareLbl(p)}.</b> How does the rent reach you?
-      <label class="freqo nbo"><input type="radio" name="mode" value="all"${p.rent_mode !== 'mine' ? ' checked' : ''}><span><b>I manage it for both of us</b> (recommended): all the rent comes to me, I pay all the costs, and I pay the other owner their share (${+((1 - k) * 100).toFixed(2)}%) of what is left<small style="display:block">Each month, after the rent and the costs, their share is added as expected: you confirm it paid. When the costs are more than the rent, their part of the costs is added as money they owe you (you can forgive a small one).</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="mode" value="all"${pmode(p) === 'me' ? ' checked' : ''}><span><b>I manage it for both of us</b> (recommended): all the rent comes to me, I pay all the costs, and I pay the other owner their share (${+((1 - k) * 100).toFixed(2)}%) of what is left<small style="display:block">Each month, after the rent and the costs, their share is added as expected: you confirm it paid. When the costs are more than the rent, their part of the costs is added as money they owe you (you can forgive a small one).</small></span></label>
       <label class="freqo nbo"><input type="radio" name="mode" value="mine"${p.rent_mode === 'mine' ? ' checked' : ''}><span><b>Each of us gets and pays our own share</b><small style="display:block">The expected rent and costs are your share only.</small></span></label>
-      <div class="f2">${field('coowner', 'Other owner (name, as it shows on the bank statement)', p.coowner || '', 'autocomplete="off"')}${field('pday', 'Pay their share on day', p.payout_day || 31, 'inputmode="numeric"')}</div><p class="hint" style="margin:0">31 = the last day of each month.</p></div>` : ''}
+      <label class="freqo nbo"><input type="radio" name="mode" value="other"${p.rent_mode === 'other' ? ' checked' : ''}><span><b>The other owner takes care of it</b><small style="display:block">They get the rent, pay all the costs, and pay you your share (${+(k * 100).toFixed(2)}%) of what is left. You still see the rent and the costs on the property; each payment from them is counted as your share of the rent less your share of the costs. Choose below the account it is paid into.</small></span></label>
+      <div class="f2">${field('coowner', 'Other owner (name, as it shows on the bank statement)', p.coowner || '', 'autocomplete="off"')}${field('pday', 'Their share paid (or yours paid to you) on day', p.payout_day || 31, 'inputmode="numeric"')}</div><p class="hint" style="margin:0">31 = the last day of each month.</p></div>` : ''}
     <h3 class="ieh">Costs</h3>
     ${items.length ? items.map(it => { const meta = PITEMS[it.kind] || PITEMS.other_cost;
       return `<div class="card" style="margin:0 0 8px;padding:10px"><b>${esc(it.note || meta[0])}</b> <span class="sub">${money(it.amount, p.currency || home())} ${FREQ[it.freq]}${k < 1 && p.rent_mode === 'mine' ? ` · your share ${money(it.amount * k, p.currency || home())}` : ''}</span>
