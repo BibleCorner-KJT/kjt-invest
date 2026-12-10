@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.6",
+  "version": "3.7",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "b474048257709eead7efe7432d2c145dc78a5bbd7cb95f46e713f65aff4d9eb2",
-  "notes": "Reports count actual money only, each amount once, on its own day (audit fixes). Expected amounts listed apart. Check my reports lists anything that could make a report wrong."
+  "sha256": "64de17085b25129978057de6d4a04ca0dd6164e6aa27fbab7a62af895519e895",
+  "notes": "Twelve new reports (Cash flow \u203a Reports \u203a More reports): net worth over time, savings rate, spending, property performance, fixed and flexible costs, runway, debts, tax time, budget, giving, investment returns, year in review."
  },
  "linux": {
-  "version": "3.6",
+  "version": "3.7",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Reports count actual money only, each amount once, on its own day (audit fixes). Expected amounts listed apart. Check my reports lists anything that could make a report wrong.",
+  "notes": "Twelve new reports (Cash flow \u203a Reports \u203a More reports): net worth over time, savings rate, spending, property performance, fixed and flexible costs, runway, debts, tax time, budget, giving, investment returns, year in review.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "49b202ef1efc8a46f43591dc683dbfa91c549ece53a97c7bc6ee55e0a762036c"
+   "sha256": "7ca346d7f88667ee3766412381a60c3652766cc3c1b687e0085d7a01bc94c7ec"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "c0a8f36753a45eb411cbbd0d9ae5183022659d175f2da1b7590487479cbe28ee"
+   "sha256": "cdd3cf8087e00127e7bd44db4dc073563d7c9191f69bf9bb98abb93a92d309ad"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "f178bd6716dba5b01fdab286b13d7905a90a2deefe5ab0c74687870c217c5f47"
+   "sha256": "bc2284e0f6eb0e940228d0bc453a529dee9a8493441f17a145d21eaae52c12ee"
   }
  }
 }
