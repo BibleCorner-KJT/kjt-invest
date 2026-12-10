@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.3",
+  "version": "3.4",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "902efe1900edd32f631a38781cc0ca74428a6147b4687946f5df21d052c9225b",
-  "notes": "Merge two accounts that are really one (Edit account \u203a Merge into another\u2026): the same bank line is kept once and transfers between them disappear. Any account can be deleted. MMEX asset accounts in plain words. Settings menu goes back up."
+  "sha256": "70f138b92813ab59edd2beb79ec467c3cc0cdb40dcde7ef70142a6f3d01adb6e",
+  "notes": "One import button for MMEX, GnuCash, KMyMoney, HomeBank and YNAB. One bank charge that pays several entries is found and asked about. Undo says what it will change. Arrange the Prices page. Overdue count in Coming up. Vacant badge. Choose colours. Clearer days in Cash flow."
  },
  "linux": {
-  "version": "3.3",
+  "version": "3.4",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Merge two accounts that are really one (Edit account \u203a Merge into another\u2026): the same bank line is kept once and transfers between them disappear. Any account can be deleted. MMEX asset accounts in plain words. Settings menu goes back up.",
+  "notes": "One import button for MMEX, GnuCash, KMyMoney, HomeBank and YNAB. One bank charge that pays several entries is found and asked about. Undo says what it will change. Arrange the Prices page. Overdue count in Coming up. Vacant badge. Choose colours. Clearer days in Cash flow.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "85f0c16602abef975138b672a3759ceaf2748db465ff8042726f4ce023a8696c"
+   "sha256": "08ae6775a7c97f547cb988fbf4bdad2f7e8ea5a786bfd8b653d5a5445d395f2d"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "4253b27b788d614b2cc8a052f7fd0801e5ae5338d89f6d02ca16086c26889068"
+   "sha256": "446b50852da182605f5500ce8e8fc9ff5bd81662e6e5678f24b3073f4aaff881"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "1de4d3d3a095d5fc5274962c3e7ede88c85c010a67e9a32f7f028ce52c9b3f66"
+   "sha256": "2a2050f60bd5257d83782f8dbdc78c8b67b861737f5a61f95c346df2979e7866"
   }
  }
 }
