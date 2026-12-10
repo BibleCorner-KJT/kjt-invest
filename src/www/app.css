@@ -1272,3 +1272,25 @@ header#top h1 .rbadge { flex: none; margin-left: 0; }
 .warnbox { border-left: 4px solid var(--down); }
 .chk { border-bottom: 1px solid var(--line); padding: 8px 0; }
 .chk .sub { margin: 4px 0; }
+/* 3.7: reports */
+.rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.rtile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; font: inherit; }
+.rtile:hover, .rtile:focus-visible { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 7%, var(--card)); }
+.rtile .ri { font-size: 1.35rem; line-height: 1; margin-bottom: 2px; }
+.rtile b { font-size: .95rem; } .rtile .sub { font-size: .78rem; line-height: 1.25; }
+.rep .ie3 { margin: 6px 0 10px; }
+.rbars { width: 100%; height: 150px; display: block; margin: 6px 0 10px; }
+.rbars .rb0 { stroke: var(--line); stroke-width: 1; }
+.rbars .rb1 { fill: var(--up); } .rbars .rb2 { fill: var(--down); } .rbars .rb1.neg { fill: var(--down); }
+.rbars .rbl { font-size: 11px; fill: var(--muted); text-anchor: middle; }
+.rtab { overflow-x: auto; } .rtab table { border-collapse: collapse; width: 100%; font-size: .85rem; } .rtab th, .rtab td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; } .rtab .n { text-align: right; }
+.fxrow { cursor: pointer; } .fxrow input { margin-right: 6px; vertical-align: -2px; }
+.bud { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.budrow { display: grid; grid-template-columns: 1fr 6.5em 6.5em; grid-template-areas: "n i s" "b b b"; gap: 2px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.budrow .bn { grid-area: n; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.budrow .budin, .budin { grid-area: i; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: var(--ink); font: inherit; text-align: right; }
+.budrow .bs { grid-area: s; text-align: right; font-weight: 700; }
+.budrow .bbar { grid-area: b; position: relative; height: 8px; border-radius: 99px; background: var(--soft); overflow: hidden; }
+.budrow .bbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--up); border-radius: 99px; }
+.budrow .bbar i.warn { background: #f2a516; } .budrow .bbar i.over { background: var(--down); }
+.budrow .bpace { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); opacity: .45; }

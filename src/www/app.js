@@ -1,9 +1,9 @@
-/* KJT Finance 3.6 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.7 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.6';
+const APP_VERSION = '3.7';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2958,6 +2958,7 @@ view().addEventListener('click', e => {
     case 'tx-out': outMenu(txOutSpec); break;
     case 'rep-out': outMenu(() => reportSpec(el.dataset.d1, el.dataset.d2)); break;
     case 'rep-check': reportsCheckSheet(); break;
+    case 'rep-open': openReport(el.dataset.r); break;
     case 'rent-auto': rentAutoForm(+d.id); break;
     case 'rent-got': rentGot(+d.id, true); break;
     case 'rent-none': rentGot(+d.id, false); break;
@@ -4484,6 +4485,274 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-drill]'); if (!t || !APP_READY) return; e.preventDefault(); e.stopPropagation();
   drillSheet(spendBy(t.dataset.d1, t.dataset.d2), t.dataset.drill, t.dataset.dt || 'What it is made of');
 }, true);
+/* ---------------- 3.7: twelve reports ----------------
+   Each one is built from the same figures as the rest of the app (actual money from moneyEvents / ieModel, worth from
+   worthAt, investments from invStats, properties from propertyStats) and can be printed, saved as PDF or CSV, or copied. */
+const REPORTS = [
+  ['networth', '📈', 'Net worth over time', 'What you own less what you owe, month by month'],
+  ['savings', '🐖', 'Savings rate', 'The share of your income you keep'],
+  ['spending', '🧾', 'Where the money goes', 'Spending by category, against last year'],
+  ['property', '🏠', 'Property performance', 'Rent collected, costs, yield, gain'],
+  ['fixed', '📌', 'Fixed and flexible costs', 'Bills you must pay, and what you choose'],
+  ['runway', '🛟', 'Runway', 'How long your cash would last'],
+  ['debt', '💳', 'Debts and loans', 'What you owe, what you are owed'],
+  ['tax', '🧮', 'Tax time', 'Rent, deductible costs, interest, dividends, gains'],
+  ['budget', '🎯', 'Budget and actual', 'Your monthly amount per category'],
+  ['giving', '🙏', 'Giving', 'What you give, against your income'],
+  ['invest', '📊', 'Investment returns', 'Each holding: gain, dividends, a year'],
+  ['review', '🗓', 'Year in review', 'The year on one page'],
+];
+const ymOf = d => d.slice(0, 7), ymAdd = (ym, n) => { let [y, m] = ym.split('-').map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return `${y}-${String(m).padStart(2, '0')}`; };
+const ymEnd = ym => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
+const ymName = (ym, long) => new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', long ? { month: 'long', year: 'numeric' } : { month: 'short', year: '2-digit' });
+const pctTxt = v => v == null || !isFinite(v) ? '—' : (v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0) + '%';
+const lastMonths = n => { const cm = ymOf(today()), L = []; for (let i = n - 1; i >= 0; i--) L.push(ymAdd(cm, -i)); return L; };
+/* a small bar chart: [{ l, v, v2 }]; two bars when v2 is given (income / spending) */
+function rBars(list, o) {
+  o = o || {}; if (!list.length) return ''; const W = 640, Hh = o.h || 150, pad = 18, n = list.length, bw = (W - pad) / n;
+  const vals = list.flatMap(x => [x.v, x.v2 ?? 0]).filter(v => v != null), max = Math.max(1e-9, ...vals.map(Math.abs)), min = Math.min(0, ...vals);
+  const span = max - Math.min(0, min) || 1, y0 = Hh - 20 - (0 - Math.min(0, min)) / span * (Hh - 30), Y = v => Hh - 20 - (v - Math.min(0, min)) / span * (Hh - 30);
+  let s = `<svg class="rbars" viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" role="img" aria-label="${esc(o.label || 'chart')}"><line x1="0" x2="${W}" y1="${y0}" y2="${y0}" class="rb0"/>`;
+  list.forEach((x, i) => { const two = x.v2 != null, w = two ? bw * 0.36 : bw * 0.66, x0 = pad / 2 + i * bw + (bw - (two ? w * 2 + 2 : w)) / 2;
+    const bar = (v, xx, cls) => v == null ? '' : `<rect x="${xx.toFixed(1)}" y="${Math.min(Y(v), y0).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, Math.abs(Y(v) - y0)).toFixed(1)}" rx="2" class="${cls}${v < 0 ? ' neg' : ''}"><title>${esc(x.l)}: ${esc(o.fmt ? o.fmt(v) : String(v))}</title></rect>`;
+    s += bar(x.v, x0, o.c1 || 'rb1') + (two ? bar(x.v2, x0 + w + 2, o.c2 || 'rb2') : '');
+    if (n <= 13 || i % Math.ceil(n / 12) === 0) s += `<text x="${(pad / 2 + i * bw + bw / 2).toFixed(1)}" y="${Hh - 5}" class="rbl">${esc(x.l)}</text>`; });
+  return s + '</svg>';
+}
+const rRow = (l, v, cls, sub) => `<div class="arow ie"><span class="al">${l}${sub ? `<span class="sub"><br>${sub}</span>` : ''}</span><span class="av ${cls || ''}">${v}</span><span class="ap"></span></div>`;
+const rTable = (cols, rows, num) => `<div class="rtab"><table><thead><tr>${cols.map((c, i) => `<th${(num || []).includes(i) ? ' class="n"' : ''}>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr${r.tot ? ' class="tot"' : ''}>${r.map((c, i) => `<td${(num || []).includes(i) ? ' class="n"' : ''}>${c == null ? '' : esc(String(c))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+
+function reportData(key, o) {
+  o = o || {}; const H = home(), now = today(), cm = ymOf(now), M = v => v == null ? '—' : whole(v, H), T = v => v == null ? '' : moneyTxt(v, H);
+  const R = { title: '', sub: '', html: '', tables: [] };
+  const IE = ieModel(), mon = ym => IE[ym] || { costs: 0 }, inc = ym => ieInc(mon(ym)), out = ym => mon(ym).costs || 0;
+
+  if (key === 'networth') {
+    const items = worthModel(), first = items.map(i => i.from).filter(x => x > '1900').sort()[0] || now;
+    const n = Math.min(120, Math.max(2, (+cm.slice(0, 4) - +first.slice(0, 4)) * 12 + (+cm.slice(5, 7) - +first.slice(5, 7)) + 1)), L = lastMonths(Math.min(n, o.all ? 120 : 36));
+    const rows = L.map(ym => { const d = ym === cm ? now : ymEnd(ym), w = worthAt(d, items), tot = w.c + w.m + w.p + w.l + w.o + w.i; return { ym, w, tot }; });
+    const tnow = totals(); rows[rows.length - 1].tot = tnow.total; rows[rows.length - 1].transit = tnow.transit || 0;
+    const ch = (a, b) => a == null || b == null ? null : b - a, y12 = rows.length > 12 ? rows[rows.length - 13] : rows[0];
+    R.title = 'Net worth over time'; R.sub = `${ymName(L[0], 1)} – today · ${H}, your share`;
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Today</div><div class="v">${M(tnow.total)}</div></div><div class="stat"><div class="k">In 12 months</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total), H)}</div></div><div class="stat"><div class="k">A month, on average</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total) / Math.max(1, Math.min(12, rows.length - 1)), H)}</div></div></div>
+      ${rBars(rows.map(r => ({ l: ymName(r.ym), v: r.tot })), { label: 'Net worth', fmt: v => M(v) })}
+      <div class="alloc">${rRow('Cash and accounts (less cards and lines of credit)', M(tnow.cash))}${rRow('Property', M(tnow.re))}${rRow('Precious metals', M(tnow.metals))}${rRow('Investments', M(tnow.inv))}${rRow('Owed to you (loans you made)', M(tnow.loans))}${rRow('Other assets', M(tnow.other))}${tnow.transit ? rRow('In transit between your accounts', M(tnow.transit)) : ''}${rRow('<b>Net worth</b>', M(tnow.total))}</div>
+      ${tnow.missing ? '<p class="sub">⚠ Some values have no price or exchange rate yet: press ↻ when online.</p>' : ''}<p class="sub">Past months use the prices and exchange rates of each month's end where known; values entered for a later day are not counted before it.</p>`;
+    R.tables.push({ h: 'Month by month', cols: ['Month', 'Accounts', 'Property', 'Metals', 'Investments', 'Owed to you', 'Other', 'Net worth', 'Change'], num: [1, 2, 3, 4, 5, 6, 7, 8],
+      rows: rows.slice().reverse().map((r, i, A) => [ymName(r.ym, 1), T(r.w.c), T(r.w.p), T(r.w.m), T(r.w.i), T(r.w.l), T(r.w.o), T(r.tot), T(A[i + 1] ? r.tot - A[i + 1].tot : null)]) });
+  }
+
+  if (key === 'savings') {
+    const L = lastMonths(24), rows = L.map(ym => { const i = inc(ym), s = out(ym); return { ym, i, s, k: i - s, r: i > 0.5 ? (i - s) / i : null }; });
+    const last12 = rows.slice(-12), sum = (A, f) => A.reduce((x, y) => x + f(y), 0), I12 = sum(last12, r => r.i), S12 = sum(last12, r => r.s), rate = I12 > 0 ? (I12 - S12) / I12 : null;
+    const prev12 = rows.slice(0, 12), Ip = sum(prev12, r => r.i), Sp = sum(prev12, r => r.s), rateP = Ip > 0 ? (Ip - Sp) / Ip : null;
+    const withR = last12.filter(r => r.r != null), best = withR.slice().sort((a, b) => b.r - a.r)[0], worst = withR.slice().sort((a, b) => a.r - b.r)[0];
+    R.title = 'Savings rate'; R.sub = 'Last 24 months · actual money only';
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Last 12 months</div><div class="v ${signCls(rate)}">${pctTxt(rate)}</div></div><div class="stat"><div class="k">The 12 before</div><div class="v ${signCls(rateP)}">${pctTxt(rateP)}</div></div><div class="stat"><div class="k">Kept, 12 months</div><div class="v ${signCls(I12 - S12)}">${sgnW(I12 - S12, H)}</div></div></div>
+      ${rBars(last12.map(r => ({ l: ymName(r.ym), v: r.r == null ? 0 : Math.round(r.r * 100) })), { label: 'Savings rate %', fmt: v => v + '%' })}
+      <ul class="notes">${best ? `<li>Best month: <b>${ymName(best.ym, 1)}</b>, kept ${pctTxt(best.r)} (${sgnW(best.k, H)}).</li>` : ''}${worst && worst !== best ? `<li>Hardest month: <b>${ymName(worst.ym, 1)}</b>, ${pctTxt(worst.r)} (${sgnW(worst.k, H)}).</li>` : ''}
+      ${rate != null && rateP != null ? `<li>${rate >= rateP ? 'Up' : 'Down'} ${Math.abs(Math.round((rate - rateP) * 100))} points from the 12 months before.</li>` : ''}<li>On average you kept ${sgnW((I12 - S12) / 12, H)} a month.</li></ul>`;
+    R.tables.push({ h: 'Month by month', cols: ['Month', 'Income', 'Spending', 'Kept', 'Rate'], num: [1, 2, 3, 4], rows: rows.slice().reverse().map(r => [ymName(r.ym, 1), T(r.i), T(r.s), T(r.k), pctTxt(r.r)]) });
+  }
+
+  if (key === 'spending') {
+    const a1 = dstr(dnum(now) - 364), a0 = dstr(dnum(a1) - 365), b0 = dstr(dnum(a1) - 1), S = spendBy(a1, now), P = spendBy(a0, b0);
+    const keys = [...new Set([...Object.keys(S.out), ...Object.keys(P.out)])].map(k => ({ k, v: S.out[k] || 0, p: P.out[k] || 0 })).sort((x, y) => y.v - x.v);
+    const tot = S.total || 0, grow = keys.filter(x => x.p > 50 && x.v > x.p).sort((x, y) => (y.v / y.p) - (x.v / x.p)).slice(0, 3);
+    const byM = lastMonths(12).map(ym => ({ l: ymName(ym), v: out(ym) }));
+    R.title = 'Where the money goes'; R.sub = `${fmtDate(a1)} – ${fmtDate(now)}, against the 12 months before · ${H}`;
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Spending, 12 months</div><div class="v down">${M(tot)}</div></div><div class="stat"><div class="k">The 12 before</div><div class="v">${M(P.total)}</div></div><div class="stat"><div class="k">A month</div><div class="v">${M(tot / 12)}</div></div></div>
+      ${rBars(byM, { label: 'Spending by month', fmt: v => M(v), c1: 'rb2' })}
+      ${grow.length ? `<ul class="notes">${grow.map(x => `<li><b>${esc(x.k)}</b> grew the most: ${M(x.p)} → ${M(x.v)} (+${Math.round((x.v / x.p - 1) * 100)}%).</li>`).join('')}</ul>` : ''}
+      <div class="alloc">${keys.slice(0, 30).map(x => rRow(esc(x.k), M(x.v), 'down', `${pctTxt(tot ? x.v / tot : null)} of spending · ${M(x.v / 12)} a month${x.p ? ` · ${x.v >= x.p ? '+' : '−'}${Math.abs(Math.round((x.v / x.p - 1) * 100))}% from ${M(x.p)}` : ' · new'}`)).join('')}</div>`;
+    R.tables.push({ h: 'By category', cols: ['Category', 'Last 12 months', 'Share', 'A month', '12 months before', 'Change'], num: [1, 2, 3, 4, 5], rows: keys.map(x => [x.k, T(x.v), pctTxt(tot ? x.v / tot : null), T(x.v / 12), T(x.p), x.p ? pctTxt(x.v / x.p - 1) : 'new']) });
+  }
+
+  if (key === 'property') {
+    const a1 = ymAdd(cm, -11) + '-01', ev = moneyEvents(a1, now).ev, X = expectedEvents(a1, now, ev), rows = [];   /* the 12 calendar months ending this month */
+    let html = '';
+    for (const p of q('SELECT * FROM properties ORDER BY name')) {
+      const st = propertyStats(p), k = st.share, c = p.currency || H, cv = v => conv(v * k, c, H);
+      const got = ev.filter(e => e.rent === p.id).reduce((x, e) => x + e.v, 0), oth = ev.filter(e => e.prop === p.id && e.cls === 'inc').reduce((x, e) => x + e.v, 0);
+      const cost = ev.filter(e => e.prop === p.id && e.cls === 'spend').reduce((x, e) => x + e.v, 0), miss = X.miss.filter(e => e.rent === p.id).reduce((x, e) => x + e.v, 0);
+      let plan = 0, vac = 0; for (const yr of st.rows) for (const f of yr.months) { const ym = `${f.y}-${String(f.m + 1).padStart(2, '0')}`; if (ym < ymOf(a1) || ym > cm || !f.owned || f.future) continue; plan += cv(f.rentActual ? (f.rentPlan || 0) : f.rent) || 0; vac += (1 - (f.rented || 0)) * f.owned; }
+      const value = cv(st.value), invested = cv(st.invested), net = got + oth - cost, gain = value != null && invested != null ? value - (cv(p.purchase_price || 0) || 0) : null;
+      const coll = plan > 0.5 ? got / plan : null, gy = value ? plan / value : null, ny = value ? net / value : null, coc = invested ? net / invested : null;
+      const yrs = p.purchase_date ? Math.max(0.1, (dnum(now) - dnum(p.purchase_date)) / 365.25) : null, cagr = yrs && p.purchase_price > 0 && value ? Math.pow(value / (cv(p.purchase_price) || 1), 1 / yrs) - 1 : null;
+      html += `<h3 class="ieh">${esc(p.name)}${k < 1 ? ` <span class="sub">your ${Math.round(k * 100)}%</span>` : ''}</h3><div class="alloc">
+        ${p.main_home ? '' : rRow('Rent received', M(got), 'up', plan ? `of ${M(plan)} set on the property: <b>${pctTxt(coll)}</b> collected` : '')}${miss > 0.5 ? rRow('Rent not received', M(miss), 'down', 'months without rent arriving') : ''}
+        ${oth ? rRow('Other income', M(oth), 'up') : ''}${rRow('Costs paid', M(cost), 'down')}${rRow('<b>Net cash, 12 months</b>', sgnW(net, H), signCls(net))}
+        ${p.main_home ? '' : rRow('Months empty', (Math.round(vac * 10) / 10) + '', '', 'no rent period')}
+        ${rRow('Value today', M(value), '', 'your estimate, your share')}${gain != null ? rRow('Gain since you bought it', sgnW(gain, H), signCls(gain), cagr != null ? pctTxt(cagr) + ' a year' : '') : ''}
+        ${p.main_home ? '' : rRow('Yield', `${pctTxt(gy)} gross · ${pctTxt(ny)} net`, '', 'rent set ÷ value · net cash ÷ value')}${invested ? rRow('Cash-on-cash', pctTxt(coc), signCls(coc), 'net cash ÷ what you put in') : ''}</div>`;
+      rows.push([p.name, T(plan), T(got), pctTxt(coll), T(miss), T(oth), T(cost), T(net), Math.round(vac * 10) / 10, T(value), T(gain), pctTxt(gy), pctTxt(ny), pctTxt(coc)]);
+    }
+    R.title = 'Property performance'; R.sub = `${ymName(ymOf(a1), 1)} – ${ymName(cm, 1)} · ${H}, your share`; R.html = html || '<p class="sub">No properties yet.</p>';
+    R.tables.push({ h: 'Each property', cols: ['Property', 'Rent set', 'Rent received', 'Collected', 'Not received', 'Other income', 'Costs', 'Net cash', 'Months empty', 'Value', 'Gain', 'Gross yield', 'Net yield', 'Cash-on-cash'], num: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], rows });
+  }
+
+  if (key === 'fixed') {
+    const a1 = dstr(dnum(now) - 364), ev = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend'), F = fixedSet();
+    const isFixed = e => !!(e.t && e.t.recurring_id) || !!e.prop || F.has(e.group);
+    const fx = ev.filter(isFixed).reduce((x, e) => x + e.v, 0), fl = ev.filter(e => !isFixed(e)).reduce((x, e) => x + e.v, 0), I = lastMonths(12).reduce((x, ym) => x + inc(ym), 0);
+    const groups = {}; for (const e of ev) { const g = groups[e.group] = groups[e.group] || { v: 0, f: isFixed(e), rec: 0 }; g.v += e.v; if (e.t && e.t.recurring_id) g.rec++; }
+    const G = Object.entries(groups).sort((x, y) => y[1].v - x[1].v);
+    R.title = 'Fixed and flexible costs'; R.sub = `Last 12 months · ${H}`;
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Fixed, a month</div><div class="v down">${M(fx / 12)}</div></div><div class="stat"><div class="k">Flexible, a month</div><div class="v down">${M(fl / 12)}</div></div><div class="stat"><div class="k">Fixed ÷ income</div><div class="v">${pctTxt(I ? fx / I : null)}</div></div></div>
+      <div class="stack" style="margin:10px 0"><i class="cat-l" style="width:${(fx / ((fx + fl) || 1) * 100).toFixed(1)}%"></i><i class="cat-c" style="width:${(fl / ((fx + fl) || 1) * 100).toFixed(1)}%"></i></div>
+      <p class="sub">Fixed: scheduled entries, property costs, and the categories you tick. Tick or untick a category to move it.</p>
+      <div class="alloc">${G.map(([k, g]) => `<label class="arow ie fxrow"><span class="al"><input type="checkbox" data-fixed="${esc(k)}"${g.f ? ' checked' : ''}${g.rec && !F.has(k) ? ' disabled title="scheduled entries are fixed"' : ''}> ${esc(k)}</span><span class="av down">${M(g.v / 12)}</span><span class="ap">${g.f ? 'fixed' : ''}</span></label>`).join('')}</div>`;
+    R.tables.push({ h: 'A month (12-month average)', cols: ['Category', 'Fixed?', 'A month', '12 months'], num: [2, 3], rows: G.map(([k, g]) => [k, g.f ? 'fixed' : 'flexible', T(g.v / 12), T(g.v)]).concat([Object.assign(['Fixed', '', T(fx / 12), T(fx)], { tot: 1 }), Object.assign(['Flexible', '', T(fl / 12), T(fl)], { tot: 1 })]) });
+  }
+
+  if (key === 'runway') {
+    let cash = 0; const A = q("SELECT * FROM accounts WHERE (no_total IS NULL OR no_total=0) AND type IN ('chequing','savings','cash')");
+    const lines = []; for (const a of A) { const b = acctBalance(a.id); if (!b) continue; const v = conv(b.balance * shareOf(a), a.currency || H, H); if (v == null) continue; cash += v; lines.push([a.name, v]); }
+    const L6 = lastMonths(7).slice(0, 6), L12 = lastMonths(13).slice(0, 12), avg = L => L.reduce((x, ym) => x + out(ym), 0) / L.length, s6 = avg(L6), s12 = avg(L12);
+    const a1 = dstr(dnum(now) - 364), F = fixedSet(), fixedM = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend' && ((e.t && e.t.recurring_id) || e.prop || F.has(e.group))).reduce((x, e) => x + e.v, 0) / 12;
+    const mo = v => v > 0 ? cash / v : null, f1 = v => v == null ? '—' : v >= 120 ? '10+ years' : v >= 24 ? (v / 12).toFixed(1) + ' years' : v.toFixed(1) + ' months';
+    R.title = 'Runway'; R.sub = 'If your income stopped today';
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Cash you can use</div><div class="v">${M(cash)}</div></div><div class="stat"><div class="k">At your usual spending</div><div class="v">${f1(mo(s6))}</div></div><div class="stat"><div class="k">Fixed costs only</div><div class="v">${f1(mo(fixedM))}</div></div></div>
+      <div class="alloc">${rRow('Spending a month, last 6 months', M(s6), 'down', f1(mo(s6)))}${rRow('Spending a month, last 12 months', M(s12), 'down', f1(mo(s12)))}${rRow('Fixed costs a month', M(fixedM), 'down', f1(mo(fixedM)))}</div>
+      <p class="sub">Cash: chequing, savings and cash accounts (your share); cards, lines of credit, investments and property are left out. Three to six months is a common safety cushion.</p>
+      <div class="alloc">${lines.sort((x, y) => y[1] - x[1]).map(([n, v]) => rRow(esc(n), M(v))).join('')}</div>`;
+    R.tables.push({ h: 'Runway', cols: ['', 'Amount', 'Lasts'], num: [1], rows: [['Cash you can use', T(cash), ''], ['Spending a month (6 months)', T(s6), f1(mo(s6))], ['Spending a month (12 months)', T(s12), f1(mo(s12))], ['Fixed costs a month', T(fixedM), f1(mo(fixedM))]] });
+  }
+
+  if (key === 'debt') {
+    const y0 = now.slice(0, 4) + '-01-01', rows = [], C = cats(); let owe = 0, html = '';
+    for (const a of q("SELECT * FROM accounts WHERE (status IS NULL OR status<>'closed')")) { const b = acctBalance(a.id); if (!b || b.balance >= -0.005) continue;
+      const c = a.currency || H, bal = -b.balance * shareOf(a), v = conv(bal, c, H); if (v == null) continue; owe += v;
+      const pays = q("SELECT SUM(amount) s FROM transactions WHERE kind='transfer' AND to_account_id=? AND date>=?", [a.id, dstr(dnum(now) - 182)])[0].s || 0, perM = pays / 6;
+      const intr = q("SELECT t.amount, t.category_id FROM transactions t WHERE t.account_id=? AND t.kind='out' AND t.date>=?", [a.id, y0]).filter(t => /interest|intérêt|fee|frais|charge/i.test(C.label(t.category_id) || '') ).reduce((x, t) => x + t.amount, 0);
+      const util = a.credit_limit > 0 ? bal / a.credit_limit : null, payoff = perM > 1 ? bal / perM : null;
+      rows.push([a.name, ACCT_TYPES[a.type] || '', T(v), a.credit_limit ? T(conv(a.credit_limit, c, H)) : '', pctTxt(util), T(perM ? conv(perM, c, H) : null), payoff ? Math.ceil(payoff) + ' months' : '—', T(conv(intr, c, H))]);
+      html += rRow(esc(a.name), M(v), 'down', `${util != null ? pctTxt(util) + ' of the limit · ' : ''}${perM > 1 ? 'paying about ' + money(perM, c) + ' a month: paid off in about ' + Math.ceil(payoff) + ' months' : 'no payments in 6 months'}${intr ? ' · interest and fees this year ' + money(intr, c) : ''}`); }
+    const lt = loansTotal(), lrows = q('SELECT * FROM loans').map(l => { const s = loanStats(l); return [l.person, s.owed * shareOf(l), s, l]; }).filter(x => x[1] > 0.005 || x[2].interest > 0);
+    R.title = 'Debts and loans'; R.sub = `Today · ${H}, your share`;
+    R.html = `<div class="ie3"><div class="stat"><div class="k">You owe</div><div class="v down">${M(owe)}</div></div><div class="stat"><div class="k">Owed to you</div><div class="v up">${M(lt.total)}</div></div><div class="stat"><div class="k">Difference</div><div class="v ${signCls(lt.total - owe)}">${sgnW(lt.total - owe, H)}</div></div></div>
+      <h3 class="ieh">What you owe</h3><div class="alloc">${html || '<p class="sub">Nothing: no card, line of credit or account below zero.</p>'}</div>
+      <h3 class="ieh">Loans you made</h3><div class="alloc">${lrows.map(([n, v, s, l]) => rRow(esc(n), money(v, l.currency || H), s.overdue ? 'down' : 'up', `${s.interest ? 'interest received ' + money(s.interest * shareOf(l), l.currency || H) + ' · ' : ''}${l.due_date ? 'due ' + fmtDate(l.due_date) : 'no due date'}${s.overdue ? ' · late' : ''}`)).join('') || '<p class="sub">None open.</p>'}</div>
+      <p class="sub">Interest paid: spending in a category named interest, fees or charges in that account this year.</p>`;
+    R.tables.push({ h: 'What you owe', cols: ['Account', 'Kind', 'Owed', 'Limit', 'Used', 'Paid a month', 'Paid off in', 'Interest & fees this year'], num: [2, 3, 4, 5, 7], rows });
+    R.tables.push({ h: 'Loans you made', cols: ['Person', 'Owed to you', 'Currency', 'Interest received', 'Due'], num: [1, 3], rows: lrows.map(([n, v, s, l]) => [n, moneyTxt(v, l.currency || H), l.currency || H, moneyTxt(s.interest * shareOf(l), l.currency || H), l.due_date || '']) });
+  }
+
+  if (key === 'tax') {
+    const y = o.year || String(+now.slice(0, 4) - (now.slice(5, 7) < '05' ? 1 : 0)), a = y + '-01-01', b = y + '-12-31', S = moneyEvents(a, b).ev, C = cats();
+    const props = q('SELECT * FROM properties ORDER BY name'), pr = [];
+    for (const p of props) { const E = S.filter(e => e.rent === p.id || e.prop === p.id); if (!E.length) continue;
+      const rent = E.filter(e => e.rent).reduce((x, e) => x + e.v, 0), oth = E.filter(e => !e.rent && e.cls === 'inc').reduce((x, e) => x + e.v, 0), by = {};
+      for (const e of E.filter(e => e.cls === 'spend')) by[e.pkind ? PITEMS[e.pkind][0] : 'Other costs'] = (by[e.pkind ? PITEMS[e.pkind][0] : 'Other costs'] || 0) + e.v;
+      pr.push({ p, rent, oth, by, cost: Object.values(by).reduce((x, v) => x + v, 0) }); }
+    const pick = re => S.filter(e => e.cls === 'inc' && !e.rent && !e.prop && (re.test(e.group) || (e.t && re.test(C.label(e.t.category_id) || ''))));
+    const intE = pick(/interest|intérêt/i).filter(e => !e.inv), divE = S.filter(e => e.inv).concat(pick(/dividend/i).filter(e => !e.inv));
+    const gains = []; for (const iv of q("SELECT * FROM investments WHERE kind NOT IN ('gic','bond')")) { const pa = invPos(iv, (+y - 1) + '-12-31'), pb = invPos(iv, b); const g = pb.realized - pa.realized; if (Math.abs(g) > 0.005) gains.push([iv.name, conv(g, iv.currency || H, H)]); }
+    const sum = L => L.reduce((x, e) => x + e.v, 0), gTot = gains.reduce((x, g) => x + (g[1] || 0), 0);
+    const years = []; for (let k = 0; k < 6; k++) years.push(String(+now.slice(0, 4) - k));
+    R.title = 'Tax time ' + y; R.sub = `January 1 – December 31, ${y} · ${H}, your share · a summary to help, not tax advice`;
+    R.html = `<div class="segs">${years.map(x => `<button class="seg${x === y ? ' on' : ''}" data-ryear="${x}">${x}</button>`).join('')}</div>
+      ${pr.map(x => `<h3 class="ieh">${esc(x.p.name)}</h3><div class="alloc">${rRow('Rent received', M(x.rent), 'up')}${x.oth ? rRow('Other income', M(x.oth), 'up') : ''}${Object.entries(x.by).map(([k, v]) => rRow(esc(k), M(v), 'down')).join('')}${rRow('<b>Net</b>', sgnW(x.rent + x.oth - x.cost, H), signCls(x.rent + x.oth - x.cost))}</div>`).join('') || ''}
+      <h3 class="ieh">Investment income</h3><div class="alloc">${rRow('Interest', M(sum(intE)), 'up', 'interest categories, GIC interest, loans you made')}${rRow('Dividends', M(sum(divE)), 'up')}${gains.map(([n, g]) => rRow('Gain or loss sold: ' + esc(n), sgnW(g, H), signCls(g))).join('')}${gains.length ? rRow('<b>Capital gains (realized)</b>', sgnW(gTot, H), signCls(gTot)) : ''}</div>
+      <p class="sub">From the money that actually came in and went out in ${y}. Property costs are what you linked to each property; check with your tax preparer what is deductible where you live.</p>`;
+    const T1 = []; for (const x of pr) { T1.push([x.p.name, 'Rent received', T(x.rent)]); if (x.oth) T1.push([x.p.name, 'Other income', T(x.oth)]); for (const [k, v] of Object.entries(x.by)) T1.push([x.p.name, k, T(-v)]); T1.push(Object.assign([x.p.name, 'Net', T(x.rent + x.oth - x.cost)], { tot: 1 })); }
+    if (T1.length) R.tables.push({ h: 'Properties ' + y, cols: ['Property', 'Line', 'Amount'], num: [2], rows: T1 });
+    R.tables.push({ h: 'Investment income ' + y, cols: ['Line', 'Amount'], num: [1], rows: [['Interest', T(sum(intE))], ['Dividends', T(sum(divE))]].concat(gains.map(([n, g]) => ['Realized gain: ' + n, T(g)])) });
+    R.tables.push({ h: 'Interest and dividends, one by one', cols: ['Day', 'From', 'Amount'], num: [2], rows: intE.concat(divE).sort((x, z) => x.date < z.date ? -1 : 1).map(e => [e.date, e.t ? (e.t.payee || C.label(e.t.category_id) || '') : e.label, T(e.v)]) });
+  }
+
+  if (key === 'budget') {
+    const B = budgets(), ym = o.month || cm, a = ym + '-01', b = ym === cm ? now : ymEnd(ym), S = spendBy(a, b), C = cats();
+    const tops = C.rows.filter(c => !c.parent_id && c.kind !== 'in' && c.kind !== 'save'), frac = ym === cm ? (+now.slice(8, 10)) / (+ymEnd(ym).slice(8, 10)) : 1;
+    const rows = tops.map(c => ({ c, b: +B[c.id] || 0, s: S.out[c.name] || 0 })).filter(x => x.b || x.s > 0.5).sort((x, y) => (y.b ? y.s / y.b : 0) - (x.b ? x.s / x.b : 0) || y.s - x.s);
+    const tb = rows.reduce((x, r) => x + r.b, 0), ts = rows.filter(r => r.b).reduce((x, r) => x + r.s, 0), over = rows.filter(r => r.b && r.s > r.b);
+    R.title = 'Budget and actual'; R.sub = `${ymName(ym, 1)} · ${H}, your share`;
+    R.html = `<div class="segs">${[ymAdd(cm, -2), ymAdd(cm, -1), cm].map(x => `<button class="seg${x === ym ? ' on' : ''}" data-rmonth="${x}">${ymName(x, 1)}</button>`).join('')}</div>
+      <div class="ie3"><div class="stat"><div class="k">Budget</div><div class="v">${M(tb)}</div></div><div class="stat"><div class="k">Spent (budgeted)</div><div class="v down">${M(ts)}</div></div><div class="stat"><div class="k">Left</div><div class="v ${signCls(tb - ts)}">${sgnW(tb - ts, H)}</div></div></div>
+      ${over.length ? `<ul class="notes">${over.map(r => `<li class="down">Over budget: <b>${esc(r.c.name)}</b> by ${M(r.s - r.b)}.</li>`).join('')}</ul>` : ''}
+      <p class="sub">Type a monthly amount for a category to give it a budget (empty = none).${ym === cm ? ` ${Math.round(frac * 100)}% of the month has gone by.` : ''}</p>
+      <div class="bud">${rows.concat(tops.filter(c => !rows.some(r => r.c.id === c.id)).map(c => ({ c, b: 0, s: 0 }))).map(r => { const p = r.b ? r.s / r.b : null;
+        return `<div class="budrow"><span class="bn">${catIco(r.c.id)}${esc(r.c.name)}</span><input class="budin" inputmode="decimal" data-budget="${r.c.id}" value="${r.b ? fmtNum(r.b, 2) : ''}" placeholder="—" aria-label="Budget for ${esc(r.c.name)}"><span class="bs ${p != null && p > 1 ? 'down' : ''}">${M(r.s)}</span>
+          <span class="bbar">${r.b ? `<i style="width:${Math.min(100, p * 100).toFixed(1)}%" class="${p > 1 ? 'over' : p > frac + 0.1 ? 'warn' : ''}"></i>${ym === cm ? `<b class="bpace" style="left:${(frac * 100).toFixed(1)}%"></b>` : ''}` : ''}</span></div>`; }).join('')}</div>`;
+    R.tables.push({ h: 'Budget ' + ymName(ym, 1), cols: ['Category', 'Budget', 'Spent', 'Left', 'Used'], num: [1, 2, 3, 4], rows: rows.map(r => [r.c.name, r.b ? T(r.b) : '', T(r.s), r.b ? T(r.b - r.s) : '', r.b ? pctTxt(r.s / r.b) : '']) });
+  }
+
+  if (key === 'giving') {
+    const y = +now.slice(0, 4), yrs = [y - 4, y - 3, y - 2, y - 1, y].map(yy => { const a = yy + '-01-01', b = yy === y ? now : yy + '-12-31', g = givingData(a, b), i = spendBy(a, b).totalIn; return { yy, g, i, r: i > 0 ? g.total / i : null }; });
+    const cur = yrs[4], months = lastMonths(12).map(ym => ({ l: ymName(ym), v: givingData(ym + '-01', ymEnd(ym)).total }));
+    R.title = 'Giving'; R.sub = `${y - 4} – ${y} · ${H}`;
+    R.html = givingCats().size ? `<div class="ie3"><div class="stat"><div class="k">${y} so far</div><div class="v">${M(cur.g.total)}</div></div><div class="stat"><div class="k">Of your income</div><div class="v">${pctTxt(cur.r)}</div></div><div class="stat"><div class="k">${y - 1}</div><div class="v">${M(yrs[3].g.total)}</div></div></div>
+      ${rBars(months, { label: 'Giving by month', fmt: v => M(v) })}
+      <div class="alloc">${yrs.slice().reverse().map(x => rRow(String(x.yy), M(x.g.total), '', `${pctTxt(x.r)} of income (${M(x.i)})`)).join('')}</div>
+      <h3 class="ieh">${y}: to whom</h3><div class="alloc">${Object.entries(cur.g.by).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, v]) => rRow(esc(k), M(v))).join('') || '<p class="sub">Nothing yet this year.</p>'}</div>
+      <p class="sub">Giving: transactions in your giving categories (Stewards › Giving). Income: actual money in, as in Reports.</p>` : '<p class="sub">Choose your giving categories under Stewards › Giving to see this report.</p>';
+    R.tables.push({ h: 'By year', cols: ['Year', 'Given', 'Income', 'Share'], num: [1, 2, 3], rows: yrs.slice().reverse().map(x => [x.yy, T(x.g.total), T(x.i), pctTxt(x.r)]) });
+    R.tables.push({ h: y + ': to whom', cols: ['To', 'Amount'], num: [1], rows: Object.entries(cur.g.by).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, T(v)]) });
+  }
+
+  if (key === 'invest') {
+    const L = [], bench = getSetting('bench_symbol', '');
+    for (const iv of q('SELECT * FROM investments')) { const s = invStats(iv), c = s.c || iv.currency || H; if (s.qty <= 0 && !s.realized && !s.div) continue;
+      const first = (q('SELECT MIN(date) d FROM inv_trades WHERE inv_id=?', [iv.id])[0] || {}).d || iv.start_date; const yrs = first ? Math.max(0.1, (dnum(now) - dnum(first)) / 365.25) : null;
+      const valH = s.valueH, costH = conv(s.cost || 0, c, H), divH = conv(s.div || 0, c, H), realH = conv(s.realized || 0, c, H), tot = valH == null ? null : valH + (divH || 0) + (realH || 0) - (costH || 0);
+      const paidIn = conv(invPos(iv).bought || s.cost || 0, c, H) || costH, ann = tot != null && paidIn > 0 && yrs ? Math.pow(Math.max(0.0001, 1 + tot / paidIn), 1 / yrs) - 1 : null;
+      L.push({ iv, s, valH, costH, divH, realH, tot, ann, first }); }
+    const V = L.reduce((x, r) => x + (r.valH || 0), 0), Ct = L.reduce((x, r) => x + (r.costH || 0), 0), Tt = L.reduce((x, r) => x + (r.tot || 0), 0), Dv = L.reduce((x, r) => x + (r.divH || 0), 0);
+    let bTxt = ''; if (bench) { const sr = series('S:' + bench), y1 = dstr(dnum(now) - 365), p0 = lastOnOrBefore(sr, y1), p1 = lastOnOrBefore(sr, now); if (p0 && p1) bTxt = `${esc(bench)} over the last 12 months: <b class="${signCls(p1 / p0 - 1)}">${pctTxt(p1 / p0 - 1)}</b> (price only).`; else bTxt = `No price history for ${esc(bench)} yet: press ↻ when online.`; }
+    R.title = 'Investment returns'; R.sub = `Today · ${H}`;
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Value</div><div class="v">${M(V)}</div></div><div class="stat"><div class="k">Total return</div><div class="v ${signCls(Tt)}">${sgnW(Tt, H)}</div></div><div class="stat"><div class="k">Dividends & interest</div><div class="v up">${M(Dv)}</div></div></div>
+      <div class="alloc">${L.sort((a, b) => (b.valH || 0) - (a.valH || 0)).map(r => rRow(esc(r.iv.name) + (r.iv.symbol ? ` <span class="sub">${esc(r.iv.symbol)}</span>` : ''), r.tot == null ? '—' : sgnW(r.tot, H), signCls(r.tot), `value ${M(r.valH)} · ${pctTxt(V ? (r.valH || 0) / V : null)} of the portfolio · paid ${M(r.costH)}${r.divH ? ' · dividends ' + M(r.divH) : ''}${r.realH ? ' · sold ' + sgnW(r.realH, H) : ''}${r.ann != null ? ' · <b>' + pctTxt(r.ann) + ' a year</b> since ' + fmtDate(r.first) : ''}`)).join('') || '<p class="sub">No investments yet.</p>'}</div>
+      <p class="sub">Compare with an index: <input class="budin" style="width:8em" data-bench value="${esc(bench)}" placeholder="e.g. XIC.TO"> ${bTxt}</p>
+      <p class="sub">Total return = value + dividends + gains on what you sold − what you paid. "A year" spreads it over the time since your first purchase.</p>`;
+    R.tables.push({ h: 'Each holding', cols: ['Holding', 'Value', 'Share', 'Paid', 'Dividends', 'Realized', 'Total return', 'A year', 'Since'], num: [1, 2, 3, 4, 5, 6, 7], rows: L.map(r => [r.iv.name, T(r.valH), pctTxt(V ? (r.valH || 0) / V : null), T(r.costH), T(r.divH), T(r.realH), T(r.tot), pctTxt(r.ann), r.first || '']).concat([Object.assign(['Total', T(V), '100%', T(Ct), T(Dv), '', T(Tt), '', ''], { tot: 1 })]) });
+  }
+
+  if (key === 'review') {
+    const y = o.year || String(+now.slice(0, 4) - (now.slice(5, 7) < '12' ? 1 : 0)), a = y + '-01-01', b = y + '-12-31' > now ? now : y + '-12-31', S = spendBy(a, b), P = spendBy((+y - 1) + '-01-01', (+y - 1) + '-12-31');
+    const items = worthModel(), w0 = worthAt((+y - 1) + '-12-31', items), w1 = b === now ? null : worthAt(b, items), W = w => w ? w.c + w.m + w.p + w.l + w.o + w.i : null;
+    const nw0 = W(w0), nw1 = w1 ? W(w1) : totals().total, g = givingData(a, b), topC = Object.entries(S.out).sort((x, z) => z[1] - x[1]).slice(0, 5), topP = Object.entries(S.payees).sort((x, z) => z[1] - x[1]).slice(0, 5);
+    const ch = Object.keys({ ...S.out, ...P.out }).map(k => [k, (S.out[k] || 0) - (P.out[k] || 0)]).sort((x, z) => Math.abs(z[1]) - Math.abs(x[1])).slice(0, 3);
+    const nTx = q("SELECT COUNT(*) n FROM transactions WHERE date>=? AND date<=?", [a, b])[0].n, kept = S.totalIn > 0 ? (S.totalIn - S.total) / S.totalIn : null;
+    const years = []; for (let k = 0; k < 5; k++) years.push(String(+now.slice(0, 4) - k));
+    R.title = 'Year in review ' + y; R.sub = `${fmtDate(a)} – ${fmtDate(b)} · ${H}, your share`;
+    R.html = `<div class="segs">${years.map(x => `<button class="seg${x === y ? ' on' : ''}" data-ryear="${x}">${x}</button>`).join('')}</div>
+      <div class="ie3"><div class="stat"><div class="k">Income</div><div class="v up">${M(S.totalIn)}</div></div><div class="stat"><div class="k">Spending</div><div class="v down">${M(S.total)}</div></div><div class="stat"><div class="k">Kept</div><div class="v ${signCls(kept)}">${pctTxt(kept)}</div></div></div>
+      <div class="alloc">${rRow('Net worth', `${M(nw0)} → ${M(nw1)}`, signCls(nw1 - nw0), `${sgnW(nw1 - nw0, H)} in the year${b === now ? ' (to today)' : ''}`)}
+        ${rRow('Income against ' + (+y - 1), M(S.totalIn), '', P.totalIn ? (S.totalIn >= P.totalIn ? '+' : '−') + pctTxt(Math.abs(S.totalIn / P.totalIn - 1)) : '')}${rRow('Spending against ' + (+y - 1), M(S.total), '', P.total ? (S.total >= P.total ? '+' : '−') + pctTxt(Math.abs(S.total / P.total - 1)) : '')}
+        ${g.total ? rRow('Given', M(g.total), '', pctTxt(S.totalIn ? g.total / S.totalIn : null) + ' of income') : ''}${rRow('Transactions', String(nTx))}</div>
+      <h3 class="ieh">Most spent on</h3><div class="alloc">${topC.map(([k, v]) => rRow(esc(k), M(v), 'down', pctTxt(S.total ? v / S.total : null))).join('')}</div>
+      <h3 class="ieh">Paid to most</h3><div class="alloc">${topP.map(([k, v]) => rRow(esc(k), M(v), 'down')).join('')}</div>
+      ${ch.length && P.total ? `<h3 class="ieh">Biggest changes from ${+y - 1}</h3><div class="alloc">${ch.map(([k, d]) => rRow(esc(k), sgnW(d, H), d > 0 ? 'down' : 'up')).join('')}</div>` : ''}`;
+    R.tables.push({ h: 'The year', cols: ['', y, String(+y - 1)], num: [1, 2], rows: [['Income', T(S.totalIn), T(P.totalIn)], ['Spending', T(S.total), T(P.total)], ['Kept', T(S.totalIn - S.total), T(P.totalIn - P.total)], ['Net worth at the start', T(nw0), ''], ['Net worth at the end', T(nw1), ''], ['Given', T(g.total), ''], ['Transactions', nTx, '']] });
+    R.tables.push({ h: 'Most spent on', cols: ['Category', 'Amount'], num: [1], rows: topC.map(([k, v]) => [k, T(v)]) });
+    R.tables.push({ h: 'Paid to most', cols: ['Paid to', 'Amount'], num: [1], rows: topP.map(([k, v]) => [k, T(v)]) });
+  }
+  return R;
+}
+function fixedSet() { let L = null; try { L = JSON.parse(getSetting('fixed_cats', 'null')); } catch (e) {}
+  if (!Array.isArray(L)) L = cats().rows.filter(c => !c.parent_id && /bill|insur|mortgage|rent\b|loyer|phone|internet|utilit|hydro|tax|loan|subscri|condo|daycare|tuition/i.test(c.name)).map(c => c.name);
+  return new Set(L); }
+function budgets() { try { return JSON.parse(getSetting('budgets', '{}')) || {}; } catch (e) { return {}; } }
+function openReport(key, o) {
+  o = o || {}; const R = reportData(key, o), meta = REPORTS.find(x => x[0] === key);
+  openSheet(`<h2>${meta[1]} ${esc(R.title)}</h2><p class="sub" style="margin-top:-4px">${esc(R.sub)}</p><div class="rep">${R.html}</div>
+    <div class="btns"><button class="btn" data-f="out">🖨 Print, PDF, spreadsheet or copy</button><button class="btn light" data-f="x">Close</button></div>`, box => {
+    box.onclick = e => { const f = e.target.closest('[data-f]'), yb = e.target.closest('[data-ryear]'), mb = e.target.closest('[data-rmonth]');
+      if (yb) return openReport(key, Object.assign({}, o, { year: yb.dataset.ryear })); if (mb) return openReport(key, Object.assign({}, o, { month: mb.dataset.rmonth }));
+      if (!f) return; if (f.dataset.f === 'x') return closeSheet();
+      if (f.dataset.f === 'out') { const spec = { title: R.title, sub: R.sub, name: 'kjt-finance-' + key, tables: R.tables.map(t => ({ h: t.h, cols: t.cols, num: t.num, rows: t.rows.map(r => r.map(c => c == null ? '' : String(c))) })) }; closeSheet(); outMenu(() => spec); } };
+    box.onchange = e => { const fx = e.target.closest('[data-fixed]'), bu = e.target.closest('[data-budget]'), be = e.target.closest('[data-bench]');
+      if (fx) { const S = fixedSet(); if (fx.checked) S.add(fx.dataset.fixed); else S.delete(fx.dataset.fixed); setSetting('fixed_cats', JSON.stringify([...S])); save('auto'); return openReport(key, o); }
+      if (bu) { const B = budgets(), v = num(bu.value); if (v == null || v === 0) delete B[bu.dataset.budget]; else if (isNaN(v) || v < 0) return toast('Type an amount, like 400'); else B[bu.dataset.budget] = v; setSetting('budgets', JSON.stringify(B)); save('auto'); return openReport(key, o); }
+      if (be) { setSetting('bench_symbol', be.value.trim().toUpperCase()); save('auto'); return openReport(key, o); } }; });
+}
+function reportsGrid() {
+  return `<h2 class="sect">More reports</h2><div class="card"><div class="rgrid">${REPORTS.map(([k, ic, t, d]) => `<button class="rtile" data-act="rep-open" data-r="${k}"><span class="ri">${ic}</span><b>${esc(t)}</b><span class="sub">${esc(d)}</span></button>`).join('')}</div></div>`;
+}
+/* over budget this month: one line under Reports' notes */
+function budgetNote() { const B = budgets(); if (!Object.keys(B).length) return ''; const cm = ymOf(today()), S = spendBy(cm + '-01', today()), C = cats();
+  const over = Object.entries(B).map(([id, b]) => { const c = C.byId[id]; return c ? [c.name, b, S.out[c.name] || 0] : null; }).filter(x => x && x[2] > x[1]);
+  return over.length ? `<span class="down">Over budget this month: ${over.map(([n, b, s]) => `<b>${esc(n)}</b> (${whole(s - b, home())} over)`).join(', ')}.</span>` : ''; }
 /* 3.6: Check my reports: everything that could make a report wrong, listed for you to decide. Nothing is changed by itself. */
 function reportsCheck() {
   const H = home(), now = today(), y1 = dstr(dnum(now) - 365), out = [];
@@ -4542,6 +4811,7 @@ function reportsHtml() {
   const unsorted = q("SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND date>=? AND date<=?", [a, b])[0].n;
   if (unsorted) notes.push(`<b>${unsorted}</b> transaction${unsorted > 1 ? 's have' : ' has'} no category yet: tap one under Transactions to choose; the others from the same payee follow, and future imports remember it.`);
   if (cur.big.length) { const [v, t] = cur.big[0]; notes.push(`Largest expense: ${whole(v, H)}${t.payee ? ' to ' + esc(t.payee) : ''} on ${fmtDate(t.date)}.`); }
+  { const bn = budgetNote(); if (bn) notes.push(bn); }
   const due = reminders(30).filter(r => r.kind === 'out');
   if (due.length) { let s = 0; for (const r of due) s += r.amount; notes.push(`Coming in the next 30 days: <b>${due.length}</b> bill${due.length > 1 ? 's' : ''}, about ${whole(s, H)}.`); }
   for (const l of q('SELECT * FROM loans WHERE closed=0 AND due_date<?', [today()])) { const s = loanStats(l); if (s.owed > 0.005) notes.push(`<span class="down">${esc(l.person)} is late repaying ${money(s.owed, l.currency || H)} (due ${fmtDate(l.due_date)}).</span>`); }
@@ -4567,6 +4837,7 @@ function reportsHtml() {
   if (cur.missing.length) h += `<div class="card warnbox"><p style="margin:0"><b>⚠ Totals not known:</b> ${cur.missing.length} amount${cur.missing.length > 1 ? 's have' : ' has'} no exchange rate for ${cur.missing.length > 1 ? 'their days' : 'its day'} (${cur.missing.slice(0, 4).map(x => esc(moneyTxt(x.amt, x.c) + ' ' + x.c + ' on ' + x.day)).join(', ')}${cur.missing.length > 4 ? '…' : ''}). Press ↻ when online to load exchange rates.${cur.known ? ` Without them: income ${whole(cur.known.totalIn, H)}, spending ${whole(cur.known.total, H)}.` : ''}</p></div>`;
   const pay = Object.entries(cur.payees).sort((x, y) => y[1] - x[1]).slice(0, 6);
   if (pay.length) h += `<h2 class="sect">Paid to most</h2><div class="card"><div class="alloc">${pay.map(([k, v]) => `<div class="arow ie tap"${D('PAY:' + k, k)}><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div></div>`;
+  h += reportsGrid();
   h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
   h += `<p class="sub" style="padding:0 6px">Your transactions, plus your properties' rent, income and costs (your share) and estimated interest: the same figures as Overview. Savings and transfers between your accounts are left out.</p>`;
   return h;
