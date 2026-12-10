@@ -1267,3 +1267,5 @@ header#top h1 .rbadge { font-size: .68rem; vertical-align: 2px; }
 header#top h1:has(.tt) { display: flex; align-items: center; gap: 6px; min-width: 0; }
 header#top h1 .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 header#top h1 .rbadge { flex: none; margin-left: 0; }
+.note-box { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--brand) 10%, var(--card)); font-size: .9rem; }
+.note-box .btn { margin-top: 6px; }
