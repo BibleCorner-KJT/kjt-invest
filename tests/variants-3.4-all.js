@@ -68,7 +68,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   // one import button
   state.tab = 'more'; state.propertyId = null; render(); await W(200);
   const ib = [...view().querySelectorAll('[data-act="app-import"]')];
-  ok('One import button, naming every program', ib.length === 1 && /MMEX, GnuCash, KMyMoney, HomeBank or YNAB/.test(ib[0].textContent) && !view().querySelector('[data-act="mmex-import"]'));
+  ok('One import button, naming every program', ib.length === 1 && /MMEX, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget or Grisbi/.test(ib[0].textContent) && !view().querySelector('[data-act="mmex-import"]'));
   const a0 = view().querySelector('.srcrow a'); ok('About › Sources: links are not white on white', a0 && getComputedStyle(a0).color !== 'rgb(255, 255, 255)', a0 && getComputedStyle(a0).color);
   const sn = view().querySelector('.subnav button') || null;
   state.tab = 'money'; render(); await W(100); const sb = view().querySelector('.subnav button');
