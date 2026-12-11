@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.10",
+  "version": "3.11",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "db510b323f08969527d6f5b81f1824081d0de727651f70a48210334aa98e4aa4",
-  "notes": "New: the other owner can take care of a shared property. They get the rent and pay the costs; you see both, and each payment from them counts as your share of the rent less your share of the costs."
+  "sha256": "7d297d5b96c7fc26451342dd131dea9b018aebaec26929b3421343ab0e90b202",
+  "notes": "New: loans you owe (mortgage, car loan), each payment split into interest and principal. A late payment from the other owner can be set to the month it is for. Dividend links are saved and can be changed by hand. Import from Actual Budget and Grisbi."
  },
  "linux": {
-  "version": "3.10",
+  "version": "3.11",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "New: the other owner can take care of a shared property. They get the rent and pay the costs; you see both, and each payment from them counts as your share of the rent less your share of the costs.",
+  "notes": "New: loans you owe (mortgage, car loan), each payment split into interest and principal. A late payment from the other owner can be set to the month it is for. Dividend links are saved and can be changed by hand. Import from Actual Budget and Grisbi.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "e0f11ccd0beb9a147a35b4a94abc7920061fd8794e233c9f929f15539abe6b34"
+   "sha256": "f31d2b77768a6c88a945372c9a99dc3a4fead252a694bccdbf594364e87c883f"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "c450a1b3d882ebf07f1d7c21e189f5003069790034de74cc7ab73d5d45a6d33d"
+   "sha256": "ac35f3aa1377272afc85a377c01a54b446624508db1aa86eb2924cfdd59341ee"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "c9119508123d9775ee9be3d29599d9b5e9e3add95c426f69d2a12b15b61fc4fc"
+   "sha256": "2c4f5211e749f75c28e6d40b169a3963db356cda4a1b56b11d7f331feaf50c63"
   }
  }
 }
