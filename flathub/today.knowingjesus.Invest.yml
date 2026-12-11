@@ -33,4 +33,4 @@ modules:
     sources:
       - type: git
         url: https://github.com/BibleCorner-KJT/kjt-invest.git
-        commit: 98b1452d2bc4ba71facff107fc3be6a004b0474f   # 1.61
+        commit: 54efcd4bc9d155292accdbbba2ec21980f50697e   # 3.11
