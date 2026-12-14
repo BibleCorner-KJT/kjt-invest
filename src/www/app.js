@@ -1,9 +1,9 @@
-/* KJT Finance 3.11 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.12 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.11';
+const APP_VERSION = '3.12';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -219,6 +219,9 @@ function prepareDb() { BALC = {};
   if (!q('PRAGMA table_info(loans)').some(r => r.name === 'dir')) run('ALTER TABLE loans ADD COLUMN dir TEXT');
   /* 3.11: dividend ↔ deposit decisions, kept for good and on every device: 'link' = this dividend IS this deposit; 'no' = it is not */
   run('CREATE TABLE IF NOT EXISTS div_links (id INTEGER PRIMARY KEY, div_uid TEXT NOT NULL, tx_uid TEXT NOT NULL, how TEXT NOT NULL, created INTEGER)');
+  /* 3.12: a currency exchange's fee: part of the transfer that is spending; fee_side 'from' = in the currency given, on top of the amount
+     exchanged (it is inside `amount`); 'to' = in the currency received, taken from it (to_amount is what you got in hand) */
+  if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'fee')) { run('ALTER TABLE transactions ADD COLUMN fee REAL'); run('ALTER TABLE transactions ADD COLUMN fee_side TEXT'); }
   if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'for_month')) run('ALTER TABLE transactions ADD COLUMN for_month TEXT');   /* 3.11: the month a payment from the other owner is for, when paid late or early */
   if (!q('PRAGMA table_info(loans)').some(r => r.name === 'payment')) run('ALTER TABLE loans ADD COLUMN payment REAL');
   if (!q('PRAGMA table_info(loan_payments)').some(r => r.name === 'tx_uid')) run('ALTER TABLE loan_payments ADD COLUMN tx_uid TEXT');
@@ -2140,7 +2143,7 @@ function renderAccounts() {
   if (seenOff) { const off = body; body = offBody; offBody = off; }   /* body = the open ones; offBody = hidden and closed */
   h += as.length ? (body || '<div class="card empty">Every account is hidden or closed.</div>') : `<div class="card empty">No accounts yet. Add your chequing and savings accounts, credit cards, and cash on hand.</div>`;
   if (offBody) h += `<h2 class="sect" data-fdef="1" data-ftot="${esc(whole(offSum, H))}">Hidden and closed <span class="sub">${(groups._off || []).length} · still counted if they hold money</span></h2>` + offBody;
-  h += `<button class="btn wide" data-act="add-account">+ Add account</button><button class="btn wide light" data-act="colours">🎨 Colours of accounts and kinds of account</button>`;
+  h += `<button class="btn wide" data-act="add-account">+ Add account</button><button class="btn wide light" data-act="colours">🎨 Colours of accounts and kinds of account</button>`;   /* 3.12: at the bottom, outside any folded section */
   if (as.length) h += `<button class="btn wide light" data-act="recon" data-id="">Reconcile with the bank</button>`;
   view().innerHTML = h;
 }
@@ -3009,6 +3012,7 @@ view().addEventListener('click', e => {
     case 'rent-none': rentGot(+d.id, false); break;
     case 'rent-forgive': rentGot(+d.id, 'forgive'); break;
     case 'edit-tx': txForm(+d.id); break;
+    case 'badtx': badTxSheet(); break;
     case 'xmatch': expMatchSheet(); break;
     case 'cutfix': cutFixSheet(); break;
     case 'fxok': ask('Mark every estimated amount received (between currencies) as right, as they are now?', 'They are right').then(y => { if (!y) return; run("UPDATE transactions SET to_est=NULL WHERE to_est IN (1,2)"); save(); render(); }); break;
@@ -3394,6 +3398,55 @@ function divLinksSheet() {
       else for (const tu of (b.dataset.t || '').split(',').filter(Boolean)) divLink(du, tu, k === 'keep' ? 'link' : 'no');
       save(); render(); divLinksSheet(); toast(k === 'no' ? 'Unlinked: both count on their own' : 'Linked: counted once'); }; });
 }
+/* 3.12: transactions the database would refuse today (from an older import or version): each with what it is and what is wrong */
+function badTxs() {
+  const H = home(), A = Object.fromEntries(q('SELECT id, name, currency FROM accounts').map(a => [a.id, a])), C = cats();
+  return q("SELECT * FROM transactions WHERE kind NOT IN ('in','out','transfer') OR kind IS NULL OR amount IS NULL OR amount<0 OR account_id IS NULL OR account_id NOT IN (SELECT id FROM accounts) OR (kind='transfer' AND (to_account_id IS NULL OR to_account_id=account_id OR to_account_id NOT IN (SELECT id FROM accounts))) ORDER BY date DESC, id DESC").map(t => {
+    const a = A[t.account_id], why = [], fix = [];
+    if (!['in', 'out', 'transfer'].includes(t.kind)) { why.push(`its type is "${t.kind || 'empty'}" (it must be money in, money out or a transfer)`); fix.push('kind'); }
+    if (t.amount == null) { why.push('it has no amount'); fix.push('amount'); } else if (t.amount < 0) { why.push(`its amount is below zero (${fmtNum(t.amount)})`); fix.push('flip'); }
+    if (!a) { why.push(t.account_id == null ? 'it is in no account' : `its account (number ${t.account_id}) was deleted`); fix.push('acct'); }
+    if (t.kind === 'transfer') { if (t.to_account_id == null) { why.push('it is a transfer to no account'); fix.push('to', 'plain'); }
+      else if (t.to_account_id === t.account_id) { why.push('it is a transfer from an account to the same account'); fix.push('to', 'plain'); }
+      else if (!A[t.to_account_id]) { why.push(`it is a transfer to an account (number ${t.to_account_id}) that was deleted`); fix.push('to', 'plain'); } }
+    const src = /^mmex:/.test(t.import_id || '') ? 'imported from Money Manager Ex' : /^(gnc|gnucash):/.test(t.import_id || '') ? 'imported from GnuCash' : t.import_id ? 'imported from a file' : 'entered by hand';
+    const what = [t.payee, t.note, t.category_id ? C.label(t.category_id) : null].filter(Boolean).join(' · ') || 'no description';
+    const kindTxt = { in: 'money in', out: 'money out', transfer: 'transfer' }[t.kind] || 'unknown type';
+    return { t, why, fix, src, what, kindTxt, acctName: a ? a.name : null, toName: A[t.to_account_id] ? A[t.to_account_id].name : null,
+      amt: t.amount == null ? 'no amount' : money(Math.abs(t.amount), (a || {}).currency || H) + (t.amount < 0 ? ' (minus)' : '') };
+  });
+}
+function badTxSheet() {
+  const B = badTxs(); if (!B.length) { closeSheet(); toast('Nothing left to put right'); return render(); }
+  const accts = q('SELECT * FROM accounts ORDER BY abc(name)'), aopt = (sel, skip) => accts.filter(a => a.id !== skip).map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)} (${esc(a.currency || home())})</option>`).join('');
+  const row = b => { const t = b.t, F = b.fix;
+    return `<div class="chk" data-bt="${t.id}"><div class="chkt"><b>${t.date ? fmtDate(t.date) : 'No date'}</b> · ${esc(b.kindTxt)} · <b>${esc(b.amt)}</b></div>
+      <p class="sub" style="margin:2px 0">${esc(b.what)}<br>Account: ${b.acctName ? esc(b.acctName) : '<b class="down">none</b>'}${t.kind === 'transfer' ? ' → ' + (b.toName ? esc(b.toName) : '<b class="down">none</b>') : ''} · ${esc(b.src)}</p>
+      <p class="sub warn-t" style="margin:2px 0">What is wrong: ${esc(b.why.join('; '))}.</p>
+      ${F.includes('acct') ? `<div class="f2"><select data-bsel="acct"><option value="">Put it in the account…</option>${aopt(null)}</select><button class="btn small" data-bf="acct">Put it there</button></div>` : ''}
+      ${F.includes('to') ? `<div class="f2"><select data-bsel="to"><option value="">Transfer it to…</option>${aopt(null, t.account_id)}</select><button class="btn small" data-bf="to">Transfer there</button></div>` : ''}
+      ${F.includes('kind') || F.includes('plain') ? `<div class="btns"><button class="btn light small" data-bf="out">It is money out (spending)</button><button class="btn light small" data-bf="in">It is money in (income)</button></div>` : ''}
+      ${F.includes('flip') ? `<div class="btns"><button class="btn light small" data-bf="flip">${t.kind === 'transfer' ? 'Turn it around: from ' + esc(b.toName || '?') + ' to ' + esc(b.acctName || '?') + ', ' + esc(b.amt.replace(' (minus)', '')) : t.kind === 'in' ? 'Make it money out of ' + fmtNum(Math.abs(t.amount)) : 'Make it money in of ' + fmtNum(Math.abs(t.amount))}</button></div>` : ''}
+      ${F.includes('amount') ? `<div class="f2"><input data-bsel="amount" inputmode="decimal" placeholder="amount"><button class="btn small" data-bf="amount">Set the amount</button></div>` : ''}
+      <div class="btns">${b.acctName && !F.includes('kind') && !F.includes('amount') ? `<button class="btn light small" data-bf="open">Open</button>` : ''}<button class="btn danger small" data-bf="del">Delete it</button></div></div>`; };
+  openSheet(`<h2>Transactions that cannot be right</h2><p class="sub">These came from an older import or version of the app. They are kept exactly as they are, and your balances do not change, until you put each one right or delete it.</p>
+    ${B.map(row).join('')}<div class="btns"><button class="btn light" data-f="x">Close</button></div>`, box => {
+    box.onclick = e => { if (e.target.dataset.f === 'x') return closeSheet(); const bt = e.target.closest('[data-bf]'); if (!bt) return;
+      const card = bt.closest('[data-bt]'), id = +card.dataset.bt, t = q('SELECT * FROM transactions WHERE id=?', [id])[0], f = bt.dataset.bf, v = n => (card.querySelector(`[data-bsel="${n}"]`) || {}).value;
+      if (!t) return badTxSheet();
+      const done = msg => { BALC = {}; save(); render(); badTxSheet(); toast(msg); };
+      try {
+        if (f === 'open') { closeSheet(); return txForm(id); }
+        if (f === 'del') return ask(`Delete this transaction (${t.date ? fmtDate(t.date) : 'no date'}, ${t.amount == null ? 'no amount' : fmtNum(t.amount)})?`, 'Delete').then(y => { if (!y) return; run('DELETE FROM transactions WHERE id=?', [id]); done('Deleted'); });
+        if (f === 'acct') { if (!v('acct')) return bad('Choose the account first.'); run('UPDATE transactions SET account_id=? WHERE id=?', [+v('acct'), id]); return done('Put in its account'); }
+        if (f === 'to') { if (!v('to')) return bad('Choose the account first.'); run("UPDATE transactions SET kind='transfer', to_account_id=? WHERE id=?", [+v('to'), id]); return done('Now a transfer'); }
+        if (f === 'out' || f === 'in') { run('UPDATE transactions SET kind=?, to_account_id=NULL, to_amount=NULL, to_est=NULL, to_date=NULL, transit=NULL WHERE id=?', [f, id]); return done(f === 'out' ? 'Now money out' : 'Now money in'); }
+        if (f === 'flip') { if (t.kind === 'transfer') run('UPDATE transactions SET amount=?, account_id=?, to_account_id=? WHERE id=?', [Math.abs(t.amount), t.to_account_id, t.account_id, id]);
+          else run('UPDATE transactions SET amount=?, kind=? WHERE id=?', [Math.abs(t.amount), t.kind === 'in' ? 'out' : 'in', id]); return done('Turned around'); }
+        if (f === 'amount') { const n = num(v('amount') || ''); if (!(n > 0)) return bad('Enter an amount above zero.'); run('UPDATE transactions SET amount=? WHERE id=?', [n, id]); return done('Amount set'); }
+      } catch (err) { bad('This change would still leave it wrong: ' + (b => b.why.join('; '))(badTxs().find(b => b.t.id === id) || { why: [String(err.message || err)] }) + '. Fix that too, or delete it.'); }
+    }; });
+}
 function moneyEvents(a, b) {
   const H = home(), now = today(), b2 = b < now ? b : now, C = cats(), ev = [], missing = [], IM = invMatch();
   const A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x])), P = Object.fromEntries(q('SELECT * FROM properties').map(x => [x.id, x]));
@@ -3453,6 +3506,10 @@ function moneyEvents(a, b) {
     if (IM.gone.has(d.id)) continue; const v = fx(d.amount, d.currency || H, d.date, 'Dividend · ' + d.name); if (v == null) continue;
     ev.push({ date: d.date, ym: d.date.slice(0, 7), cash: true, inflow: true, cls: 'inc', group: 'Dividends (kept on investments)', inv: true, div: true, v, label: 'Dividend · ' + d.name + ' (recorded on the investment)' }); }
   /* loans you made: interest and principal received outside your accounts (your share); a write-off is a loss, not money out */
+  /* 3.12: the fee on a currency exchange is spending; the rest of the exchange is your money moving, not spending */
+  for (const t of q("SELECT * FROM transactions WHERE kind='transfer' AND fee>0 AND date>=? AND date<=? AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p')", [a, b2])) {
+    const fa = A[t.account_id] || {}, ta = A[t.to_account_id] || {}, onTo = t.fee_side === 'to', ac = onTo ? ta : fa, v = fx(t.fee * shareOf(ac), ac.currency || H, t.date, 'Exchange fee', t); if (v == null) continue;
+    ev.push({ t, date: t.date, ym: t.date.slice(0, 7), cash: true, inflow: false, cls: 'spend', group: 'Currency exchange fees', v, label: 'Exchange fee' + (t.payee ? ' · ' + t.payee : '') }); }
   for (const p of q('SELECT p.*, l.currency, l.person, l.share_pct, l.owners, l.written_off, l.dir FROM loan_payments p JOIN loans l ON l.id=p.loan_id WHERE p.account_id IS NULL AND p.tx_uid IS NULL AND p.date>=? AND p.date<=?', [a, b2])) {
     if (owes(p)) { const k = shareOf(p);   /* 3.11: a payment on a loan you owe, made outside your accounts: money out all the same */
       if (p.interest > 0) { const v = fx(p.interest * k, p.currency || H, p.date, 'Interest · ' + p.person); if (v != null) ev.push({ date: p.date, ym: p.date.slice(0, 7), cash: true, inflow: false, cls: 'spend', group: 'Interest on loans you owe', v, label: 'Interest to ' + p.person + ' (outside your accounts)' }); }
@@ -4328,7 +4385,13 @@ function txForm(id, copyOf, preset) {
       <label class="freqo nbo"><input type="radio" name="nobal" value="1"${!id || t.nobal ? ' checked' : ''}><span><b>Only add the detail</b> · the balance stays as it is<small>It is already counted in the balance (you are filling in the history)</small></span></label>
       <label class="freqo nbo"><input type="radio" name="nobal" value="0"${id && !t.nobal ? ' checked' : ''}><span><b>Change the balance too</b><small>This money is not in the balance yet</small></span></label></div>
     <div class="f2"><label class="f"><span id="acct-l">Account</span><select name="account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-    <label class="f" id="to-wrap"><span>To account</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label><label class="f" id="toamt-wrap"><span>Received (in the other account's currency)</span><input name="to_amount" inputmode="decimal" autocomplete="off" value="${t.to_amount != null ? fmtNum(t.to_amount) : ''}" placeholder="as on your statement"></label>${t.to_est ? '<label class="switch" style="grid-column:1/-1"><span>This amount is an estimate: tick when it is the real amount from your statement</span><input type="checkbox" name="to_confirm"></label>' : ''}</div>
+    <label class="f" id="to-wrap"><span>To account</span><select name="to_account_id">${accts.map(a => `<option value="${a.id}"${a.id === t.to_account_id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="new">+ New cash account in another currency…</option></select></label>
+    <div id="newcash-wrap" hidden style="grid-column:1/-1"><div class="f2"><label class="f"><span>Currency</span><select name="nc_cur">${curOptions('EUR')}</select></label><label class="f"><span>Name</span><input name="nc_name" autocomplete="off" placeholder="Cash EUR"></label></div>
+      <div class="btns"><button class="btn small" data-f="nc-make">Create this account</button><button class="btn light small" data-f="nc-cancel">Cancel</button></div></div><label class="f" id="toamt-wrap"><span>Received (in the other account's currency)</span><input name="to_amount" inputmode="decimal" autocomplete="off" value="${t.to_amount != null ? fmtNum(t.to_amount) : ''}" placeholder="as on your statement"></label>
+    <div id="fx-wrap" style="grid-column:1/-1"><div class="f2"><label class="f"><span data-r="xrl">Rate</span><input name="xrate" inputmode="decimal" autocomplete="off" placeholder="from the shop or bank"></label>
+      <label class="f"><span>Fee (optional)</span><input name="fee" inputmode="decimal" autocomplete="off" value="${t.fee > 0 ? fmtNum(t.fee) : ''}" placeholder="0"></label></div>
+      <label class="f"><span>The fee is</span><select name="fee_side"><option value="from"${t.fee_side !== 'to' ? ' selected' : ''} data-r="fsf">paid on top, in the currency you give</option><option value="to"${t.fee_side === 'to' ? ' selected' : ''} data-r="fst">taken from what you receive</option></select></label>
+      <p class="hint" data-r="xinfo" style="margin:0"></p></div>${t.to_est ? '<label class="switch" style="grid-column:1/-1"><span>This amount is an estimate: tick when it is the real amount from your statement</span><input type="checkbox" name="to_confirm"></label>' : ''}</div>
     <div id="cat-wrap"><label class="f"><span>Category</span><select name="category_id"></select></label>
     ${field('payee', 'Payee (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
@@ -4345,7 +4408,8 @@ function txForm(id, copyOf, preset) {
     const sync = () => { const k = (box.querySelector('[name=kind]:checked') || {}).value || 'out';
       box.querySelector('#to-wrap').style.display = k === 'transfer' ? '' : 'none';
       { const fa = box.querySelector('[name=account_id]'), ta = box.querySelector('[name=to_account_id]'), cu = id2 => ((accts.find(a => String(a.id) === String(id2)) || {}).currency || home());
-        const tw = box.querySelector('#toamt-wrap'); if (tw) tw.style.display = k === 'transfer' && fa && ta && cu(fa.value) !== cu(ta.value) ? '' : 'none'; }
+        const tw = box.querySelector('#toamt-wrap'); if (tw) tw.style.display = k === 'transfer' && fa && ta && cu(fa.value) !== cu(ta.value) ? '' : 'none';
+        const xw = box.querySelector('#fx-wrap'); if (xw) xw.style.display = tw ? tw.style.display : 'none'; if (typeof fxCalc === 'function') fxCalc(); }
       box.querySelector('#cat-wrap').style.display = k === 'transfer' ? 'none' : '';
       box.querySelector('#acct-l').textContent = k === 'transfer' ? 'From account' : 'Account';
       const cs = box.querySelector('[name=category_id]'), cur = +cs.value || t.category_id; cs.innerHTML = catOptions(k === 'in' ? 'in' : 'out', cur);
@@ -4357,6 +4421,42 @@ function txForm(id, copyOf, preset) {
       const after = ids.some(x => { const c = q('SELECT MAX(date) d FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0)', [x])[0].d; return !c || d.date > c; });
       const show = isExpRent(t) ? false : id ? !!t.nobal || (old && after && d.date !== t.date) : old && after;
       w.hidden = !show; if (show) { const n = dnum(today()) - dnum(d.date); w.querySelector('.nbq').innerHTML = `This is dated <b>${fmtDate(d.date)}</b>, ${n} days ago. Should it change today's balance?`; } };
+    /* 3.12: a currency exchange: given, rate and received are linked (type two, the third follows); a fee is spending; the shop's rate
+       is compared with the market rate, for information only */
+    let fxLast = t.to_amount > 0 ? 'recv' : 'rate';
+    { /* 3.12: going abroad: make the cash account in that currency right here */
+      const tsel = box.querySelector('[name=to_account_id]'), nw = box.querySelector('#newcash-wrap'), ncs = box.querySelector('[name=nc_cur]'), ncn = box.querySelector('[name=nc_name]');
+      let prevTo = tsel.value === 'new' ? '' : tsel.value; const nm = () => { if (!ncn.dataset.typed) ncn.value = 'Cash ' + ncs.value; };
+      tsel.addEventListener('change', () => { if (tsel.value === 'new') { nw.hidden = false; nm(); } else { nw.hidden = true; prevTo = tsel.value; } });
+      ncs.addEventListener('change', nm); ncn.addEventListener('input', () => { ncn.dataset.typed = '1'; });
+      nw.addEventListener('click', e => { const f = e.target.dataset.f; if (!f) return; e.stopPropagation();
+        if (f === 'nc-cancel') { nw.hidden = true; tsel.value = prevTo; return box.querySelector('[name=kind]:checked') && sync(); }
+        const name = ncn.value.trim() || 'Cash ' + ncs.value; if (q('SELECT 1 FROM accounts WHERE lower(name)=lower(?)', [name]).length) return bad('There is already an account named ' + name + '.');
+        run("INSERT INTO accounts(name,type,currency) VALUES(?,'cash',?)", [name, ncs.value]); const na = q('SELECT * FROM accounts WHERE id=last_insert_rowid()')[0];
+        accts.push(na); const o = document.createElement('option'); o.value = na.id; o.textContent = na.name; tsel.insertBefore(o, tsel.querySelector('option[value=new]')); tsel.value = String(na.id); prevTo = tsel.value;
+        for (const s2 of box.querySelectorAll('[name=account_id]')) { const o2 = document.createElement('option'); o2.value = na.id; o2.textContent = na.name; s2.appendChild(o2); }
+        nw.hidden = true; BALC = {}; save(); toast(name + ' created'); sync(); }); }
+    const fxEl = n => box.querySelector(`[name=${n}]`), fxCur = id2 => ((accts.find(a => String(a.id) === String(id2)) || {}).currency || home());
+    const fxNums = () => { const g = num(fxEl('amount').value), r = num(fxEl('xrate').value), rc = num(fxEl('to_amount').value), f = num(fxEl('fee').value) || 0, side = fxEl('fee_side').value;
+      return { g, r, rc, f: f > 0 ? f : 0, side, fc: fxCur(fxEl('account_id').value), tc: fxCur((fxEl('to_account_id') || {}).value) }; };
+    var fxCalc = function (from) {
+      const xw = box.querySelector('#fx-wrap'); if (!xw || xw.style.display === 'none') return; const X = fxNums(), dec = 6, show = (n, v) => { fxEl(n).value = v == null || !isFinite(v) ? '' : fmtNum(+v.toFixed(n === 'xrate' ? dec : 2)); };
+      box.querySelector('[data-r=xrl]').textContent = `Rate: 1 ${X.fc} = ? ${X.tc}`;
+      box.querySelector('[data-r=fsf]').textContent = `paid on top, in ${X.fc} (the currency you give)`; box.querySelector('[data-r=fst]').textContent = `taken from the ${X.tc} you receive`;
+      const fTo = X.side === 'to' ? X.f : 0;
+      if (from === 'rate' || from === 'amount' && fxLast === 'rate') { if (X.g > 0 && X.r > 0) show('to_amount', X.g * X.r - fTo); }
+      else if (from === 'recv' || from === 'amount' || from === 'fee') { if (X.g > 0 && X.rc > 0) show('xrate', (X.rc + fTo) / X.g); }
+      else if (!fxEl('xrate').value && X.g > 0 && X.rc > 0) show('xrate', (X.rc + fTo) / X.g);
+      const Y = fxNums(), info = [], day = fxEl('date').value || today(), m = convOn(1, Y.fc, Y.tc, day);
+      if (Y.r > 0) info.push(`1 ${Y.tc} = ${fmtNum(+(1 / Y.r).toFixed(6))} ${Y.fc}.`);
+      if (Y.r > 0 && m > 0) { const pct = (Y.r / m - 1) * 100, lost = Y.g > 0 ? Y.g - Y.g * Y.r / m : null;
+        info.push(`Market rate that day: 1 ${Y.fc} = ${fmtNum(+m.toFixed(6))} ${Y.tc}. ` + (Math.abs(pct) < 0.05 ? 'The same as the market.' : `The rate you got is ${fmtNum(+Math.abs(pct).toFixed(2))}% ${pct < 0 ? 'lower' : 'higher'}${lost != null ? ` (about ${money(Math.abs(lost), Y.fc)} ${pct < 0 ? 'less' : 'more'} than at the market rate)` : ''}: for information only.`)); }
+      if (Y.f > 0) info.push(`Fee ${money(Y.f, Y.side === 'to' ? Y.tc : Y.fc)}: counted as spending (Currency exchange fees).${Y.side === 'from' && Y.g > 0 ? ` ${money(Y.g + Y.f, Y.fc)} leaves ${esc((accts.find(a => String(a.id) === String(fxEl('account_id').value)) || {}).name || 'the account')}.` : ''}`);
+      box.querySelector('[data-r=xinfo]').innerHTML = info.join('<br>'); };
+    if (t.fee > 0 && t.fee_side !== 'to' && t.kind === 'transfer') fxEl('amount').value = fmtNum(+(t.amount - t.fee).toFixed(2));   /* the form shows the amount exchanged; the fee is beside it */
+    for (const [n, k] of [['xrate', 'rate'], ['to_amount', 'recv'], ['amount', 'amount'], ['fee', 'fee'], ['fee_side', 'fee']]) { const el = fxEl(n); if (!el) continue;
+      el.addEventListener('input', () => { if (k === 'rate' || k === 'recv') fxLast = k; fxCalc(k === 'fee' ? (fxLast === 'rate' ? 'rate' : 'fee') : k); }); el.addEventListener('change', () => fxCalc()); }
+    fxEl('date').addEventListener('change', () => fxCalc());
     box.querySelector('[name=date]').addEventListener('change', nobalAsk); box.querySelector('[name=date]').addEventListener('input', nobalAsk);
     /* 1.58: split between several properties */
     const lsel = box.querySelector('[name=link]'), sbox = box.querySelector('.splitbox'), srows = sbox.querySelector('.splrows');
@@ -4411,8 +4511,13 @@ function txForm(id, copyOf, preset) {
       if (vals[5]) { if (kind === 'transfer') { if (t.kind !== 'transfer' && t.payee) learnRule(t.payee, null, vals[7]); } else if (vals[4] && vals[4] !== t.category_id) learnRule(vals[5], vals[4], null); }
       /* 1.27: between two currencies, what arrived (when given) */
       const cuOf = x => ((accts.find(a => a.id === x) || {}).currency || home()), ta0 = num(d.to_amount);
+      if (kind === 'transfer' && d.to_account_id === 'new') return bad('Create the new account first (or choose an account).');
+      const isFx = kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7]), fee0 = isFx ? num(d.fee || '') : null;   /* 3.12 */
+      if (isFx && (Number.isNaN(fee0) || fee0 < 0)) return bad('Check the fee.');
+      const feeV = isFx && fee0 > 0 ? Math.round(fee0 * 100) / 100 : null, feeSide = feeV ? (d.fee_side === 'to' ? 'to' : 'from') : null;
+      if (feeV && feeSide === 'from') vals[3] = Math.round((vals[3] + feeV) * 100) / 100;   /* what leaves the account: the amount exchanged and the fee */
       /* 2.0: the amount received is always kept, so a rate change later never moves either balance */
-      let toAmount = null, toEst = null; if (kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7])) { if (ta0 > 0) { toAmount = ta0; if (t.to_est && t.to_amount > 0 && Math.abs(ta0 - t.to_amount) < 0.0005 && !box.querySelector('[name=to_confirm]')?.checked) toEst = 1; } else { const cv = conv(vals[3], cuOf(vals[0]), cuOf(vals[7]));
+      let toAmount = null, toEst = null; if (kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7])) { if (ta0 > 0) { toAmount = ta0; if (t.to_est && t.to_amount > 0 && Math.abs(ta0 - t.to_amount) < 0.0005 && !box.querySelector('[name=to_confirm]')?.checked) toEst = 1; } else { const cv = conv(vals[3] - (feeSide === 'from' ? feeV : 0), cuOf(vals[0]), cuOf(vals[7]));
         if (cv == null) return bad(`There is no ${cuOf(vals[0])} to ${cuOf(vals[7])} rate yet: enter what arrived in the other account (see your statement).`);
         if (!await ask(`What arrived in the other account is not entered. Save it with ${money(cv, cuOf(vals[7]))} (today's rate) as an ESTIMATE? An estimate is not counted: the other account shows — until a bank file or you give the real amount (To check reminds you).`, 'Save with the estimate')) return;
         toAmount = Math.round(cv * 100) / 100; toEst = 1; } }
@@ -4423,13 +4528,14 @@ function txForm(id, copyOf, preset) {
         for (const x of P) { const pd = (x.l.startsWith('property:') ? q('SELECT purchase_date d FROM properties WHERE id=?', [+x.l.split(':')[1]])[0] : null) || {}; if (pd.d && d.date < pd.d) return bad(`${linkLabel(x.l).split(' › ')[0]} was bought on ${fmtDate(pd.d)}, after this payment.`); }
         if (d.freq) return bad('A repeating payment cannot be split yet: save it without repeating, or link it to one place.');
         spl = JSON.stringify(P.map(x => ({ l: x.l, a: Math.round(x.a * 100) / 100 }))); }
-      if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, to_est=?, nobal=?, link_split=? WHERE id=?', [toAmount, toEst, nb0, spl, id]);
+      if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, to_est=?, nobal=?, link_split=?, fee=?, fee_side=? WHERE id=?', [toAmount, toEst, nb0, spl, feeV, feeSide, id]);
         const bo = box.querySelector('[name=bank_ok]'); if (bo) run('UPDATE transactions SET bank_ok=? WHERE id=?', [bo.checked ? (t.bank_ok || 1) : null, id]);  }
       else {
         let rid = null;
         if (d.freq) { run('INSERT INTO recurring(account_id,kind,amount,category_id,payee,note,to_account_id,link,freq,next_date,auto,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',
           [vals[0], kind, amt, vals[4], vals[5], vals[6], vals[7], vals[8], d.freq, nextDate(d.date, d.freq), +d.auto || 0]); rid = q('SELECT last_insert_rowid() id')[0].id; if (FREQ_MONTHS[d.freq]) run('UPDATE recurring SET day=? WHERE id=?', [+d.date.slice(8, 10), rid]); }
         run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,to_amount,to_est,nobal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([rid, Date.now(), toAmount, toEst, nb0])); try { setSetting('tx_acct_last', String(vals[0])); } catch (e) {} if (spl) run('UPDATE transactions SET link_split=? WHERE id=last_insert_rowid()', [spl]);
+        if (feeV) run('UPDATE transactions SET fee=?, fee_side=? WHERE id=(SELECT MAX(id) FROM transactions)', [feeV, feeSide]);
         state.txMonth = d.date.slice(0, 7);
       }
       { const tid = id || q('SELECT MAX(id) i FROM transactions')[0].i, fm = /:payout$/.test(d.link || '') && /^\d{4}-\d{2}$/.test(d.for_month || '') ? d.for_month : null;   /* 3.11: kept only when it differs from what the app would work out */
@@ -7211,7 +7317,7 @@ function enhanceView() {
     const title = (h.childNodes[0] && h.childNodes[0].textContent || h.textContent).trim(), key = page + ':' + title;
     const body = document.createElement('div'); body.className = 'foldbody';
     let n = h.nextSibling;
-    while (n && !(n.nodeType === 1 && n.matches('h2.sect'))) { const nx = n.nextSibling; body.appendChild(n); n = nx; }
+    while (n && !(n.nodeType === 1 && (n.matches('h2.sect') || n.matches('button.btn.wide')))) { const nx = n.nextSibling; body.appendChild(n); n = nx; }   /* 3.12: a page's own buttons (Add…) are never folded away */
     h.after(body);
     h.classList.add('foldh'); h.setAttribute('role', 'button'); h.tabIndex = 0;
     if (h.dataset.ftot) h.insertAdjacentHTML('beforeend', `<span class="ftot">${esc(h.dataset.ftot)}</span>`);
@@ -8654,8 +8760,10 @@ function checkItems() {
     if (fx.length) { const unk = fx.filter(t => !(t.to_amount > 0)).length;
       out.push({ key: 'fxleg:' + fx.length + ':' + unk, ico: '💱', title: `${fx.length} transfer${fx.length > 1 ? 's' : ''} between currencies: what really arrived?`, sub: `${unk ? `${unk} with no amount received (the balance there shows — until it is entered). ` : ''}${fx.filter(t => t.to_amount > 0 && t.to_est === 1).length ? `${fx.filter(t => t.to_amount > 0 && t.to_est === 1).length} only estimated from a rate (shows — until confirmed). ` : ''}${fx.filter(t => t.to_amount > 0 && t.to_est === 2).length ? `${fx.filter(t => t.to_amount > 0 && t.to_est === 2).length} from before 2.3 that may be an estimate (shows — until you confirm). ` : ''}Open each and type the amount from your statement; a bank file confirms it by itself.`,
         btns: fx.slice(0, 3).map(t => `<button class="btn light small" data-act="edit-tx" data-id="${t.id}">${fmtDate(t.date)} ${money(t.amount, (AC[t.account_id] || {}).currency || H)}</button>`).join('') + (fx.length - unk ? '<button class="btn light small" data-act="fxok">The estimates are right</button>' : '') }); } }
-  { const badT = q("SELECT COUNT(*) n FROM transactions WHERE kind NOT IN ('in','out','transfer') OR amount IS NULL OR amount<0 OR account_id NOT IN (SELECT id FROM accounts) OR (kind='transfer' AND (to_account_id IS NULL OR to_account_id=account_id OR to_account_id NOT IN (SELECT id FROM accounts)))")[0].n;
-    if (badT) out.push({ key: 'badtx:' + badT, ico: '⛔', title: `${badT} transaction${badT > 1 ? 's' : ''} that cannot be right`, sub: 'An account that no longer exists, a transfer to nowhere, or a minus amount (from an older import or version). They are kept as they are; open them under Cash flow and put them right, or delete them.', btns: '' }); }
+  { const B = badTxs(), badT = B.length;   /* 3.12: each one named, with what is wrong and how to put it right */
+    if (badT) out.push({ key: 'badtx:' + badT, ico: '⛔', title: `${badT} transaction${badT > 1 ? 's' : ''} that cannot be right`,
+      sub: B.slice(0, 3).map(b => `<b>${b.t.date ? fmtDate(b.t.date) : 'no date'}</b> · ${esc(b.what)} · ${esc(b.amt)}: ${esc(b.why.join('; '))}`).join('<br>') + (badT > 3 ? `<br>…and ${badT - 3} more.` : '') + '<br>Your balances do not change until you put them right.',
+      btns: '<button class="btn small" data-act="badtx">See and put right</button>' }); }
   { const OK = new Set(cutOk()), cuts = q('SELECT b.*, a.name an FROM account_balances b JOIN accounts a ON a.id=b.account_id WHERE b.cut IS NOT NULL').filter(c => !OK.has(c.id));
     if (cuts.length) out.push({ key: 'cut:' + cuts.length, ico: '🕘', title: `${cuts.length} older balance${cuts.length > 1 ? 's' : ''}: are some lines counted twice?`, sub: `Some transactions were added on the same day as a balance (${[...new Set(cuts.map(c => esc(c.an)))].slice(0, 3).join(', ')}). Is each line already in that balance, or did it come after? You see what it does to today’s balance before choosing.`, btns: '<button class="btn small" data-act="cutfix">Answer</button>' }); }
   { const G = bankGaps(q('SELECT id FROM accounts').filter(a => acctOpen(q('SELECT * FROM accounts WHERE id=?', [a.id])[0])).map(a => a.id));
