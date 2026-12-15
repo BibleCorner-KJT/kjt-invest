@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.12",
+  "version": "3.13",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "bb0563c9030f1f37f04b6f94af76187a795e88a98282ef7bce7222ebd7d81d1b",
-  "notes": "New: currency exchange with the rate and a fee (the shop's rate compared with the market rate, for information). Each transaction that cannot be right is now named, with a fix. The Add account button no longer hides inside a folded section."
+  "sha256": "8038dfabfd923560032161f34b2433e29fc672b1445214f54e92c7686cfa8fbc",
+  "notes": "Fixed: This month's breakdown now adds up to the cent with your income and expenses, shows the entries behind each line, and no longer counts expected entries. A property cost paid without a link is no longer expected twice."
  },
  "linux": {
-  "version": "3.12",
+  "version": "3.13",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "New: currency exchange with the rate and a fee (the shop's rate compared with the market rate, for information). Each transaction that cannot be right is now named, with a fix. The Add account button no longer hides inside a folded section.",
+  "notes": "Fixed: This month's breakdown now adds up to the cent with your income and expenses, shows the entries behind each line, and no longer counts expected entries. A property cost paid without a link is no longer expected twice.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "7442683f259bc4939d98142120beabf04d5fbd3e323b651359b6dceca5664852"
+   "sha256": "e743d5eaf6adfd3bb524588e546eb87b79257ff2db0963b3451049e660edacc7"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "8d4f9a6d92881848881f0524f41e5daa932997cf54d3df2a7d573e2aec941a29"
+   "sha256": "6a54010db335db86c411670257c4fb5ff4108dbaebfe0d12d777ea0ff1c5b4d0"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "cea8720791cb3ff5ddfad5c6535604293258fe2a9d3ed3bc51850b4691472ac7"
+   "sha256": "4fd444fc7e432ebf6fb1e95c229d69599cbbd5e322da4d3a1e2d857a636712f2"
   }
  }
 }
