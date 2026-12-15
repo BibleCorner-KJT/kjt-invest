@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.13",
+  "version": "3.14",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "8038dfabfd923560032161f34b2433e29fc672b1445214f54e92c7686cfa8fbc",
-  "notes": "Fixed: This month's breakdown now adds up to the cent with your income and expenses, shows the entries behind each line, and no longer counts expected entries. A property cost paid without a link is no longer expected twice."
+  "sha256": "283bddd4503ad8f98f0a2b05a961266cc301d4b086d3d4313d8e9c196fd0be76",
+  "notes": "New: a heart next to every currency to make it a favourite. The exchange-rate sources now say when a source does not publish a currency."
  },
  "linux": {
-  "version": "3.13",
+  "version": "3.14",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Fixed: This month's breakdown now adds up to the cent with your income and expenses, shows the entries behind each line, and no longer counts expected entries. A property cost paid without a link is no longer expected twice.",
+  "notes": "New: a heart next to every currency to make it a favourite. The exchange-rate sources now say when a source does not publish a currency.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "e743d5eaf6adfd3bb524588e546eb87b79257ff2db0963b3451049e660edacc7"
+   "sha256": "2d3e83d5331020f47eed9d0f3c405ace98416ef96a159f582a58beb7ba7db54c"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "6a54010db335db86c411670257c4fb5ff4108dbaebfe0d12d777ea0ff1c5b4d0"
+   "sha256": "78c871d00fafd33e0fa14c736ac91757f8c19e4f8db3ce5062dab21d229a6664"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "4fd444fc7e432ebf6fb1e95c229d69599cbbd5e322da4d3a1e2d857a636712f2"
+   "sha256": "b7dbfc0661a06aecb09b14c9e5434d6a9b9bef972f4ce5aac0fd674b3a320fd1"
   }
  }
 }
