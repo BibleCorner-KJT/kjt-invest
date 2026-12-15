@@ -1,9 +1,9 @@
-/* KJT Finance 3.13 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.14 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.13';
+const APP_VERSION = '3.14';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2315,6 +2315,24 @@ function allCurrencies() {
 }
 function favs() { try { const f = JSON.parse(getSetting('fav_currencies', '') || 'null'); if (Array.isArray(f)) return f; } catch (e) { /* none */ } return ['USD', 'EUR', 'GBP', 'CHF'].filter(c => c !== home()); }
 function setFavs(f) { setSetting('fav_currencies', JSON.stringify(f)); save(); }
+/* 3.14: every currency with a heart: tap it to make the currency a favourite (or not); search by code or name */
+function favPickSheet() {
+  const H = home(), all = allCurrencies().filter(c => c !== H);
+  const row = c => { const on = favs().includes(c); return `<div class="item nolink fav" data-fc0="${c}">${curBadge(c)}<span class="fn"><b>${c}</b> <span class="sub">${esc(curName(c))}</span></span>
+    <button class="iconbtn heart${on ? ' on' : ''}" data-fh="${c}" aria-pressed="${on}" aria-label="${on ? 'Remove ' + c + ' from' : 'Add ' + c + ' to'} favourites">${on ? '♥' : '♡'}</button></div>`; };
+  openSheet(`<h2>Favourite currencies</h2><p class="sub">Tap a heart: ♥ is a favourite (shown on the Prices page and first in every currency list). ${esc(H)} is your home currency.</p>
+    <label class="f"><span>Search</span><input id="fsearch" autocomplete="off" placeholder="code or name, e.g. KWD or dinar"></label>
+    <div class="list" id="flist">${all.map(row).join('')}</div>
+    <div class="btns"><button class="btn" data-f="done">Done</button></div>`, box => {
+    const fl = box.querySelector('#flist');
+    box.querySelector('#fsearch').oninput = e => { const t = e.target.value.trim().toLowerCase(); for (const r of fl.children) r.hidden = !!t && !(r.dataset.fc0.toLowerCase().includes(t) || curName(r.dataset.fc0).toLowerCase().includes(t)); };
+    box.onclick = e => { if (e.target.dataset.f === 'done') { closeSheet(); return render(); }
+      const b = e.target.closest('[data-fh]'); if (!b) return; const c = b.dataset.fh, f = favs(), on = f.includes(c);
+      setFavs(on ? f.filter(x => x !== c) : f.concat([c]));
+      b.classList.toggle('on', !on); b.textContent = on ? '♡' : '♥'; b.setAttribute('aria-pressed', String(!on)); b.setAttribute('aria-label', (on ? 'Add ' + c + ' to' : 'Remove ' + c + ' from') + ' favourites');
+      toast(on ? c + ' removed from favourites' : c + ' added to favourites'); };
+  });
+}
 function curSelect(name, sel) {
   const f = favs().concat([home()]), all = allCurrencies();
   const opt = c => `<option value="${c}"${c === sel ? ' selected' : ''}>${c} · ${esc(curName(c))}</option>`;
@@ -2374,8 +2392,8 @@ function renderCurrency(SEC) {
       return `<div class="item nolink fav">${curBadge(c)}<span class="fn"><b>${c}</b> <span class="sub">${esc(curName(c))}</span></span>
       <span class="r">${v == null ? '—' : fmtNum(v, 4)}${ch != null && Math.abs(ch) > 0.00005 ? ` <small class="pc ${signCls(ch)}">${ch > 0 ? '▲' : '▼'}${Math.abs(ch * 100).toFixed(2)}%</small>` : ''}<small class="sub">1 ${c} = ${inv == null ? '—' : money(inv, H, { dec: 4 })}</small></span>
       <span class="favmv"><button class="mv" data-favmv="${c}|-1" aria-label="Move ${c} up"${f.indexOf(c) === 0 ? ' disabled' : ''}>▲</button><button class="mv" data-favmv="${c}|1" aria-label="Move ${c} down"${f.indexOf(c) === f.length - 1 ? ' disabled' : ''}>▼</button></span>
-      <button class="iconbtn star on" data-unfav="${c}" aria-label="Remove ${c} from favourites">★</button></div>`; }).join('') : '<p class="sub">No favourites yet.</p>') +
-    `</div><div class="addfav"><select id="fav-add"><option value="">+ Add a favourite currency…</option>${allCurrencies().filter(c => !f.includes(c) && c !== H).map(c => `<option value="${c}">${c} · ${esc(curName(c))}</option>`).join('')}</select></div>`;
+      <button class="iconbtn heart on" data-unfav="${c}" aria-label="Remove ${c} from favourites">♥</button></div>`; }).join('') : '<p class="sub">No favourites yet.</p>') +
+    `</div><div class="addfav"><button class="btn light wide" data-act="fav-pick">♡ All currencies: tap a heart to add a favourite</button></div>`;   /* 3.14 */
   SEC = SEC || {}; SEC.watch = watchHtml();
   SEC.fx = `<h2 class="sect">${secIcon('fx')}Favourite currencies</h2><div class="card conv">${favH}</div>`;
   SEC.conv = `<h2 class="sect">${secIcon('fx')}Currency converter</h2><div class="card conv">
@@ -2387,9 +2405,11 @@ function renderCurrency(SEC) {
       <div class="sub">${r1 == null ? 'No rate for this pair yet.' : `1 ${from} = ${fmtNum(r1, 6)} ${to} · 1 ${to} = ${fmtNum(1 / r1, 6)} ${from}`}</div></div></div>`;
   /* sources for this pair */
   const fx = quotes('fx');
-  const rows = FX_SOURCES.map(s => { const a = (fx[from] || {})[s.id], b = (fx[to] || {})[s.id]; return [s, a > 0 && b > 0 ? b / a : null]; });
+  /* 3.14: what each source says; a source that does not publish a currency says so, by name */
+  const rows = FX_SOURCES.map(s => { const a = from === 'USD' ? 1 : (fx[from] || {})[s.id], b = to === 'USD' ? 1 : (fx[to] || {})[s.id]; return [s, a > 0 && b > 0 ? b / a : null, [!(a > 0) && from, !(b > 0) && to].filter(Boolean).filter((x, i, A) => A.indexOf(x) === i)]; });
   const vals = rows.map(r => r[1]).filter(Boolean), md = median(vals);
-  SEC.pair = `<h2 class="sect">${secIcon('shield')}Sources for ${from} → ${to}</h2><div class="card"><div class="list">${rows.map(([s, v]) => `<div class="item nolink"><span>${esc(s.name)}</span><span class="r">${v == null ? '<span class="sub">no rate</span>' : fmtNum(v, 6)}${v != null && md ? `<small class="sub"> ${((v / md - 1) * 100 >= 0 ? '+' : '')}${((v / md - 1) * 100).toFixed(2)}%</small>` : ''}</span></div>`).join('')}</div>
+  SEC.pair = from === to ? `<h2 class="sect">${secIcon('shield')}Sources</h2><div class="card"><p class="sub" style="margin:0">The converter is set to ${esc(from)} → ${esc(to)}: the same currency, so every source says 1. Choose two different currencies above to compare what each source says.</p></div>`
+    : `<h2 class="sect">${secIcon('shield')}Sources for ${from} → ${to}</h2><div class="card"><div class="list">${rows.map(([s, v, miss]) => `<div class="item nolink"><span>${esc(s.name)}</span><span class="r">${v == null ? `<span class="sub">${!Object.values(fx).some(q => q && q[s.id] > 0) ? 'no answer (offline, or the source is down)' : miss.length ? 'does not publish ' + miss.join(' or ') : 'no answer yet'}</span>` : fmtNum(v, 6)}${v != null && md ? `<small class="sub"> ${((v / md - 1) * 100 >= 0 ? '+' : '')}${((v / md - 1) * 100).toFixed(2)}%</small>` : ''}</span></div>`).join('')}</div>
     <p class="sub" style="margin:8px 0 0">${vals.length === 1 ? 'Only ' + esc(rows.find(r => r[1])[0].name) + ' has a rate for this pair. ' : ''}${vals.length > 1 ? `The app uses ${getSetting('fx_source', 'auto') === 'auto' ? 'the middle value of the ' + vals.length + ' sources' : esc(SRC_NAME[getSetting('fx_source')])} (change it in Settings).` : vals.length ? '' : 'Press ↻ when you are online to compare the sources.'} Updated ${when(getSetting('prices_updated'))}.</p></div>`;
   h += playDoor(true) + `<div class="arrbar"><button class="btn light small" data-act="arrange-prices">⇅ Arrange this page</button></div>` + priceOrder().map(k => SEC[k] || '').join('');
   h += `<button class="btn wide light" data-go="sources">Price sources: where prices come from ›</button>`;
@@ -2403,7 +2423,7 @@ function renderCurrency(SEC) {
     const v = conv(n, from, to); document.querySelector('.convres .big').textContent = v == null ? '—' : money(v, to, { dec: dec(to) }); };
   ai.onblur = () => { save('auto'); const n = num(ai.value); if (n != null && !Number.isNaN(n)) ai.value = fmtNum(n); };
   bindChart();
-  document.getElementById('fav-add').onchange = e => { if (!e.target.value) return; setFavs(favs().concat([e.target.value])); render(); };
+
 }
 
 /* ---- 1.49: Stocks & funds to watch, on the Prices page: any stock, ETF, fund or market index, owned or not.
@@ -3014,6 +3034,7 @@ view().addEventListener('click', e => {
     case 'rent-forgive': rentGot(+d.id, 'forgive'); break;
     case 'edit-tx': txForm(+d.id); break;
     case 'badtx': badTxSheet(); break;
+    case 'fav-pick': favPickSheet(); break;
     case 'xmatch': expMatchSheet(); break;
     case 'cutfix': cutFixSheet(); break;
     case 'fxok': ask('Mark every estimated amount received (between currencies) as right, as they are now?', 'They are right').then(y => { if (!y) return; run("UPDATE transactions SET to_est=NULL WHERE to_est IN (1,2)"); save(); render(); }); break;

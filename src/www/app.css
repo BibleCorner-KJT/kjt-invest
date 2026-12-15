@@ -1294,3 +1294,8 @@ header#top h1 .rbadge { flex: none; margin-left: 0; }
 .budrow .bbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--up); border-radius: 99px; }
 .budrow .bbar i.warn { background: #f2a516; } .budrow .bbar i.over { background: var(--down); }
 .budrow .bpace { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); opacity: .45; }
+
+/* 3.14: hearts for favourite currencies */
+.heart { color: var(--muted, #888); font-size: 1.45rem; width: 44px; height: 44px; line-height: 1; }
+.heart.on { color: #d64545; }
+#flist .item { min-height: 48px; }
