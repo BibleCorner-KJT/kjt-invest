@@ -1,9 +1,9 @@
-/* KJT Finance 3.12 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.13 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.12';
+const APP_VERSION = '3.13';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -757,6 +757,7 @@ function propertyStats(p, opts) {
     const v = (conv(t.amount, t.acur || home(), p.currency || home()) || 0) / div, key = t.date.slice(0, 7), kind = t.link.split(':')[2];
     if (p.purchase_date && t.date < p.purchase_date) continue;   /* 1.56: nothing before you bought it belongs to it */
     if (kind === 'payout') { lkP[key] = (lkP[key] || 0) + (t.kind === 'out' ? v : -v); continue; }
+    if (kind === 'capital') continue;   /* 3.13: a deposit held, a sale, your own money: not the property's income or costs */
     if (kind === 'rent') { if (t.nobal) continue; lkR[key] = (lkR[key] || 0) + (t.kind === 'in' ? v : -v); y0 = Math.min(y0, +t.date.slice(0, 4)); continue; }   /* 3.6: expected rent (not received) leaves the plan in place */
     if (kind && PITEMS[kind]) { const o = (lkK[kind] = lkK[kind] || {}); o[key] = (o[key] || 0) + (t.kind === 'in' ? -v : v) * (PITEMS[kind][1] === 'income' ? -1 : 1); if (!kFirst[kind] || key < kFirst[kind]) kFirst[kind] = key; }
     else (lk[key] = lk[key] || { in: 0, out: 0 })[t.kind === 'in' ? 'in' : 'out'] += v;
@@ -3464,6 +3465,7 @@ function moneyEvents(a, b) {
         const p = P[+pid] || {}, k = shareOf(p), care = k < 1 && p.rent_mode !== 'mine' && sh >= 1, mine = care ? k : 1, nm = p.name || 'Property';   /* the account's own share already splits it: not twice */
         if (kind === 'payout' && pmode(p) === 'other') { payoutParts(E, p, raw, sgn); return; }
         if (kind === 'payout') { ev.push(Object.assign(E, { cls: 'cap', group: 'Settled with the other owner', v: raw })); return; }
+        if (kind === 'capital') { ev.push(Object.assign(E, { cls: 'cap', group: 'Property money, not income or spending (' + nm + ')', v: raw })); return; }   /* 3.13 */
         if (care && mine < 1) ev.push(Object.assign({}, E, { cls: 'cap', group: 'The other owner\'s share (' + nm + ')', v: raw * (1 - mine) }));
         const v = raw * mine;
         if (kind === 'rent') ev.push(Object.assign(E, { cls: 'inc', group: 'Rent: ' + nm, rent: +pid, prop: +pid, v: sgn * v }));
@@ -3529,6 +3531,10 @@ function expectedEvents(a, b, actual) {
   const H = home(), now = today(), cm = now.slice(0, 7), out = [], miss = [], got = new Map();   /* 3.8: how much rent arrived, by property and month (a part payment leaves the rest due) */
   for (const e of actual || []) if (e.rent) got.set(e.rent + '|' + e.ym, (got.get(e.rent + '|' + e.ym) || 0) + e.v);
   const paid = new Set((actual || []).filter(e => e.pkind).map(e => e.prop + '|' + e.pkind + '|' + e.ym));
+  /* 3.13: a property cost paid from your account but not linked to the property (same month, same amount within 0.5%, in a category that
+     reads like a property cost) is that cost: it is not expected a second time. Each payment covers one expected cost only. */
+  const PCRE = /propert|condo|syndic|fees|tax|insur|assur|util|hydro|electric|water|heat|manag|repair|mainten|copro/i, loose = (actual || []).filter(e => e.cls === 'spend' && e.cash && !e.inflow && !e.prop && PCRE.test(e.group || '')), used = new Set();
+  const looseHit = (ym, v) => { const e = loose.find(x => !used.has(x) && x.ym === ym && Math.abs(x.v - v) <= Math.max(1, v * 0.005)); if (e) { used.add(e); return e; } return null; };
   /* 3.9: rent marked pending is part of that month's rent (not received yet, not extra): it is listed once, and only the rest is still due */
   const pend = new Map(); for (const t of q("SELECT t.*, a.currency acur, a.share_pct, a.owners FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.clr='p' AND (t.nobal IS NULL OR t.nobal=0) AND t.kind='in' AND t.link LIKE 'property:%:rent'")) {
     const v = conv(t.amount * shareOf(t), t.acur || H, H); if (v == null) continue; const pid = +t.link.split(':')[1], key = pid + '|' + t.date.slice(0, 7); pend.set(key, (pend.get(key) || 0) + v); }
@@ -3538,6 +3544,7 @@ function expectedEvents(a, b, actual) {
   for (const t of nob) { const v = convOn(t.amount * shareOf(t), t.acur || H, H, t.date < now ? now : t.date) ?? conv(t.amount * shareOf(t), t.acur || H, H); if (v == null) continue;
     const m = /^property:(\d+):?(\w*)/.exec(t.link || ''); if (m) nobKey.add(m[1] + '|' + (m[2] || '') + '|' + t.date.slice(0, 7));
     let v2 = v; if (m && m[2] === 'rent') { v2 = v - covered(+m[1] + '|' + t.date.slice(0, 7)); if (v2 <= 0.5) continue; }   /* 3.9: what was paid (or is pending) is taken off the expected rent */
+    if (t.kind === 'out' && m && PITEMS[m[2]] && PITEMS[m[2]][1] === 'cost') { const hit = looseHit(t.date.slice(0, 7), v); if (hit) { (out.paidLoose = out.paidLoose || []).push({ label: t.payee || PITEMS[m[2]][0], e: hit, t }); continue; } }   /* 3.13 */
     (t.date.slice(0, 7) < cm ? (t.kind === 'in' ? miss : null) : out)?.push({ date: t.date, ym: t.date.slice(0, 7), inflow: t.kind === 'in', v: v2, label: (t.payee || '') + (t.note ? ' · ' + t.note : '') + (v2 < v - 0.5 ? ' (the rest)' : ''), t, rent: m && m[2] === 'rent' ? +m[1] : undefined }); }
   const gotPay = new Set((actual || []).filter(e => e.payoutOf).map(e => e.payoutOf + '|' + (e.forYm || e.ym)));
   /* 3.11: a payment for a month outside this range still covers its own month */
@@ -3557,6 +3564,7 @@ function expectedEvents(a, b, actual) {
       if (plan > 0.005 && rest > 0.5 && !nobKey.has(p.id + '|rent|' + ym)) (ym < cm ? miss : out).push({ ym, date: ym + '-' + String(p.rent_day || 1).padStart(2, '0'), inflow: true, v: rest, label: 'Rent: ' + p.name + (covered(p.id + '|' + ym) ? ' (the rest)' : ''), rent: p.id });
       if (ym >= cm) for (const [kk, v] of Object.entries(f.byKind || {})) { if (!PITEMS[kk] || PITEMS[kk][1] !== 'cost' || v <= 0.005) continue;
         if (paid.has(p.id + '|' + kk + '|' + ym) || nobKey.has(p.id + '|' + kk + '|' + ym)) continue;
+        { const hit = looseHit(ym, cv(v)); if (hit) { (out.paidLoose = out.paidLoose || []).push({ label: PITEMS[kk][0] + ' (' + p.name + ')', e: hit }); continue; } }
         out.push({ ym, date: ym + '-15', inflow: false, v: cv(v), label: PITEMS[kk][0] + ' (' + p.name + ')' }); }
     } }
   /* 3.8: GIC and bond interest still to come, and entries marked pending: expected, not actual */
@@ -3565,7 +3573,8 @@ function expectedEvents(a, b, actual) {
   for (const r of q('SELECT r.*, a.currency acur, a.share_pct, a.owners FROM recurring r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.active=1 AND r.kind IN (\'in\',\'out\')')) {
     let d = r.next_date; for (let g = 0; g < 400 && d && d <= b; g++) { if (d > now && d >= a) { const v = conv(r.amount * shareOf(r), r.acur || H, H); if (v != null) out.push({ date: d, ym: d.slice(0, 7), inflow: r.kind === 'in', v, label: r.payee || 'Scheduled', rec: r.id }); }
       const n2 = nextDate(d, r.freq); if (!n2 || n2 <= d) break; d = n2; } }
-  return { out: out.filter(e => e.date >= a && e.date <= b || (!e.t && e.ym >= a.slice(0, 7) && e.ym <= b.slice(0, 7))), miss };
+  const out2 = out.filter(e => e.date >= a && e.date <= b || (!e.t && e.ym >= a.slice(0, 7) && e.ym <= b.slice(0, 7))); out2.paidLoose = out.paidLoose || [];   /* 3.13 */
+  return { out: out2, miss };
 }
 function ieModel0() {   /* 3.6: month by month, from the same list of actual money as every report; the expected kept apart */
   const m = {}, now = today(), cm = now.slice(0, 7);
@@ -3619,7 +3628,7 @@ function incomeRows(t) {
     if (R.set > 0.5) L.push(['Rent: ' + nm, R.set, '', 'as set on the property: your accounts do not follow its rent']);
     if (R.exp > 0.5) exp.push([nm, R.exp]);
     if (R.miss > 0.5) miss.push([nm, R.miss]); }
-  if ((t.other || 0) > 0.5) L.push(['Other property income', t.other, '', 'set on the property, plus property-linked money in']);
+  if ((t.other || 0) > 0.5) L.push(['Other property income', t.other, '', 'money in linked to a property that is not its rent, or a difference in a payment from the other owner']);
   if ((t.div || 0) > 0.5) L.push(['Dividends & interest (investments)', t.div, '', 'dividends recorded on your investments, GIC interest, bond coupons']);
   if ((t.interest || 0) > 0.5) L.push(['Interest (estimated)', t.interest, '', '']);
   L.miss = miss; L.exp = exp; return L;
@@ -4336,7 +4345,7 @@ function txRow(t, A, withDate) {
 function linkOptions(sel) {
   const o = [`<option value="">Not linked</option>`];
   const ps = q('SELECT id, name, share_pct, owners, coowner FROM properties ORDER BY abc(name)'), ms = q('SELECT id, description, metal FROM metal_holdings ORDER BY abc(description)'), os = q('SELECT id, name FROM other_assets ORDER BY abc(name)');
-  for (const p of ps) o.push(`<optgroup label="${esc(p.name)}"><option value="property:${p.id}"${sel === 'property:' + p.id ? ' selected' : ''}>${esc(p.name)}: general</option><option value="property:${p.id}:rent"${sel === 'property:' + p.id + ':rent' ? ' selected' : ''}>${esc(p.name)}: rent received</option>${shareOf(p) < 0.9999 || sel === 'property:' + p.id + ':payout' ? `<option value="property:${p.id}:payout"${sel === 'property:' + p.id + ':payout' ? ' selected' : ''}>${esc(p.name)}: settling with ${esc(p.coowner || 'the other owner')}</option>` : ''}${Object.entries(PITEMS).map(([k, [l]]) => `<option value="property:${p.id}:${k}"${sel === `property:${p.id}:${k}` ? ' selected' : ''}>${esc(p.name)} › ${esc(l)}</option>`).join('')}</optgroup>`);   /* 1.39: and what it is for */
+  for (const p of ps) o.push(`<optgroup label="${esc(p.name)}"><option value="property:${p.id}"${sel === 'property:' + p.id ? ' selected' : ''}>${esc(p.name)}: general</option><option value="property:${p.id}:rent"${sel === 'property:' + p.id + ':rent' ? ' selected' : ''}>${esc(p.name)}: rent received</option>${shareOf(p) < 0.9999 || sel === 'property:' + p.id + ':payout' ? `<option value="property:${p.id}:payout"${sel === 'property:' + p.id + ':payout' ? ' selected' : ''}>${esc(p.name)}: settling with ${esc(p.coowner || 'the other owner')}</option>` : ''}<option value="property:${p.id}:capital"${sel === 'property:' + p.id + ':capital' ? ' selected' : ''}>${esc(p.name)}: not income or spending (a deposit held, a sale, your own money)</option>${Object.entries(PITEMS).map(([k, [l]]) => `<option value="property:${p.id}:${k}"${sel === `property:${p.id}:${k}` ? ' selected' : ''}>${esc(p.name)} › ${esc(l)}</option>`).join('')}</optgroup>`);   /* 1.39: and what it is for */
   if (ms.length) o.push(`<optgroup label="Precious metals">${ms.map(m => `<option value="metal:${m.id}"${sel === 'metal:' + m.id ? ' selected' : ''}>${esc(m.description || METAL[m.metal].name)}</option>`).join('')}</optgroup>`);
   if (os.length) o.push(`<optgroup label="Other assets">${os.map(x => `<option value="asset:${x.id}"${sel === 'asset:' + x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`);
   const lo = q("SELECT id, person FROM loans WHERE dir='owe' ORDER BY closed, abc(person)");   /* 3.11: a payment on a mortgage or car loan: split into principal and interest by itself */
@@ -5096,6 +5105,8 @@ function reportsCheck() {
   const { ev, missing } = moneyEvents(y1, now), IM = invMatch(), invInc = q("SELECT id FROM transactions WHERE date>=?", [y1]).map(r => r.id).filter(id => IM.isInv.has(id) && !IM.gicDep.has(id));
   if (IM.unsure.length) out.push({ k: 'divq', n: IM.unsure.length, t: `${IM.unsure.length} deposit${IM.unsure.length > 1 ? 's' : ''} could be dividends recorded on an investment, in more than one way`, d: 'Several combinations add up, so none was chosen: each counts on its own. If a deposit is one of those dividends, link it by hand.', act: 'Link by hand', txs: IM.unsure });
   if (invInc.length) out.push({ k: 'div', n: invInc.length, t: `${invInc.length} dividend${invInc.length > 1 ? 's' : ''} recorded on an investment ${invInc.length > 1 ? 'match deposits' : 'matches a deposit'} in your accounts`, d: 'Counted once (the deposit). Nothing to do unless they are really two payments.', act: 'See and change the links', txs: invInc });
+  { const pl = q("SELECT id FROM transactions WHERE kind='in' AND link GLOB 'property:[0-9]*' AND link NOT GLOB 'property:*:*' AND (nobal IS NULL OR nobal=0) AND date>=? AND date<=?", [y1, now]).map(r => r.id);   /* 3.13 */
+    if (pl.length) out.push({ k: 'proplink', n: pl.length, t: `${pl.length} deposit${pl.length > 1 ? 's' : ''} linked to a property without saying what ${pl.length > 1 ? 'they are' : 'it is'}`, d: 'Counted as "Other property income". If one is rent, a payment from the other owner, a deposit you hold for a tenant or money from a sale, open it and choose what it is under "Linked to" (for a deposit held, a sale or your own money: "not income or spending").', txs: pl }); }
   { const un = q("SELECT t.id FROM inv_trades t WHERE t.kind='div' AND t.date>=? AND t.date<=?", [y1, now]).filter(d => !IM.gone.has(d.id)).length;   /* 3.11 */
     if (un) out.push({ k: 'div', n: un, t: `${un} dividend${un > 1 ? 's' : ''} recorded on an investment match${un > 1 ? '' : 'es'} no deposit`, d: 'Each counts on its own (money kept on the investment). If one was paid into your account, link it to that deposit so it is counted once.', act: 'Link by hand' }); }
   if (missing.length) out.push({ k: 'fx', n: missing.length, t: `${missing.length} amount${missing.length > 1 ? 's have' : ' has'} no exchange rate for ${missing.length > 1 ? 'their days' : 'its day'}`, d: 'Report totals stay unknown until a rate is loaded: press ↻ when online.' });
@@ -8954,41 +8965,69 @@ function rentAutoForm(pid) {
   });
 }
 /* ---- this month, at a glance (like MMEX) ---- */
-/* 1.24: what "This month" is made of, line by line, next to the Cash flow figures */
-function monthSheet() {
-  const H = home(), ym = today().slice(0, 7), x = ieModel()[ym] || { rent: 0, other: 0, interest: 0, hin: 0, costs: 0, byKind: {} };
-  const A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a])), C = cats();
-  let allIn = 0, allOut = 0, saveIn = 0, saveOut = 0, propIn = 0, propOut = 0;
-  for (const t of q("SELECT * FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=?", [ym + '-01', today()])) {
-    const v = conv(t.amount, (A[t.account_id] || {}).currency || H, H) || 0, top = C.top(t.category_id);
-    if (t.kind === 'in') allIn += v; else allOut += v;
-    if (t.link && t.link.startsWith('property:')) { if (t.kind === 'in') propIn += v; else propOut += v; }
-    else if (top && top.kind === 'save') { if (t.kind === 'in') saveIn += v; else saveOut += v; }
-  }
-  const catOut = Object.entries(x.byKind).filter(([k]) => k.startsWith('cat:')).reduce((a, [, v]) => a + v, 0);
-  const propCosts = Object.entries(x.byKind).filter(([k]) => !k.startsWith('cat:'));
-  const row = (l, v, cls, sub) => `<div class="arow ie"><span class="al">${l}${sub ? `<span class="sub"><br>${sub}</span>` : ''}</span><span class="av ${cls || ''}">${whole(v, H)}</span><span class="ap"></span></div>`;
-  const inc = ieInc(x), IR = incomeRows(x), RLm = Object.entries(rentLikeTx()).filter(([id]) => (q('SELECT date FROM transactions WHERE id=?', [+id])[0] || {}).date >= ym + '-01' && (q('SELECT date FROM transactions WHERE id=?', [+id])[0] || {}).date <= ym + '-31');
+/* 3.13: what "This month" is made of. Everything from the one calculation behind Income and Expenses (actual money only, your share
+   of shared accounts, each day's exchange rate), so the money in and out of your accounts and the income and expenses add up to the
+   cent, line by line; each line opens to the entries behind it. Expected entries are listed apart, one by one. */
+function monthParts(ym) {
+  const H = home(), b = ym === today().slice(0, 7) ? today() : ymEnd(ym), { ev, missing } = moneyEvents(ym + '-01', b), E = ev.filter(e => e.ym === ym);
+  const cashOf = e => e.cls === 'inc' ? e.v : e.cls === 'spend' ? -e.v : (e.inflow ? e.v : -e.v);
+  const G = {}, add = (sec, grp, e, v) => { const k = sec + '|' + grp; (G[k] = G[k] || { sec, grp, v: 0, ev: [] }); G[k].v += v; G[k].ev.push([e, v]); };
+  let cin = 0, cout = 0, inc = 0, exp = 0;
+  for (const e of E) {
+    if (e.cls === 'inc') inc += e.v; else if (e.cls === 'spend') exp += e.v;
+    if (e.cash) { const c = cashOf(e); if (c > 0) cin += c; else cout -= c;
+      if (e.cls === 'cap') add(e.inflow ? 'inNot' : 'outNot', e.group, e, e.v);
+      else if (e.cls === 'spend' && e.inflow) add('inRefund', e.group, e, -e.v);   /* a refund: money in that lowers spending */
+      else if (e.cls === 'inc' && !e.inflow) add('outPayback', e.group, e, -e.v); }   /* money paid back: money out that lowers income */
+    else { if (e.cls === 'inc') add('incNoCash', e.group, e, e.v); else if (e.cls === 'spend') add('expNoCash', e.group, e, e.v); }
+    if (e.cls === 'inc') add('inc', e.rent ? 'Rent: ' + (q('SELECT name FROM properties WHERE id=?', [e.rent])[0] || {}).name : e.inv ? 'Dividends & interest (investments)' : e.group, e, e.v);
+    if (e.cls === 'spend') add('exp', e.group, e, e.v); }
+  return { H, E, G, cin, cout, inc, exp, missing: missing.filter(x => x.ym === ym) };
+}
+function monthSheet(ym0) {
+  const ym = ym0 || today().slice(0, 7), M = monthParts(ym), { H, G } = M, x = ieModel()[ym] || {}, A = Object.fromEntries(q('SELECT id, name FROM accounts').map(a => [a.id, a.name]));
+  const sec = k => Object.values(G).filter(g => g.sec === k && Math.abs(g.v) > 0.005).sort((p, q2) => Math.abs(q2.v) - Math.abs(p.v));
+  const sum = k => sec(k).reduce((a, g) => a + g.v, 0);
+  const entry = ([e, v]) => { const t = e.t || {}; return `<div class="arow ie sub2"><span class="al"><span class="txday">${fmtDate(e.date)}</span> ${esc(e.label || [t.payee, t.note].filter(Boolean).join(' · ') || cats().label(t.category_id) || '')}${t.account_id && A[t.account_id] ? `<span class="sub"> · ${esc(A[t.account_id])}</span>` : ''}${e.payout ? '<span class="sub"> · from the plan of the property</span>' : ''}</span><span class="av">${money(v, H)}</span><span class="ap"></span></div>`; };
+  let gi = 0; const line = (g, sign, cls, note) => { const id = 'g' + (gi++);
+    return `<div class="arow ie tap" data-open="${id}"><span class="al">${sign} ${esc(g.grp)} <span class="chev">›</span>${note ? `<span class="sub"><br>${note}</span>` : ''}</span><span class="av ${cls || ''}">${whole(g.v, H)}</span><span class="ap">${g.ev.length}</span></div><div class="ent" id="${id}" hidden>${g.ev.sort((p, q2) => p[0].date < q2[0].date ? -1 : 1).map(entry).join('')}</div>`; };
+  const row = (l, v, cls, sub) => `<div class="arow ie"><span class="al">${l}${sub ? `<span class="sub"><br>${sub}</span>` : ''}</span><span class="av ${cls || ''}">${v == null ? '?' : whole(v, H)}</span><span class="ap"></span></div>`;
+  const NOTE = { 'Other property income': 'money in linked to a property that is not its rent (or a difference in a payment from the other owner): open it to see each one' };
+  const incL = sec('inc'), expL = sec('exp'), inNot = sec('inNot'), outNot = sec('outNot'), inRef = sec('inRefund'), outPb = sec('outPayback'), incNC = sec('incNoCash'), expNC = sec('expNoCash');
+  const incCalc = M.cin - sum('inNot') - sum('inRefund') + sum('incNoCash') - sum('outPayback'), expCalc = M.cout - sum('outNot') - sum('outPayback') + sum('expNoCash') - sum('inRefund');
+  const X0 = expectedEvents(ym + '-01', ymEnd(ym), M.E), X = X0.out.filter(e => e.ym === ym), XL = (X0.out.paidLoose || []).filter(z => z.e.ym === ym);
+  const RLm = Object.entries(rentLikeTx()).filter(([id]) => { const d = (q('SELECT date FROM transactions WHERE id=?', [+id])[0] || {}).date; return d >= ym + '-01' && d <= ym + '-31'; });
   openSheet(`<h2>${new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}: what makes up the numbers</h2>
-    <h3 class="ieh">Cash flow (every transaction, as under Cash flow)</h3><div class="alloc">
-      ${row('Money in', allIn, 'up')}${row('Money out', allOut, 'down')}
-      ${saveIn ? row('of the money in: savings, loans repaid, transfers in', saveIn, '', 'your own money coming back: not income') : ''}
-      ${saveOut ? row('of the money out: savings, loans lent, transfers out', saveOut, '', 'money put aside or moved: not spending') : ''}
-      ${propIn ? row('of the money in: linked to a property', propIn, '', 'counted with the property below') : ''}
-      ${propOut ? row('of the money out: linked to a property', propOut, '', 'counted with the property below') : ''}</div>
-    <h3 class="ieh">Income (this month)</h3><div class="alloc">
-      ${IR.map(([l, v, , sub]) => row(esc(l), v, 'up', sub)).join('') || '<p class="sub">No income this month yet.</p>'}
-      ${row('<b>Income</b>', inc, 'up')}</div>
-    ${IR.exp.length || x.costsExp ? `<p class="sub">Expected, not in your accounts yet (not counted above): ${IR.exp.map(([nm, v]) => 'rent of ' + esc(nm) + ' ' + whole(v, H)).join(', ')}${IR.exp.length && x.costsExp ? '; ' : ''}${x.costsExp ? 'property costs ' + whole(x.costsExp, H) : ''}.</p>` : ''}
-    ${IR.miss.length ? `<p class="sub">⚠ Rent not received this month (not counted): ${IR.miss.map(([nm, v]) => esc(nm) + ' ' + whole(v, H)).join(', ')}.</p>` : ''}
+    <p class="sub">Tap a line to see the entries behind it. Only money that really moved is counted (your share of shared accounts); entries that are expected or pending are listed apart at the end.</p>
+    ${M.missing.length ? `<p class="warn-t">⚠ ${M.missing.length} amount${M.missing.length > 1 ? 's have' : ' has'} no exchange rate for ${M.missing.length > 1 ? 'their' : 'its'} day: not counted until the rate is known.</p>` : ''}
+    <h3 class="ieh">Income</h3><div class="alloc">
+      ${incL.map(g => line(g, '', 'up', NOTE[g.grp] || (g.ev.some(([e]) => e.payout) ? 'your share, as paid to you by the other owner' : ''))).join('') || '<p class="sub">No income this month yet.</p>'}
+      ${row('<b>Income</b>', M.inc, 'up')}</div>
+    <h3 class="ieh">Expenses</h3><div class="alloc">
+      ${expL.map(g => line(g, '', 'down', '')).join('') || '<p class="sub">No expenses this month yet.</p>'}
+      ${row('<b>Expenses</b>', M.exp, 'down')}</div>
+    ${row('<b>Difference</b>', M.inc - M.exp, signCls(M.inc - M.exp))}
+    <h3 class="ieh">How it adds up with the money in your accounts</h3><div class="alloc">
+      ${row('Money in (into your accounts)', M.cin, 'up', 'money in and refunds; not transfers between your own accounts')}
+      ${inNot.map(g => line(g, '−', '', 'your own money coming back or your share from others: not income')).join('')}
+      ${inRef.map(g => line(g, '−', '', 'a refund: it lowers this spending instead')).join('')}
+      ${incNC.map(g => line(g, '+', '', 'income that did not come into your accounts as such')).join('')}
+      ${outPb.map(g => line(g, '−', '', 'money you paid back (in the money out below)')).join('')}
+      ${row('= Income', incCalc, 'up')}
+      ${row('Money out (from your accounts)', M.cout, 'down', 'payments; not transfers between your own accounts')}
+      ${outNot.map(g => line(g, '−', '', 'money put aside, lent, paid back or passed on: not spending')).join('')}
+      ${outPb.map(g => line(g, '−', '', 'money paid back: it lowers this income instead')).join('')}
+      ${expNC.map(g => line(g, '+', '', 'spending not paid from your accounts (taken from a payment to you)')).join('')}
+      ${inRef.map(g => line(g, '−', '', 'a refund you got back (in the money in above)')).join('')}
+      ${row('= Expenses', expCalc, 'down')}
+      ${Math.abs(incCalc - M.inc) > 0.01 || Math.abs(expCalc - M.exp) > 0.01 ? `<p class="warn-t">⚠ These do not add up (${whole(incCalc - M.inc, H)} / ${whole(expCalc - M.exp, H)}): please send me a backup.</p>` : '<p class="sub up">✓ Adds up to the cent.</p>'}</div>
+    ${XL.length ? `<h3 class="ieh">Property costs paid, not linked to the property</h3><div class="alloc">${XL.map(z => row(`<span class="txday">${fmtDate(z.e.date)}</span> ${esc(z.e.t ? z.e.t.payee || '' : '')} = ${esc(z.label)}`, -z.e.v, 'down', 'counted once, in your expenses; not expected again. Link it to the property (edit it: "Linked to") so the property page counts it too')).join('')}</div>` : ''}
+    ${X.length ? `<h3 class="ieh">Expected, not counted above</h3><div class="alloc">${X.sort((p, q2) => p.date < q2.date ? -1 : 1).map(e => row(`<span class="txday">${fmtDate(e.date)}</span> ${esc(e.label)}`, e.inflow ? e.v : -e.v, e.inflow ? 'up' : 'down', e.t ? (e.t.clr === 'p' ? 'pending in your account' : 'added by the app on its day: confirm it when it is paid, or link the payment you made') : 'from the property or schedule: not in your accounts yet')).join('')}</div>
+      <p class="sub">An expected cost already paid from your account without being linked to the property stays listed here: link that payment to the property (edit it: "Linked to"), and it goes.</p>` : ''}
     ${RLm.length ? `<div class="note-box"><b>${RLm.length} deposit${RLm.length > 1 ? 's look' : ' looks'} like rent</b> but ${RLm.length > 1 ? 'are' : 'is'} not linked to a property: counted as rent above (not twice). <button class="btn light small" data-f="linkrent">Link ${RLm.length > 1 ? 'them' : 'it'} to the property</button></div>` : ''}
-    <h3 class="ieh">Expenses (this month)</h3><div class="alloc">
-      ${Object.entries(x.byKind).filter(([k]) => k.startsWith('cat:')).sort((a, b) => b[1] - a[1]).map(([k, v]) => row(esc(k.slice(4)), v, 'down', '')).join('')}
-      ${propCosts.map(([k, v]) => row(esc(pmeta(k)[0]) + ' (property)', v, 'down', k.startsWith('linked') ? 'payments linked to a property' : 'set on the property page: check the amount and how often (a month, a year)')).join('')}
-      ${row('<b>Expenses</b>', x.costs, 'down')}</div>
-    <p class="hint">Property figures come from what is set on each property (rent, taxes, fees…), counted for the month. If one looks too high, open the property and check its amount and "how often".</p>
     <div class="btns"><button class="btn light" data-f="cf">Open Cash flow</button><button class="btn light" data-f="cancel">Close</button></div>`, box => {
-    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') closeSheet(); if (f === 'cf') { closeSheet(); navRoot(); state.tab = 'money'; state.msec = 'tx'; render(); }
+    box.onclick = e => { const o = e.target.closest('[data-open]'); if (o) { const d = box.querySelector('#' + o.dataset.open); if (d) d.hidden = !d.hidden; return; }
+      const f = e.target.dataset.f; if (f === 'cancel') closeSheet(); if (f === 'cf') { closeSheet(); navRoot(); state.tab = 'money'; state.msec = 'tx'; render(); }
       if (f === 'linkrent') { for (const [id, pid] of RLm) run('UPDATE transactions SET link=? WHERE id=? AND (link IS NULL OR link=\'\')', ['property:' + pid + ':rent', +id]);
         BALC = {}; save(); render(); closeSheet(); toast(`Linked ${RLm.length} rent deposit${RLm.length > 1 ? 's' : ''} to ${RLm.length > 1 ? 'their' : 'its'} property · Undo brings ${RLm.length > 1 ? 'them' : 'it'} back`); } };
   });
