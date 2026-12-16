@@ -1316,3 +1316,5 @@ header#top h1 .rbadge { flex: none; margin-left: 0; }
 .cpr .fn, .convfav .item .fn { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cpr .heart, .convfav .heart { flex: none; }
 .convfav .item .r { text-align: right; }
+
+[hidden] { display: none !important; }   /* 3.16: "hidden" always hides, whatever the display style */

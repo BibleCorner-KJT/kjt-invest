@@ -1,9 +1,9 @@
-/* KJT Finance 3.15 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.16 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.15';
+const APP_VERSION = '3.16';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2251,11 +2251,19 @@ function curPickSheet(side) {
     <button class="iconbtn heart${on ? ' on' : ''}" data-fh="${c}" aria-pressed="${on}" aria-label="${on ? 'Remove ' + c + ' from' : 'Add ' + c + ' to'} favourites">${on ? '♥' : '♡'}</button></div>`; };
   openSheet(`<h2>${side === 'from' ? 'From' : 'To'}</h2>
     <input id="csearch" class="csearch" autocomplete="off" placeholder="Search: code or name (e.g. KWD, dinar)">
-    ${f0.length ? `<div class="sub cgh">Favourites</div><div class="list">${f0.filter(c => all.includes(c)).map(row).join('')}</div><div class="sub cgh">All currencies</div>` : ''}
-    <div class="list" id="clist">${all.map(row).join('')}</div>`, box => {
-    const si = box.querySelector('#csearch');
-    si.oninput = () => { const t = si.value.trim().toLowerCase(); for (const r of box.querySelectorAll('[data-cc]')) r.hidden = !!t && !(r.dataset.cc.toLowerCase().includes(t) || curName(r.dataset.cc).toLowerCase().includes(t));
-      for (const g of box.querySelectorAll('.cgh')) g.hidden = !!t; };
+    ${f0.length ? `<div id="cfavs"><div class="sub cgh">Favourites</div><div class="list">${f0.filter(c => all.includes(c)).map(row).join('')}</div><div class="sub cgh">All currencies</div></div>` : ''}
+    <div class="list" id="clist">${all.map(row).join('')}</div><p class="sub" id="cnone" hidden>No currency matches.</p>`, box => {
+    /* 3.16: a real filter while you type: only the matches stay, best first (code starting with what you typed, then a word of the
+       name starting with it, then anywhere), and the list goes back to the top */
+    const si = box.querySelector('#csearch'), cl = box.querySelector('#clist'), rows0 = [...cl.children], fv = box.querySelector('#cfavs');
+    box.style.minHeight = '78vh';   /* a steady height: the list does not jump while it gets shorter */
+    const rank = (c, t) => { const n = curName(c).toLowerCase(), k = c.toLowerCase(); return k === t ? 0 : k.startsWith(t) ? 1 : n.split(/[\s()\-]+/).some(w => w.startsWith(t)) ? 2 : k.includes(t) || n.includes(t) ? 3 : 9; };
+    si.oninput = () => { const t = si.value.trim().toLowerCase();
+      if (fv) fv.style.display = t ? 'none' : '';
+      const ord = t ? rows0.map(r => [r, rank(r.dataset.cc, t)]).filter(x => x[1] < 9).sort((x, y) => x[1] - y[1] || (x[0].dataset.cc < y[0].dataset.cc ? -1 : 1)).map(x => x[0]) : rows0;
+      for (const r of rows0) r.style.display = 'none'; for (const r of ord) { r.style.display = ''; cl.appendChild(r); }
+      box.querySelector('#cnone').hidden = ord.length > 0; box.scrollTop = 0; const sh = document.getElementById('sheet'); if (sh) sh.scrollTop = 0; };
+    si.addEventListener('keydown', e => { if (e.key === 'Enter') { const r = [...cl.children].find(x => x.style.display !== 'none'); if (r) r.click(); } });   /* Enter picks the first match */
     box.onclick = e => { const h = e.target.closest('[data-fh]');
       if (h) { e.stopPropagation(); const c = h.dataset.fh, on = favs().includes(c); setFavs(on ? favs().filter(x => x !== c) : favs().concat([c]));
         for (const b of box.querySelectorAll(`[data-fh="${c}"]`)) { b.classList.toggle('on', !on); b.textContent = on ? '♡' : '♥'; b.setAttribute('aria-pressed', String(!on)); b.setAttribute('aria-label', (on ? 'Add ' + c + ' to' : 'Remove ' + c + ' from') + ' favourites'); }
@@ -2491,7 +2499,7 @@ function renderMore() {
 
 /* ---------------- forms ---------------- */
 function openSheet(html, onReady) {
-  const sh = document.getElementById('sheet'), bx = sh.querySelector('.sheet-box'); bx.oninput = bx.onclick = bx.onchange = null; SHEET_ONCLOSE = null; bx.innerHTML = html; sh.hidden = false;
+  const sh = document.getElementById('sheet'), bx = sh.querySelector('.sheet-box'); bx.oninput = bx.onclick = bx.onchange = null; SHEET_ONCLOSE = null; bx.style.minHeight = ''; bx.innerHTML = html; sh.hidden = false;
   sh.querySelector('.sheet-box').scrollTop = 0; if (onReady) onReady(sh.querySelector('.sheet-box')); searchSelects(sh.querySelector('.sheet-box'));
 }
 /* 1.23: every long list (categories, payees, accounts…) gets a search box: type a few letters, the list keeps only what matches */
