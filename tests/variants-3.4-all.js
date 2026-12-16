@@ -47,7 +47,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   // prices arranged
   setSetting('prices_order', JSON.stringify(['conv', 'fx'])); state.tab = 'markets'; render(); await W(200);
   const hs = [...view().querySelectorAll('h2.sect')].map(h => h.textContent.trim());
-  ok('Prices: the converter first when you put it there', /Currency converter/.test(hs[0]) && /Favourite currencies/.test(hs[1]), hs.slice(0, 3).join(' | '));
+  ok('Prices: the converter first when you put it there', /Currency converter/.test(hs[0]) && !hs.some(h => /Favourite currencies/.test(h)), hs.slice(0, 3).join(' | '));
   arrangePrices(); await W(100); document.querySelector('#sheet [data-mv^="metals|top"]').click(); await W(150);
   ok('Arrange: ⤒ puts a section at the top', priceOrder()[0] === 'metals' && priceOrder()[1] === 'conv'); closeSheet();
   // overdue

@@ -42,7 +42,7 @@ test('undo match preserves edits made after import', 'Edited later',()=>{acct();
 test('invalid transfer to nonexistent account rejected',true,()=>{acct();try{tx(1,'2026-11-02','transfer',100,{to:99});return false}catch(e){return true}});
 test('account breakdown includes transfer on destination booking date',100,()=>{acct();acct(2);tx(1,'2026-11-02','out',100);tx(2,'2026-11-04','in',100);let [o,i]=q('SELECT * FROM transactions');linkTransfer(o,i);state.bdAcct=2;return breakdownData('2026-11-04','2026-11-04').dep});
 test('three-decimal currency balance exact',1.234,()=>{acct(1,'chequing','KWD');tx(1,'2026-11-02','in',1.234);return bal()});
-test('freezeTransfers never writes guessed receipt as actual',null,()=>{acct();acct(2,'chequing','USD');FX.CAD=1.5;FX.USD=1.05;tx(1,'2026-11-02','transfer',100,{to:2});freezeTransfers();return q('SELECT to_amount FROM transactions')[0].to_amount});
+test('saving never writes a guessed receipt as actual',null,()=>{acct();acct(2,'chequing','USD');FX.CAD=1.5;FX.USD=1.05;tx(1,'2026-11-02','transfer',100,{to:2});save();return q('SELECT to_amount FROM transactions')[0].to_amount});
 test('reference-free rows with distinct merchant branch IDs retained',800,()=>{acct();anchor(1,'2026-11-01',1000);imp(1,[row('2026-11-02',-100,'Shop #123')]);imp(1,[row('2026-11-02',-100,'Shop #456')]);return bal()});
 test('MT940 opening plus rows validation passes balanced fixture',900,()=>{let p=parseMt940(':20:STATEMENT\n:25:ACCT\n:60F:C261101CAD1000,00\n:61:261102D100,00NTRFNONREF//TX1\n:62F:C261102CAD900,00')[0];return p.balance});
 test('MT940 invalid statement closing rejected',null,()=>{let p=parseMt940(':20:STATEMENT\n:25:ACCT\n:60F:C261101CAD1000,00\n:61:261102D100,00NTRFNONREF//TX1\n:62F:C261102CAD800,00')[0];return p.balance});
