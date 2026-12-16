@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.15",
+  "version": "3.16",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "c68a32e1674e9eb8e21228498f06071659d453c03e591d4c90364a001a3522b5",
-  "notes": "New: hearts in the converter's currency lists, and your favourites at the bottom of the converter. Rent paid late now counts for the month it is for. Old unused code removed."
+  "sha256": "8b12bf2d322dd27f754c8e12cda59de55420d6b026c955c415335acd2d1870ef",
+  "notes": "Fixed: the currency search in the converter now filters while you type (Q, then QA \u2192 QAR)."
  },
  "linux": {
-  "version": "3.15",
+  "version": "3.16",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "New: hearts in the converter's currency lists, and your favourites at the bottom of the converter. Rent paid late now counts for the month it is for. Old unused code removed.",
+  "notes": "Fixed: the currency search in the converter now filters while you type (Q, then QA \u2192 QAR).",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "1dd3e21e5bbdf7cda8ca96bdbe05776d3ccc4f1de1396f0caea581f293ceeb79"
+   "sha256": "2ea8802bfe8cb7369e179ba7c8a2f3d6547b5bcd9ebb13eff86ae9fd7d01d4ff"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "fed9cd172d41948f13fff502d78fb396475ae8f69852e9c2c8d3aa3848988762"
+   "sha256": "085a5e0f43d5f7d77b06fa5a0143326df1608f20aa566e057c28525ef0cba859"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "ca2a7f4b9848844b9cc6ad0e16d5d1293f1542c63675a24b7eaef04a7e7700c0"
+   "sha256": "16be4711ab505e832c6d1d09b9545115e6eb02f83955cb4a920faf64f261e765"
   }
  }
 }
