@@ -1,9 +1,9 @@
-/* KJT Finance 3.16 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.17 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.16';
+const APP_VERSION = '3.17';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2975,7 +2975,8 @@ view().addEventListener('click', e => {
     case 'chk-all': state.chkAll = +d.id; render(); break;
     case 'edit-bal': balanceForm(+d.id, +d.bid); break;
     case 'chk-accept': run('UPDATE account_balances SET compare=2 WHERE id=?', [+d.id]); save(); toast('Kept the app’s balance. It will not ask about this one again.'); render(); break;
-    case 'chk-mode': case 'use-bank': chkMode(+d.id); break;
+    case 'chk-mode': chkMode(+d.id); break;
+    case 'use-bank': { const x = q('SELECT account_id FROM account_balances WHERE id=?', [+d.id])[0]; if (x) bankBalanceAsk([x.account_id]); } break;   /* 3.17: the same honest choice everywhere */
     case 'link-tx': navTo({ tab: 'money', msec: 'tx', txPer: 'all', txLink: el.dataset.link, txCat: '', txSearch: '', txAcct: '' }); break;
     case 'cat-tx': navTo({ tab: 'money', msec: 'tx', txPer: 'all', txCat: String(d.id), txSearch: '', txAcct: '' }); break;
     case 'app-import': appImport(); break;
@@ -4116,7 +4117,9 @@ function remindersCard() {
   return `<h2 class="sect" data-ftot="${nAll} coming">Coming up${nOd ? ` <span class="odbadge">${nOd} overdue</span>` : ''} <span class="sub">next 14 days</span></h2><div class="card">${odHtml}<div class="txns" style="margin-top:${nOd ? 6 : 0}px">` + restHtml + `</div></div>`;
 }
 /* ---- money tab ---- */
-const MSECS = [['tx', 'Transactions'], ['recurring', 'Recurring'], ['giving', 'Giving'], ['categories', 'Categories'], ['payees', 'Payees'], ['reports', 'Reports']];
+/* 3.17: who the money went to, or came from: "Paid to" on money out, "From" on money in, "Description" on a transfer */
+const payeeLabel = k => k === 'in' ? 'From' : k === 'transfer' ? 'Description' : 'Paid to';
+const MSECS = [['tx', 'Transactions'], ['recurring', 'Recurring'], ['giving', 'Giving'], ['categories', 'Categories'], ['payees', 'Paid to & from'], ['reports', 'Reports']];
 function renderMoney() {
   setTitle('Cash flow');
   state.msec = state.msec || 'tx';
@@ -4140,7 +4143,7 @@ function renderMoney() {
   const pq = document.getElementById('p-search'); if (pq) pq.oninput = () => { state.psearch = pq.value; clearTimeout(pq._t); pq._t = setTimeout(() => { const pos = pq.selectionStart; render(); const n = document.getElementById('p-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 350); };
   const fs = document.getElementById('tx-sort'); if (fs) fs.onchange = () => { state.txSort = fs.value; render(); };
 }
-const TXSORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['big', 'Largest amount'], ['small', 'Smallest amount'], ['payee', 'Payee A–Z'], ['cat', 'Category']];
+const TXSORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['big', 'Largest amount'], ['small', 'Smallest amount'], ['payee', 'Paid to / from A–Z'], ['cat', 'Category']];
 function txListHtml() {
   const per = state.txPer || 'm', sort = state.txSort || 'new', H = home();
   const ym = state.txMonth || today().slice(0, 7), y = +ym.slice(0, 4), m = +ym.slice(5, 7);
@@ -4178,7 +4181,7 @@ function txListHtml() {
     <div class="f2"><label class="f"><span>Account</span><select id="tx-acct"><option value="">All accounts</option>${accts.map(a => `<option value="${a.id}"${String(a.id) === String(state.txAcct || '') ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
     <label class="f"><span>Category</span><select id="tx-cat"><option value="">All categories</option><option value="none"${state.txCat === 'none' ? ' selected' : ''}>No category yet</option>${[['out', 'Expenses'], ['in', 'Income'], ['save', 'Savings & investments']].map(([k, l]) => { const T = tops.filter(c => c.kind === k).sort((a, b) => abc(a.name, b.name)); if (!T.length) return ''; const o = c => `<option value="${c.id}"${String(c.id) === String(state.txCat || '') ? ' selected' : ''}>${c.parent_id ? '\u00a0\u00a0\u00a0\u00a0↳ ' : ''}${esc(c.name)}</option>`; return `<optgroup label="${l}">${T.map(t => o(t) + C.rows.filter(x => x.parent_id === t.id).sort((a, b) => abc(a.name, b.name)).map(o).join('')).join('')}</optgroup>`; }).join('')}</select></label></div>
     <div class="f2"><label class="f"><span>Sort</span><select id="tx-sort">${TXSORTS.map(([k, l]) => `<option value="${k}"${k === sort ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label class="f"><span>Search</span><input id="tx-search" value="${esc(state.txSearch || '')}" placeholder="payee, note, amount…" autocomplete="off"></label></div>
+    <label class="f"><span>Search</span><input id="tx-search" value="${esc(state.txSearch || '')}" placeholder="name, note, amount…" autocomplete="off"></label></div>
     <div class="ie3"><div class="stat"><div class="k">In</div><div class="v up">${money(inn, H)}</div></div><div class="stat"><div class="k">Out</div><div class="v down">${money(out, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(inn - out)}">${money(inn - out, H)}</div></div></div>${xin || xout ? `<div class="sub" style="margin-top:4px">🔁 Transfers between your accounts, not counted above: ${xin ? 'in ' + money(xin, H) : ''}${xin && xout ? ' · ' : ''}${xout ? 'out ' + money(xout, H) : ''}</div>` : ''}
     ${unsorted && state.txCat !== 'none' ? `<button class="btn wide light sortcta" data-act="sort-uncat"><b>${unsorted}</b> without a category: choose one for them</button>` : ''}
     <div class="btns"><button class="btn" data-act="add-tx">+ New transaction</button><button class="btn light" data-act="bank-import"${state.txAcct ? ` data-id="${state.txAcct}"` : ''}>Import bank file</button></div>
@@ -4358,7 +4361,7 @@ function txForm(id, copyOf, preset) {
       <label class="f"><span>The fee is</span><select name="fee_side"><option value="from"${t.fee_side !== 'to' ? ' selected' : ''} data-r="fsf">paid on top, in the currency you give</option><option value="to"${t.fee_side === 'to' ? ' selected' : ''} data-r="fst">taken from what you receive</option></select></label>
       <p class="hint" data-r="xinfo" style="margin:0"></p></div>${t.to_est ? '<label class="switch" style="grid-column:1/-1"><span>This amount is an estimate: tick when it is the real amount from your statement</span><input type="checkbox" name="to_confirm"></label>' : ''}</div>
     <div id="cat-wrap"><label class="f"><span>Category</span><select name="category_id"></select></label>
-    ${field('payee', 'Payee (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
+    ${field('payee', payeeLabel(t.kind || 'out') + ' (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
     <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link && t.link !== 'split' ? t.link : '').replace('</select>', '')}<option value="split"${t.link === 'split' ? ' selected' : ''}>➗ Split between several…</option></select></label>
     <label class="f" id="formonth-wrap"${/:(payout|rent)$/.test(t.link || '') ? '' : ' hidden'}><span>For the month of (a late or early payment)</span><input type="month" name="for_month" value="${esc(t.date ? payMonth(t) : '')}"></label>
@@ -4371,6 +4374,7 @@ function txForm(id, copyOf, preset) {
     ${id ? jEntryHtml(t0) : ''}
     ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
     const sync = () => { const k = (box.querySelector('[name=kind]:checked') || {}).value || 'out';
+      { const pl = box.querySelector('[name=payee]'); const sp = pl && pl.closest('label') && pl.closest('label').querySelector('span'); if (sp) sp.textContent = payeeLabel(k) + ' (optional)'; }   /* 3.17 */
       box.querySelector('#to-wrap').style.display = k === 'transfer' ? '' : 'none';
       { const fa = box.querySelector('[name=account_id]'), ta = box.querySelector('[name=to_account_id]'), cu = id2 => ((accts.find(a => String(a.id) === String(id2)) || {}).currency || home());
         const tw = box.querySelector('#toamt-wrap'); if (tw) tw.style.display = k === 'transfer' && fa && ta && cu(fa.value) !== cu(ta.value) ? '' : 'none';
@@ -5148,7 +5152,7 @@ async function exportCsv(which) {
   const H = home(); let rows, name;
   if (which === 'tx') {
     const A = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
-    rows = [['Date', 'Type', 'Amount', 'Currency', 'Account', 'To account', 'Category', 'Payee', 'Note', 'Linked to']].concat(
+    rows = [['Date', 'Type', 'Amount', 'Currency', 'Account', 'To account', 'Category', 'Paid to / from', 'Note', 'Linked to']].concat(
       q('SELECT * FROM transactions ORDER BY date, id').map(t => [t.date, KIND_NAME[t.kind], t.amount, (A[t.account_id] || {}).currency || H, (A[t.account_id] || {}).name, t.to_account_id ? (A[t.to_account_id] || {}).name : '', t.kind === 'transfer' ? '' : cats().label(t.category_id), t.payee, t.note, t.link ? linkLabel(t.link) : '']));
     name = 'kjt-finance-transactions-' + today() + '.csv';
   } else if (which === 'assets') {
@@ -5296,7 +5300,7 @@ function reportSpec(a, b) {
 function drillSpec(S, L, title) { const H = home();
   const C = cats(), A = Object.fromEntries(q('SELECT id, name FROM accounts').map(x => [x.id, x.name])), tot = L.reduce((x, y) => x + y.v, 0);
   return { title, sub: `${fmtDate(S.a)} – ${fmtDate(S.b)} · in ${home()}, your share`, name: 'kjt-finance-detail',
-    tables: [{ cols: ['Date', 'Payee', 'Category', 'Account', 'Amount'], num: [4], rows: L.map(x => x.t ? [x.t.date, x.t.payee || '', C.label(x.t.category_id) || 'No category', A[x.t.account_id] || '', moneyTxt(x.v, H)] : [x.ym || '', x.label, x.note || '', '', moneyTxt(x.v, H)]), tot: ['', '', '', 'Total', moneyTxt(tot, H)] }] };
+    tables: [{ cols: ['Date', L.some(x => x.t && x.t.kind === 'out') ? (L.some(x => x.t && x.t.kind === 'in') ? 'Paid to / from' : 'Paid to') : 'From', 'Category', 'Account', 'Amount'], num: [4], rows: L.map(x => x.t ? [x.t.date, x.t.payee || '', C.label(x.t.category_id) || 'No category', A[x.t.account_id] || '', moneyTxt(x.v, H)] : [x.ym || '', x.label, x.note || '', '', moneyTxt(x.v, H)]), tot: ['', '', '', 'Total', moneyTxt(tot, H)] }] };
 }
 /* the transactions list exactly as filtered and sorted on the screen (all of it, not only what is scrolled into view) */
 let TXOUT = null;
@@ -5313,7 +5317,7 @@ function txOutSpec() {
     rows.length = 0; rows.push(...out2);
   }
   return { title: 'Transactions' + (o.what ? ': ' + o.what : ''), sub: o.period + ` · ${o.txs.length} transactions · in ${money(o.inn, H)}, out ${money(o.out, H)}, net ${money(o.inn - o.out, H)} (${H})`, name: 'kjt-finance-transactions',
-    tables: [{ cols: ['Date', 'Account', 'Payee', 'Category', 'Note', 'Amount', 'Currency', ''], rows, num: [5] }] };
+    tables: [{ cols: ['Date', 'Account', 'Paid to / from', 'Category', 'Note', 'Amount', 'Currency', ''], rows, num: [5] }] };
 }
 function printMenu() {
   openSheet(`<h2>Print or save as PDF</h2>
@@ -6343,7 +6347,7 @@ function importReview(parsed, accountId) {
    Deposits and payments side by side, grouped by category, subcategory, payee, account or month, or every transaction,
    as a table (totals at the bottom), as bars, or as a pie. All accounts: moves between your own accounts are left out
    (they cancel out). One account: everything in and out of it, like a bank statement, in its own currency. */
-const BD_BY = [['cat', 'Category'], ['sub', 'Subcategory'], ['payee', 'Payee'], ['acct', 'Account'], ['month', 'Month'], ['tx', 'Every transaction']];
+const BD_BY = [['cat', 'Category'], ['sub', 'Subcategory'], ['payee', 'Paid to / from'], ['acct', 'Account'], ['month', 'Month'], ['tx', 'Every transaction']];
 const BD_VIEW = [['table', 'Table'], ['bars', 'Bars'], ['pie', 'Pie']];
 function breakdownData(a, b) {
   const H = home(), C = cats(), A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x]));
@@ -6365,7 +6369,7 @@ function breakdownData(a, b) {
     if (by === 'tx') { rows.push({ k: t.payee || (t.kind === 'transfer' ? 'Transfer' : C.label(t.category_id)), date: day, sub: t.kind === 'transfer' ? (t.account_id === one ? 'to ' + ((A[t.to_account_id] || {}).name || '') : 'from ' + ((A[t.account_id] || {}).name || '')) : C.label(t.category_id), dep: v > 0 ? v : 0, pay: v < 0 ? -v : 0, id: t.id }); continue; }
     const key = by === 'cat' ? (t.kind === 'transfer' ? 'Transfers between your accounts' : top ? top.name : 'No category')
       : by === 'sub' ? (t.kind === 'transfer' ? 'Transfers between your accounts' : t.category_id ? C.label(t.category_id) : 'No category')
-      : by === 'payee' ? (t.payee ? nicePayee(t.payee) : '(no payee)')
+      : by === 'payee' ? (t.payee ? nicePayee(t.payee) : t.kind === 'in' ? '(no name)' : '(no payee)')
       : by === 'acct' ? ((A[t.account_id] || {}).name || '?')
       : day.slice(0, 7);
     const g = groups.get(key) || { k: key, dep: 0, pay: 0, n: 0 }; if (v > 0) g.dep += v; else g.pay -= v; g.n++; groups.set(key, g);
@@ -6483,9 +6487,9 @@ function renderTidy() {
     <div class="tpick">${g.map(c => `<label class="unrow"><input type="checkbox" data-tsc="${i}" value="${c.id}" checked><span>${esc(C.label(c.id))} <span class="sub">${c.n} transaction${c.n === 1 ? '' : 's'}${C.rows.some(x => x.parent_id === c.id) ? ' · has subcategories' : ''} · #${c.id}</span></span></label>`).join('')}</div>
     <div class="tact"><label class="f" style="margin:0;flex:1"><span>Merge the ticked ones into</span><select data-tinto="${i}">${g.map(c => `<option value="${c.id}">${esc(C.label(c.id))} (#${c.id}, ${c.n})</option>`).join('')}<option disabled>──────</option>${C.rows.filter(c => catRootKind(c, C) === catRootKind(g[0], C) && !g.some(x => x.id === c.id)).sort((a, b) => abc(C.label(a.id), C.label(b.id))).map(c => `<option value="${c.id}">${esc(C.label(c.id))}</option>`).join('')}</select></label>
     <button class="btn small" data-tidy="samecat|${i}">Merge</button><button class="btn small light" data-tidy="keepapart|${i}">Keep apart</button></div></div>`).join(''), 'The same category kept in two places splits your reports in two. Untick any you want to keep, choose where they go, or keep them apart (for example Insurance for the car and for the house).');
-  h += sec('Payees written differently', F.samePayees.length, F.samePayees.slice(0, 40).map((g, i) => `<div class="tidyrow"><div><b>${esc(g.slice().sort((a, b) => b.n - a.n)[0].payee)}</b><div class="sub">${g.map(r => esc(r.payee) + ' (' + r.n + ')').join(' · ')}</div></div>
+  h += sec('Names written differently', F.samePayees.length, F.samePayees.slice(0, 40).map((g, i) => `<div class="tidyrow"><div><b>${esc(g.slice().sort((a, b) => b.n - a.n)[0].payee)}</b><div class="sub">${g.map(r => esc(r.payee) + ' (' + r.n + ')').join(' · ')}</div></div>
     <button class="btn small" data-tidy="samepay|${i}">Merge…</button></div>`).join(''), 'The same name with different spaces, dashes or capitals, for example "Maple 1 - 112" and "Maple 1-112". Numbers must match, so different units are never mixed. Shops with branch numbers can be merged on the Payees page.');
-  h += sec('Payees in more than one category', F.mixed.length, F.mixed.map((r, i) => `<div class="tidyrow"><div><b>${esc(r.payee)}</b><div class="sub">${r.cats.map(c => esc(C.label(c.c)) + ' (' + c.n + ')').join(' · ')}</div></div>
+  h += sec('Names in more than one category', F.mixed.length, F.mixed.map((r, i) => `<div class="tidyrow"><div><b>${esc(r.payee)}</b><div class="sub">${r.cats.map(c => esc(C.label(c.c)) + ' (' + c.n + ')').join(' · ')}</div></div>
     <div class="tact"><select data-tmix="${i}">${r.cats.map(c => `<option value="${c.c}">${esc(C.label(c.c))} (${c.n})</option>`).join('')}<option disabled>──────</option>${catOptions('any', null).replace('<option value="">No category</option>', '')}</select><button class="btn small light" data-tidy="mixed|${i}">File all there</button></div></div>`).join(''), 'Sometimes right (a shop where you buy food and tools), often a slip. Choose the category (the most used is first) and file them all there.');
   h += sec('Money for a property, not linked to it', F.prop.length, F.prop.map((r, i) => `<div class="tidyrow tprop"><div><b>${esc(r.payee)}</b> <span class="sub">${r.n} ${r.kind === 'in' ? 'received' : 'paid'}</span>
       <select data-tlink="${i}">${linkOptions(r.sug)}</select></div><button class="btn small" data-tidy="prop|${i}">Link</button></div>`).join(''),
@@ -6986,6 +6990,7 @@ function cutFixSheet() {
       save(); closeSheet(); toast(`${n ? n + ' already in the balance' : ''}${n && k ? ' · ' : ''}${k ? k + ' kept' : ''}${n || k ? ' (Undo ↶ takes it back)' : ''}`); render(); };
   });
 }
+const OLD_PEND_DAYS = 7;
 function bankGaps(ids) {
   const out = [];
   for (const id of ids) { const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) continue;
@@ -6994,24 +6999,54 @@ function bankGaps(ids) {
     const p = reconPeriods(a).find(x => x.check.id === last.id);
     const appC = p ? p.expected : (balanceFn(a)(last.date));
     const bankV = a.type === 'credit' ? -last.balance : last.balance;
-    if (appC == null || Math.abs(bankV - appC) >= 0.5 / minorOf(a.currency || home())) out.push({ a, chk: last, bank: bankV, app: appC, diff: appC == null ? null : bankV - appC, pend: p ? p.pending : [], pendNet: p ? p.pendingNet : 0 }); }
+    const pend = p ? p.pending : [], sus = pendSuspects(a, last, pend);   /* 3.17: entries kept on top that the bank's file should have had */
+    const differs = appC == null || Math.abs(bankV - appC) >= 0.5 / minorOf(a.currency || home());
+    if (differs || sus.length) out.push({ a, chk: last, bank: bankV, app: appC, diff: appC == null ? null : bankV - appC, pend, pendNet: p ? p.pendingNet : 0, sus, onlyPend: !differs }); }
   return out;
 }
+/* 3.17: of your entries the bank has not shown at a bank balance, the ones it should have: a bank line of the same amount within 5 days
+   (typed twice), or more than OLD_PEND_DAYS older than the bank's balance (the bank would have it by then) */
+function pendSuspects(a, chk, pend) {
+  const cut = dstr(dnum(chk.date) - OLD_PEND_DAYS);
+  return (pend || []).filter(t => { if (t.clr === 'p') return false;
+    t.__twin = t.kind === 'transfer' ? null : q("SELECT * FROM transactions WHERE account_id=? AND kind=? AND id<>? AND ABS(amount-?)<0.005 AND ABS(julianday(date)-julianday(?))<=5 AND (bank_ok=2 OR import_id IS NOT NULL)", [a.id, t.kind, t.id, t.amount, t.date]).find(x => legConf(x, a.id)) || null;
+    return !!t.__twin || txDay(t, a.id) <= cut; });
+}
+/* 3.17: "The bank's is right" must leave the balance as the bank shows. Your entries the bank has not shown yet stay on top only when
+   they are recent (within 7 days of the bank's balance): older ones the bank would have shown by then, so they are listed one by one,
+   ticked to go (a duplicate or a mistake), and only what you leave ticked is removed (Undo brings them back). Transfers are never
+   removed here: they touch two accounts. Before you choose you see today's balance now and after; after, the message says it. */
 function bankBalanceAsk(ids) {
   const G = bankGaps(ids); if (!G.length) return toast('Balances agree with the bank ✓');
-  openSheet(`<h2>The bank and the app differ</h2><p class="sub" style="margin-top:0">Which balance is right? Choose for each account.</p>
-    ${G.map((g, i) => { const c = g.a.currency || home(); return `<div class="card" style="margin:0 0 10px;padding:10px"><b>${esc(g.a.name)}</b> <span class="sub">on ${fmtDate(g.chk.date)}</span>
-      <table class="artab"><tbody><tr><td>The bank says</td><td class="n"><b>${money(g.bank, c)}</b></td></tr><tr><td>The app says</td><td class="n">${g.app == null ? '—' : money(g.app, c)}</td></tr>${g.pend && g.pend.length ? `<tr><td class="sub">Not in the bank yet (${g.pend.length}): kept on top</td><td class="n sub">${money(g.pendNet, c)}</td></tr>` : ''}${g.diff != null ? `<tr><td>Difference</td><td class="n ${g.diff < 0 ? 'down' : 'up'}">${g.diff > 0 ? '+' : '−'}${money(Math.abs(g.diff), c)}</td></tr>` : ''}</tbody></table>
-      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>The bank’s is right</b> (recommended)<small style="display:block">Your balance becomes the bank’s from ${fmtDate(g.chk.date)}${g.pend && g.pend.length ? `, plus your ${g.pend.length} entr${g.pend.length > 1 ? 'ies' : 'y'} not in the bank yet` : ''}.</small></span></label>
+  const A = []; for (const g of G) { const c = g.a.currency || home(), cut = dstr(dnum(g.chk.date) - OLD_PEND_DAYS), sgn = t => txEffect(t, g.a.id, c) || 0;
+    const old = g.sus || [], del = old.filter(t => t.kind !== 'transfer');
+    const now = (acctBalance(g.a.id) || {}).balance || 0;
+    const afterAll = dryRun(() => { bankToStart(g.chk.id); for (const t of del) run('DELETE FROM transactions WHERE id=?', [t.id]); }, [g.a.id]).after[0];
+    const afterKeep = dryRun(() => bankToStart(g.chk.id), [g.a.id]).after[0];
+    A.push({ g, c, old, del, now, afterAll, afterKeep, sgn }); }
+  const ent = (x, t, k, on) => `<label class="chk oldp"><input type="checkbox" data-od="${k}" value="${t.id}"${t.kind === 'transfer' ? ' disabled' : on ? ' checked' : ''}><span><span class="txday">${fmtDate(txDay(t, x.g.a.id))}</span> ${esc(t.payee || t.note || cats().label(t.category_id) || '')} <b>${money(x.sgn(t), x.c)}</b>${t.__twin ? ` <span class="sub">probably the same as the bank’s line “${esc(t.__twin.payee || '')}” of ${fmtDate(t.__twin.date)}: counted twice</span>` : ''}${t.kind === 'transfer' ? ' <span class="sub">(a transfer: open it to fix; not removed here)</span>' : ''}</span></label>`;
+  openSheet(`<h2>${A.every(x => x.g.onlyPend) ? 'Entries the bank does not have' : 'The bank and the app differ'}</h2><p class="sub" style="margin-top:0">Which balance is right? Choose for each account.</p>
+    ${A.map((x, i) => { const g = x.g, c = x.c, recent = (g.pend || []).filter(t => !x.old.includes(t)); return `<div class="card" style="margin:0 0 10px;padding:10px"><b>${esc(g.a.name)}</b> <span class="sub">on ${fmtDate(g.chk.date)}</span>
+      <table class="artab"><tbody><tr><td>The bank says</td><td class="n"><b>${money(g.bank, c)}</b></td></tr><tr><td>${g.onlyPend ? 'Your balance today' : 'The app says'}</td><td class="n">${g.onlyPend ? money(x.now, c) : g.app == null ? '—' : money(g.app, c)}</td></tr></tbody></table>
+      ${g.onlyPend ? `<p class="sub" style="margin:4px 0">The app agrees with every line the bank has, but your balance also counts ${x.old.length} entr${x.old.length > 1 ? 'ies' : 'y'} the bank’s file does not have (below).</p>` : ''}
+      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>The bank’s is right</b> (recommended)<small style="display:block">Your balance today becomes <b data-aft="${i}">${money(x.afterAll, c)}</b> (now ${money(x.now, c)}).</small></span></label>
+      ${x.old.length || recent.length ? `<div class="oldbox" data-ob="${i}">
+        ${x.old.length ? `<p class="sub" style="margin:6px 0 2px"><b>${x.old.length} entr${x.old.length > 1 ? 'ies are' : 'y is'} in the app but not in the bank’s file:</b> counted twice, or more than ${OLD_PEND_DAYS} days older than the bank’s balance (the bank would have it by then). Ticked ones are removed so your balance is the bank’s; untick any that is real.</p>${x.old.map(t => ent(x, t, i, true)).join('')}` : ''}
+        ${recent.length ? `<p class="sub" style="margin:6px 0 2px"><b>${recent.length} recent entr${recent.length > 1 ? 'ies' : 'y'} the bank has not shown yet</b> (for example a cheque not cashed yet): ${recent.length > 1 ? 'they stay' : 'it stays'} counted on top of the bank’s balance. Tick one only if it is a mistake.</p>${recent.map(t => ent(x, t, i, false)).join('')}` : ''}</div>` : ''}
       ${g.a.type === 'credit' ? `<label class="freqo nbo"><input type="radio" name="g${i}" value="flip"><span><b>The bank shows it the other way round</b><small style="display:block">Some card files show what you owe as a plus. Then your balance becomes ${money(-g.bank, c)} (${g.bank > 0 ? 'owed' : 'in credit'}).</small></span></label>` : ''}
-      <label class="freqo nbo"><input type="radio" name="g${i}" value="keep"><span><b>The app’s is right</b><small style="display:block">Nothing changes, and it stops asking about this one.</small></span></label><label class="freqo nbo"><input type="radio" name="g${i}" value="later"><span><b>Decide later</b><small style="display:block">Nothing changes; it waits in 🔔 To check.</small></span></label></div>`; }).join('')}
+      <label class="freqo nbo"><input type="radio" name="g${i}" value="keep"><span><b>The app’s is right</b><small style="display:block">Nothing changes (${money(x.now, c)}), and it stops asking about this one.</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="g${i}" value="later"><span><b>Decide later</b><small style="display:block">Asked again next time.</small></span></label></div>`; }).join('')}
     <div class="btns"><button class="btn" data-f="ok">Done</button></div>`, box => {
-    box.onclick = e => { if (e.target.dataset.f !== 'ok') return; let n = 0;
-      G.forEach((g, i) => { const v = (box.querySelector(`[name=g${i}]:checked`) || {}).value;
-        if (v === 'bank') { bankToStart(g.chk.id); n++; }
-        else if (v === 'flip') { bankToStart(g.chk.id, true); n++; }
+    const upd = i => { const x = A[i], del = [...box.querySelectorAll(`[data-od="${i}"]:checked`)].map(e => +e.value);
+      const v = dryRun(() => { bankToStart(x.g.chk.id); for (const id of del) run("DELETE FROM transactions WHERE id=? AND kind<>'transfer'", [id]); }, [x.g.a.id]).after[0]; const b = box.querySelector(`[data-aft="${i}"]`); if (b) b.textContent = money(v, x.c); };
+    box.onchange = e => { const o = e.target.dataset.od; if (o != null) upd(+o); const m = /^g(\d+)$/.exec(e.target.name || ''); if (m) { const ob = box.querySelector(`[data-ob="${m[1]}"]`); if (ob) ob.hidden = e.target.value !== 'bank'; } };
+    box.onclick = e => { if (e.target.dataset.f !== 'ok') return; const msg = [];
+      A.forEach((x, i) => { const g = x.g, v = (box.querySelector(`[name=g${i}]:checked`) || {}).value;
+        if (v === 'bank' || v === 'flip') { const ids = [...box.querySelectorAll(`[data-od="${i}"]:checked`)].map(e => +e.value);
+          bankToStart(g.chk.id, v === 'flip'); for (const id of ids) run('DELETE FROM transactions WHERE id=? AND kind<>\'transfer\'', [id]);
+          BALC = {}; PFROM = {}; const nb = (acctBalance(g.a.id) || {}).balance; msg.push(`${g.a.name}: ${money(nb, x.c)}${ids.length ? ` (${ids.length} removed)` : ''}`); }
         else if (v === 'keep') run('UPDATE account_balances SET compare=2 WHERE id=?', [g.chk.id]); });
-      save(); closeSheet(); toast(n ? `${n} balance${n > 1 ? 's' : ''} now as the bank shows (Undo ↶ takes it back)` : 'Kept as it was'); render(); };
+      save(); closeSheet(); toast(msg.length ? `Now as the bank shows: ${msg.join(' · ')} (Undo ↶ takes it back)` : 'Kept as it was'); render(); };
   });
 }
 /* 2.4: a bank balance becomes a starting point: your entries the bank has not shown yet stay counted on top of it
@@ -7196,7 +7231,7 @@ function multiEditForm(ids) {
   openSheet(`<h2>Change ${ids.length} transaction${ids.length > 1 ? 's' : ''}</h2><p class="sub">Only what you change here is changed; the rest stays as it is.</p>
     <label class="f"><span>Category</span><select name="cat"><option value="keep">Keep as it is</option>${catOptions('any', null).replace('<option value="">No category</option>', '<option value="none">No category</option>')}</select></label>
     <label class="f"><span>Account</span><select name="acct"><option value="keep">Keep as it is</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
-    ${field('payee', 'Payee', '', 'autocomplete="off" placeholder="keep as it is"')}
+    ${field('payee', 'Paid to / from', '', 'autocomplete="off" placeholder="keep as it is"')}
     ${field('date', 'Date', '', 'type="date"')}<p class="hint">Leave the date empty to keep each one's date.</p>
     <label class="f"><span>Linked to something you own</span><select name="link"><option value="keep">Keep as it is</option>${linkOptions('').replace('<option value="">Not linked</option>', '<option value="none">Not linked</option>')}</select></label>
     <div class="btns"><button class="btn" data-f="save">Change ${ids.length}</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
@@ -8316,7 +8351,7 @@ function payeesHtml() {
   let rows = payeeList(); if (srch) rows = rows.filter(r => low(r.payee).includes(srch));
   rows.sort(srt === 'n' ? (a, b) => b.n - a.n : srt === 'amt' ? (a, b) => (b.outv + b.inv) - (a.outv + a.inv) : srt === 'last' ? (a, b) => (b.last < a.last ? -1 : 1) : (a, b) => abc(a.payee, b.payee));
   const sel = state.psel || new Set();
-  let h = `<h2 class="sect">Payees <span class="sub">who you pay and who pays you</span></h2><div class="card">
+  let h = `<h2 class="sect">Paid to &amp; from <span class="sub">who you pay and who pays you</span></h2><div class="card">
     <div class="btns" style="margin-top:0"><button class="btn" data-go="tidy">🧹 Tidy up categories and payees</button></div>
     <div class="f2"><label class="f"><span>Sort</span><select id="p-sort">${[['name', 'Name A–Z'], ['cat', 'By category (groups)'], ['n', 'Most used'], ['amt', 'Largest total'], ['last', 'Most recent']].map(([k, l]) => `<option value="${k}"${k === srt ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f"><span>Search</span><input id="p-search" value="${esc(state.psearch || '')}" autocomplete="off" placeholder="name…"></label></div>
@@ -8691,6 +8726,10 @@ function checkItems() {
     if (p.status === 'mismatch' && p.expected != null) out.push({ key: 'rec:' + a.id + ':' + last.id, ico: '⚖️', title: `${esc(a.name)}: the bank and the app differ`,
       sub: `On ${fmtDate(last.date)} the bank says <b>${sh(bank)}</b>, the app says <b>${sh(p.expected)}</b> (difference ${p.gap > 0 ? '+' : '−'}${money(Math.abs(p.gap), c)}). Which is right?${p.pending && p.pending.length ? ` Your ${p.pending.length} entr${p.pending.length > 1 ? 'ies' : 'y'} not in the bank yet ${p.pending.length > 1 ? 'are' : 'is'} left out of this and stay${p.pending.length > 1 ? '' : 's'} counted.` : ''}`,
       btns: `<button class="btn small" data-act="use-bank" data-id="${last.id}">The bank’s</button><button class="btn light small" data-act="chk-accept" data-id="${last.id}">The app’s</button><button class="btn light small" data-act="recon" data-id="${a.id}">Find why</button>` });
+    else if (p.status !== 'nostart' && p.status !== 'unknown' && pendSuspects(a, last, p.pending).length) { const S = pendSuspects(a, last, p.pending);   /* 3.17 */
+      out.push({ key: 'sus:' + a.id + ':' + last.id + ':' + S.map(t => t.id).join('.'), ico: '⚖️', title: `${esc(a.name)}: ${S.length} entr${S.length > 1 ? 'ies' : 'y'} the bank does not have`,
+        sub: `The bank’s balance of ${fmtDate(last.date)} agrees with every line it has, but your balance also counts ${S.map(t => `<b>${fmtDate(t.date)} ${esc(t.payee || '')} ${money(t.amount, c)}</b>`).slice(0, 3).join(', ')}${S.length > 3 ? '…' : ''}: ${S.some(t => t.__twin) ? 'probably counted twice' : 'not in the bank’s file'}.`,
+        btns: `<button class="btn small" data-act="use-bank" data-id="${last.id}">See and put right</button>` }); }
     else if (p.status === 'nostart' || p.status === 'unknown') out.push({ key: 'unv:' + a.id + ':' + last.id, ico: '❔', title: `${esc(a.name)}: cannot compare with the bank yet`,
       sub: p.status === 'nostart' ? 'The app has no balance to start from before this one. Type the opening balance from a statement (or import a bank file that has it).' : 'A transfer between currencies needs the amount that arrived. Open it and type it from your statement.',
       btns: `<button class="btn light small" data-act="recon" data-id="${a.id}">Look at it</button>` });

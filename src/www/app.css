@@ -1318,3 +1318,6 @@ header#top h1 .rbadge { flex: none; margin-left: 0; }
 .convfav .item .r { text-align: right; }
 
 [hidden] { display: none !important; }   /* 3.16: "hidden" always hides, whatever the display style */
+
+.oldbox { border-left: 3px solid var(--warn, #c80); padding-left: 8px; margin: 4px 0 6px; }
+.oldp { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
