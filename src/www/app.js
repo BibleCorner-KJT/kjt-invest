@@ -1,9 +1,9 @@
-/* KJT Finance 3.21 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.22 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.21';
+const APP_VERSION = '3.22';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -2030,6 +2030,7 @@ function renderAccounts() {
   let body = '';
   let owed = 0;
   let offBody = '', seenOff = false;
+  const G = {};   /* 3.22: each kind of account, put in the order you chose (Arrange) */
   for (const [type, label] of Object.entries(ACCT_TYPES).concat([['_off', 'Hidden and closed']])) {
     const list = groups[type]; if (!list) continue; if (type === '_off') { offBody = body; body = ''; seenOff = true; }
     let gsum = 0; const rowsH = list.map(a => {
@@ -2043,8 +2044,9 @@ function renderAccounts() {
         ${cr && a.credit_limit ? `<div class="sub">limit ${money(a.credit_limit, c, { dec: 0 })}${b ? ` · <b class="${a.credit_limit + b.balance < 0 ? 'down' : 'up'}">${money(a.credit_limit + b.balance, c, { dec: 0 })} left</b>` : ''}</div>` : ''}</div>
         <div class="ar"><div class="av${mine < 0 ? ' down' : ''}${a.no_total ? ' nototv' : ''}">${mine == null ? '—' : money(mine, c)}</div>${c !== H && hv != null ? `<div class="sub">${money(hv, H)}</div>` : ''}${used != null ? `<div class="sub${used > .7 ? ' down' : ''}">${Math.round(used * 100)}% used</div>` : ''}</div>
         ${used != null ? limitBar(used) : ''}</div>`; }).join('');
-    body += `<div class="card acard${folded().has('accounts:grp:' + type) ? ' folded' : ''}" data-t="${type}"${typeColor(type) ? ` style="--tc:${typeColor(type)}"` : ''}><h2 class="gh" data-agrp="${type}" title="Fold or unfold"><span class="ghl"><span class="gbadge">${acctIcon(type)}</span><span class="gname">${ACCT_GROUP[type] || label}</span>${list.length > 1 ? `<span class="gcount">${list.length}</span>` : ''}</span><span class="gt ${gsum < -0.005 ? 'down' : ''}">${list.some(x => x.no_total) ? `<small class="sub" title="Left out of this total">⊘ ${list.filter(x => x.no_total).length} left out</small> ` : ''}${money(gsum, H)}</span><svg class="gfold" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></h2><div class="alist">${rowsH}</div></div>`;
+    G[type] = `<div class="card acard${folded().has('accounts:grp:' + type) ? ' folded' : ''}" data-t="${type}"${typeColor(type) ? ` style="--tc:${typeColor(type)}"` : ''}><h2 class="gh" data-agrp="${type}" title="Fold or unfold"><span class="ghl"><span class="gbadge">${acctIcon(type)}</span><span class="gname">${ACCT_GROUP[type] || label}</span>${list.length > 1 ? `<span class="gcount">${list.length}</span>` : ''}</span><span class="gt ${gsum < -0.005 ? 'down' : ''}">${list.some(x => x.no_total) ? `<small class="sub" title="Left out of this total">⊘ ${list.filter(x => x.no_total).length} left out</small> ` : ''}${money(gsum, H)}</span><svg class="gfold" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></h2><div class="alist">${rowsH}</div></div>`;
   }
+  const h0 = h;
   h += `<h2 class="sect">Total</h2><div class="card hero"><div class="label">Cash & bank (${H})</div><div class="big">${whole(total, H)}</div>
     ${owed > 0.005 ? `<div class="sub">${whole(total + owed, H)} in accounts and cash, less ${whole(owed, H)} owed</div>` : ''}
     ${yearly ? `<div class="sub">About ${whole(yearly, H)} interest a year</div>` : ''}</div>`;
@@ -2067,10 +2069,13 @@ function renderAccounts() {
              exp.length ? `<span class="warn-t">${exp.map(([a, e]) => esc(a.name) + (e.gone ? ' expired' : ' expires ' + e.label)).join(' · ')}</span>` : '']
     });
   }
+  const sumH = h.slice(h0.length); h = h0; offBody = G._off || ''; seenOff = false;
+  const ord = acctOrder().filter(k => k === 'summary' || G[k]); body = ord.filter(k => k !== 'summary').map(k => G[k]).join('');
   let offSum = 0; for (const a of groups._off || []) { const b = acctBalance(a.id), hv = b && !a.no_total ? conv(b.balance * shareOf(a), a.currency || H, H) : null; if (hv != null) offSum += hv; }
-  h += `<h2 class="sect"${as.length ? ` data-ftot="${esc(whole(total - offSum, H))}"` : ''}>Your accounts</h2>`;
-  if (seenOff) { const off = body; body = offBody; offBody = off; }   /* body = the open ones; offBody = hidden and closed */
-  h += as.length ? (body || '<div class="card empty">Every account is hidden or closed.</div>') : `<div class="card empty">No accounts yet. Add your chequing and savings accounts, credit cards, and cash on hand.</div>`;
+  const hdr = `<h2 class="sect"${as.length ? ` data-ftot="${esc(whole(total - offSum, H))}"` : ''}>Your accounts</h2>`;
+  if (as.length) h += `<div class="arrbar"><button class="btn light small" data-act="arrange-accounts">⇅ Arrange this page</button></div>`;
+  if (!body) h += sumH + hdr + (as.length ? '<div class="card empty">Every account is hidden or closed.</div>' : `<div class="card empty">No accounts yet. Add your chequing and savings accounts, credit cards, and cash on hand.</div>`);
+  else { let first = true, need = true; for (const k of ord) { if (k === 'summary') { h += sumH; need = true; continue; } if (need) { h += first ? hdr : '<h2 class="sect">More accounts</h2>'; first = need = false; } h += G[k]; } }   /* groups after the summary sit under their own heading, not inside it */
   if (offBody) h += `<h2 class="sect" data-fdef="1" data-ftot="${esc(whole(offSum, H))}">Hidden and closed <span class="sub">${(groups._off || []).length} · still counted if they hold money</span></h2>` + offBody;
   h += `<button class="btn wide" data-act="add-account">+ Add account</button><button class="btn wide light" data-act="colours">🎨 Colours of accounts and kinds of account</button>`;   /* 3.12: at the bottom, outside any folded section */
   if (as.length) h += `<button class="btn wide light" data-act="recon" data-id="">Reconcile with the bank</button>`;
@@ -2314,6 +2319,24 @@ function curBadge(c) {
   let col = CUR_COL[c]; if (!col) { let h = 0; for (const ch of String(c)) h = (h * 31 + ch.charCodeAt(0)) % 360; col = `hsl(${h} 42% 36%)`; }
   const s = CUR_SIGN[c] || String(c).slice(0, 2);
   return `<span class="cbadge${s.length > 2 ? ' sm' : ''}" style="background:${col}" aria-hidden="true">${esc(s)}</span>`;
+}
+/* 3.22: the Bank accounts & cash page in any order you like (Arrange), as on the Prices page: the summary and each kind of account */
+const ACCT_SECS = () => [['summary', 'Summary (total, money in and out)'], ...Object.keys(ACCT_TYPES).map(t => [t, ACCT_GROUP[t] || ACCT_TYPES[t]])];
+function acctOrder() { let o = []; try { o = JSON.parse(getSetting('accounts_order', '[]')) || []; } catch (e) { o = []; }
+  const S = ACCT_SECS(); o = o.filter(k => S.some(x => x[0] === k)); for (const [k] of S) if (!o.includes(k)) o.push(k); return o; }
+function arrangeAccounts() {
+  const S = ACCT_SECS(), have = new Set(['summary', ...q('SELECT DISTINCT type FROM accounts').map(r => r.type)]);
+  const ord = () => acctOrder().filter(k => have.has(k));
+  const draw = box => { const o = ord(), nm = k => S.find(x => x[0] === k)[1];
+    box.querySelector('#arr').innerHTML = o.map((k, i) => `<div class="item nolink"><span class="fn"><b>${i + 1}.</b> ${esc(nm(k))}</span><span class="favmv"><button class="mv" data-mv="${k}|-1" aria-label="Move ${esc(nm(k))} up"${i === 0 ? ' disabled' : ''}>▲</button><button class="mv" data-mv="${k}|1" aria-label="Move ${esc(nm(k))} down"${i === o.length - 1 ? ' disabled' : ''}>▼</button><button class="mv" data-mv="${k}|top" aria-label="Put ${esc(nm(k))} at the top"${i === 0 ? ' disabled' : ''}>⤒</button></span></div>`).join(''); };
+  openSheet(`<h2>Arrange Bank accounts & cash</h2><p class="sub">▲ ▼ move a section; ⤒ puts it at the top. Hidden and closed accounts stay at the bottom.</p><div class="list" id="arr"></div>
+    <div class="btns"><button class="btn" data-f="done">Done</button><button class="btn light" data-f="reset">Back to the usual order</button></div>`, box => {
+    draw(box);
+    box.onclick = e => { const m = e.target.closest('[data-mv]'), f = e.target.closest('[data-f]');
+      if (m) { const [k, d] = m.dataset.mv.split('|'), vis = ord(), i = vis.indexOf(k), j = d === 'top' ? 0 : Math.max(0, Math.min(vis.length - 1, i + +d));
+        vis.splice(i, 1); vis.splice(j, 0, k); const all = acctOrder(), rest = all.filter(x => !have.has(x));
+        setSetting('accounts_order', JSON.stringify([...vis, ...rest])); save('auto'); draw(box); render(); }
+      else if (f) { if (f.dataset.f === 'reset') { setSetting('accounts_order', '[]'); save('auto'); render(); } closeSheet(); } }; });
 }
 /* 3.4: the Prices page is made of sections you can put in any order (Arrange) */
 const PRICE_SECS = [['metals', 'Precious metals'], ['chart', 'Price over time'], ['watch', 'Stocks & funds'], ['conv', 'Currency converter (with your favourites)'], ['pair', 'Sources for the converter\'s pair']];
@@ -3180,6 +3203,7 @@ view().addEventListener('click', e => {
     case 'asset-report': assetReport(el.dataset.which || null); break;
     case 'mmex-import': mmexImport(); break;
     case 'arrange-prices': arrangePrices(); break;
+    case 'arrange-accounts': arrangeAccounts(); break;
     case 'colours': coloursSheet(); break;
     case 'mmex-undo': mmexRestore(); break;
     case 'undo-import': undoImport(+d.id); break;

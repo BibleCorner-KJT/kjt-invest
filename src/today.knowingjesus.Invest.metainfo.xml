@@ -38,6 +38,11 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.22" date="2026-12-17">
+      <description>
+        <p>Arrange the Bank accounts and cash page as you like (the summary and each kind of account), as on the Prices page. With everything from 3.21.</p>
+      </description>
+    </release>
     <release version="3.21" date="2026-12-17">
       <description>
         <p>One rule for every balance, as in Money Manager Ex and My Expenses: the opening balance plus every entry. Old starting points in the middle of a history become checks, and the difference they made becomes a visible correction; every balance stays the same. Each account page shows how its balance adds up. Back up some accounts on their own and bring back only those. A safety copy of all your data every day.</p>
