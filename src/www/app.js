@@ -1,9 +1,9 @@
-/* KJT Finance 3.17 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.18 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.17';
+const APP_VERSION = '3.18';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -4027,6 +4027,7 @@ function ledgerOf(id) {
   const P = [0], U = [0], keys = [], dates = [];
   for (const [k, t] of txs) { const v = txEffect(t, id, cur); P.push(P[P.length - 1] + (v == null ? 0 : mn(v))); U.push(U[U.length - 1] + (v == null ? 1 : 0)); keys.push(k); dates.push(k.slice(0, 10)); }
   const anchors = q('SELECT id, date, balance, created, cut, note, cov_from FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0) ORDER BY date, id', [id])
+    .sort(balOrder)   /* 3.17: the same order everywhere: day and time of day, then when it was made */
     .map(b => { const key = chkKey(b); let carry = 0;   /* 2.9: your entries before it that the bank had not shown: still yours, carried past it */
       if (!BAKED(b)) for (const [k, t] of txs) { if (k > key) break; if (pendAt(t, id, b, k.slice(0, 10))) { const v = txEffect(t, id, cur); if (v != null) carry += mn(v); } }
       return { id: b.id, date: b.date, key, c: (cr ? -mn(b.balance) : mn(b.balance)) + carry, carry, note: b.note }; });
@@ -6691,7 +6692,7 @@ function reconPeriods0(a) {   /* 2.3: every balance check against what the app c
   const all = q('SELECT id, date, to_date, created, kind, amount, to_amount, to_est, transit, clr, account_id, to_account_id, category_id, nobal, bank_ok, import_id, import_id2, payee FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id])
     .map(t => [ckKey(txDay(t, a.id), t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1].id - y[1].id);
   const sg = b => a.type === 'credit' ? -b : b, cc = (cats().rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id;
-  const rows = bs.map(r => ({ r, key: chkKey(r) })).sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : x.r.id - y.r.id);
+  const rows = bs.map(r => ({ r, key: chkKey(r) })).sort((x, y) => balOrder(x.r, y.r));
   let base = { row: null, key: '', c: 0 }, j = 0, lastGap = 0;
   for (const { r, key } of rows) {
     const carryOf = b => { if (BAKED(b)) return 0; let c = 0; for (const [k, t] of all) { if (k > chkKey(b)) break; if (pendAt(t, a.id, b, k.slice(0, 10))) { const v = txEffect(t, a.id, cur); if (v != null) c += mn(v); } } return c; };
@@ -6994,7 +6995,7 @@ const OLD_PEND_DAYS = 7;
 function bankGaps(ids) {
   const out = [];
   for (const id of ids) { const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) continue;
-    const last = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date DESC, COALESCE(created,0) DESC, id DESC LIMIT 1', [id])[0];
+    const last = latestBal(id);
     if (!last || last.compare !== 1) continue;
     const p = reconPeriods(a).find(x => x.check.id === last.id);
     const appC = p ? p.expected : (balanceFn(a)(last.date));
@@ -7054,7 +7055,17 @@ function bankBalanceAsk(ids) {
 function bankToStart(bid, flip) {   /* 2.9: the bank's own number; your entries it has not shown yet are carried past it by the ledger (not baked in) */
   const x = q('SELECT * FROM account_balances WHERE id=?', [bid])[0]; if (!x) return;
   run('UPDATE account_balances SET compare=NULL, balance=? WHERE id=?', [flip ? -x.balance : x.balance, bid]);
+  /* 3.17: another starting balance on the same day (an earlier choice, one you typed, one from another device) must not win over the
+     bank's: it is set aside (kept, no longer used). Then make sure the bank's balance is the one in use; set aside whatever overrides it */
+  run("UPDATE account_balances SET compare=2, note=TRIM(COALESCE(note,'') || ' (set aside: replaced by the bank''s balance)') WHERE account_id=? AND date=? AND id<>? AND (compare IS NULL OR compare=0)", [x.account_id, x.date, bid]);
+  for (let g = 0; g < 5; g++) { BALC = {}; const L = ledgerOf(x.account_id), r = ledgerAt(L, x.date); if (!r || !r.from || r.from.id === bid) break;
+    run("UPDATE account_balances SET compare=2, note=TRIM(COALESCE(note,'') || ' (set aside: replaced by the bank''s balance)') WHERE id=?", [r.from.id]); }
+  BALC = {};
 }
+/* 3.17: one order for balances on the same day, used everywhere: the day and time of day (a count during the day comes before the
+   end of the day), then when it was made, then its number */
+const latestBal = id => q("SELECT * FROM account_balances WHERE account_id=? AND COALESCE(note,'') NOT LIKE '%(set aside:%'", [id]).sort(balOrder).pop();   /* 3.17: set-aside starting balances are history, not the latest */
+function balOrder(x, y) { const a = chkKey(x), b = chkKey(y); return a < b ? -1 : a > b ? 1 : ((x.created || 0) - (y.created || 0)) || (x.id - y.id); }
 async function chkMode(bid) {
   const x = q('SELECT * FROM account_balances WHERE id=?', [bid])[0]; if (!x) return; const to = x.compare ? null : 1;
   const D = dryRun(() => { if (to) run('UPDATE account_balances SET compare=? WHERE id=?', [to, bid]); else bankToStart(bid); }, [x.account_id]), ch = balChanges([x.account_id], D);
@@ -7093,7 +7104,7 @@ function renderRecon(id) {
   const off = months.filter(m => m.diff), tot = ps.reduce((s, p) => s + p.diff, 0), fixes = ps.reduce((s, p) => s + p.fix, 0);
   const show = v => cr ? money(Math.abs(v), c) : money(v, c), sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(v), c);
   /* 2.6: in plain words: what the bank said last, what the app has for that day, and the two choices */
-  const lastB = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date DESC, COALESCE(created,0) DESC, id DESC LIMIT 1', [id])[0], lp = lastB ? ps.find(p => p.check.id === lastB.id) : null;
+  const lastB = latestBal(id), lp = lastB ? ps.find(p => p.check.id === lastB.id) : null;
   const bankV = lastB ? (cr ? -lastB.balance : lastB.balance) : null, appV = lp ? lp.expected : null, gap = bankV != null && appV != null ? bankV - appV : null, same = gap != null && Math.abs(gap) < 0.5 / minorOf(c);
   const who = isCash ? 'Your count' : cr ? 'The statement' : 'The bank';
   let h = `<div class="card"><h2 style="margin:0 0 4px">${isCash ? 'Your cash count and the app' : 'The bank and the app'}</h2>
@@ -8720,7 +8731,7 @@ function checkItems() {
   /* 2.6: one plain question per account, about the LATEST balance from the bank only: the bank says X, the app says Y; which is right?
      Earlier differences that are already settled (the latest agrees) are not asked about again: they are in Reconcile, month by month. */
   for (const a of q('SELECT * FROM accounts').filter(acctOpen)) {
-    const last = q('SELECT * FROM account_balances WHERE account_id=? ORDER BY date DESC, COALESCE(created,0) DESC, id DESC LIMIT 1', [a.id])[0]; if (!last || last.compare !== 1) continue;
+    const last = latestBal(a.id); if (!last || last.compare !== 1) continue;
     const p = reconPeriods(a).find(x => x.check.id === last.id); if (!p) continue;
     const c = a.currency || H, cr = a.type === 'credit', bank = cr ? -last.balance : last.balance, sh = v => cr ? money(Math.abs(v), c) : money(v, c);
     if (p.status === 'mismatch' && p.expected != null) out.push({ key: 'rec:' + a.id + ':' + last.id, ico: '⚖️', title: `${esc(a.name)}: the bank and the app differ`,

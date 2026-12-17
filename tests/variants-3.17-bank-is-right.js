@@ -42,6 +42,16 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   ok('…and the balance becomes the bank\'s, 784.50', bal() === 784.5, bal());
   setup(); run("INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(1,?,'out',30,'Cheque',5)", [D(12)]);
   f = { acctId: '77', format: 'OFX', txs: [{ date: D(20), amount: -40, payee: 'Hydro', ref: 'A2' }], balance: 850, balDate: D(10) }; commitImport(f, 1, prepareImport(f, 1, {})); await choose();
+  // case 5 (the phone): a second starting balance on the same day as the bank's, made earlier but with a newer number (as from a sync)
+  setup(); f = { acctId: '77', format: 'OFX', txs: [{ date: D(20), amount: -40, payee: 'Hydro', ref: 'A2' }], balance: 500, balDate: D(10) }; commitImport(f, 1, prepareImport(f, 1, {}));
+  run("INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(1,?,950,'typed',2)", [D(10)]); run("INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(1,?,'in',100,'Later',9)", [D(3)]);
+  const b5 = bal(); r = await choose();
+  ok('Case 5: the dialog says the balance becomes the bank\'s 500 + 100 after = 600 (not the other starting balance)', /600/.test(r.shown || ''), [b5, r.shown]);
+  ok('…and it does', bal() === 600, bal());
+  ok('…the other starting balance is kept, set aside', q("SELECT COUNT(*) n FROM account_balances WHERE balance=950 AND compare=2 AND note LIKE '%set aside%'")[0].n === 1);
+  ok('…no more question about it', bankGaps([1]).length === 0);
+  setup(); run("INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(1,?,'out',30,'Cheque',5)", [D(12)]);
+  f = { acctId: '77', format: 'OFX', txs: [{ date: D(20), amount: -40, payee: 'Hydro', ref: 'A2' }], balance: 850, balDate: D(10) }; commitImport(f, 1, prepareImport(f, 1, {})); await choose();
   const a = await assets(); ok('The Assets page shows the same balance', /820/.test(a) || /820/.test(view().textContent), a.slice(0, 200));
   } catch (e) { res.push('FAIL threw: ' + (e.stack || e)); } return res; });
 console.log(R.join('\n')); if (errs.length) console.log('PAGEERRORS', errs.slice(0, 3)); const f = R.filter(x => x.startsWith('FAIL')).length; console.log(`${R.length - f}/${R.length} passed`); await b.close(); })();
