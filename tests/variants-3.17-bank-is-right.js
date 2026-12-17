@@ -10,7 +10,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   const assets = async () => { state.tab = 'accounts'; state.accountId = null; render(); await W(150); const r = [...view().querySelectorAll('[data-acct="1"], [data-id="1"]')].map(e => e.textContent).join(' '); return r; };
   const choose = async (untick) => { closeSheet(); bankBalanceAsk([1]); await W(200); if (document.getElementById('sheet').hidden) return { txt: 'NO DIALOG', shown: 'NO DIALOG' }; const box = document.querySelector('#sheet .sheet-box'); const txt = box.textContent;
     if (untick) for (const c of box.querySelectorAll('[data-od]')) { c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); }
-    const shown = (box.querySelector('[data-aft="0"]') || {}).textContent; box.querySelector('[data-f=ok]').click(); await W(300); return { txt, shown }; };
+    const shown = (box.querySelector('[data-aft="0"]') || {}).textContent; if (/more is counted on top that is not listed/.test(txt)) res.push("FAIL false warning: " + txt.slice(0, 200)); box.querySelector('[data-f=ok]').click(); await W(300); return { txt, shown }; };
   const setup = () => { fresh(); run("INSERT INTO accounts(id,name,type,currency) VALUES(1,'Chequing','chequing','CAD')"); run("INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(1,?,1000,'Opening',1)", [D(60)]);
     const f0 = { acctId: '77', format: 'OFX', txs: [{ date: D(50), amount: -100, payee: 'Grocer', ref: 'A1' }] }; commitImport(f0, 1, prepareImport(f0, 1, {})); };
   // case 1: the bank's file has a balance that differs from the app by a line the app does not have
@@ -50,6 +50,11 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   ok('…and it does', bal() === 600, bal());
   ok('…the other starting balance is kept, set aside', q("SELECT COUNT(*) n FROM account_balances WHERE balance=950 AND compare=2 AND note LIKE '%set aside%'")[0].n === 1);
   ok('…no more question about it', bankGaps([1]).length === 0);
+  // case 6: a balance correction the app made earlier (to match an older bank balance), on a day the bank's file covers
+  setup(); f = { acctId: '77', format: 'OFX', txs: [{ date: D(20), amount: -40, payee: 'Hydro', ref: 'A2' }], balance: 500, balDate: D(10) }; commitImport(f, 1, prepareImport(f, 1, {}));
+  run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,created) VALUES(1,?,'in',300,'Balance correction',?,5)", [D(15), corrCat()]);
+  const b6 = bal(); r = await choose();
+  ok('Case 6: a balance correction is not carried on top: the balance becomes the bank\'s 500', /500/.test(r.shown || '') && bal() === 500, [b6, r.shown, bal()]);
   setup(); run("INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(1,?,'out',30,'Cheque',5)", [D(12)]);
   f = { acctId: '77', format: 'OFX', txs: [{ date: D(20), amount: -40, payee: 'Hydro', ref: 'A2' }], balance: 850, balDate: D(10) }; commitImport(f, 1, prepareImport(f, 1, {})); await choose();
   const a = await assets(); ok('The Assets page shows the same balance', /820/.test(a) || /820/.test(view().textContent), a.slice(0, 200));

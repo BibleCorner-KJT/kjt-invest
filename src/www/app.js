@@ -1,9 +1,9 @@
-/* KJT Finance 3.18 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.19 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.18';
+const APP_VERSION = '3.19';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -4016,13 +4016,15 @@ function legEvid(t) { return BANKID(t.import_id) ? t.import_id : BANKID(t.import
 function legConf(t, acc) { const inLeg = t.kind === 'transfer' && t.to_account_id === acc && t.account_id !== acc; return inLeg ? BANKID(t.import_id2) : (t.bank_ok === 2 || BANKID(t.import_id) || (t.kind !== 'transfer' && BANKID(t.import_id2))); }
 /* 2.9 (strict): an entry is "not in the bank yet" at a bank balance only with evidence: you said so, or the bank's own file covered its
    day (from cov_from to the balance's day) and did not have it. Without evidence it is counted, and shown as not confirmed. */
-function pendAt(t, acc, b, day) { if (t.nobal || t.clr === 'c' || legConf(t, acc)) return false; if (t.clr === 'p') return true; return !!(b && b.cov_from && day >= b.cov_from && day <= b.date); }
+/* 3.18: a balance correction the app made is never "not in the bank yet": it is not money that will show up at the bank */
+const corrId = () => BALC.__cc !== undefined ? BALC.__cc : (BALC.__cc = (cats().rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id || null);
+function pendAt(t, acc, b, day) { if (t.nobal || t.clr === 'c' || legConf(t, acc)) return false; if (t.category_id != null && t.category_id === corrId()) return false; if (t.clr === 'p') return true; return !!(b && b.cov_from && day >= b.cov_from && day <= b.date); }
 const BAKED = b => /not in the bank yet/.test(b.note || '');   /* starting points from 2.4–2.8 already hold them */
 function ledgerOf(id) {
   const key = 'L' + id; if (BALC[key]) return BALC[key];
   const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return (BALC[key] = null);
   const cur = a.currency || home(), cr = a.type === 'credit', sc = minorOf(cur), mn = v => Math.round((+v || 0) * sc);
-  const txs = q('SELECT id, date, to_date, created, kind, amount, to_amount, to_est, transit, account_id, to_account_id, nobal, clr, bank_ok, import_id, import_id2 FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])
+  const txs = q('SELECT id, date, to_date, created, kind, amount, to_amount, to_est, transit, account_id, to_account_id, nobal, clr, bank_ok, import_id, import_id2, category_id FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])
     .map(t => [ckKey(txDay(t, id), t.created), t]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1].id - y[1].id);
   const P = [0], U = [0], keys = [], dates = [];
   for (const [k, t] of txs) { const v = txEffect(t, id, cur); P.push(P[P.length - 1] + (v == null ? 0 : mn(v))); U.push(U[U.length - 1] + (v == null ? 1 : 0)); keys.push(k); dates.push(k.slice(0, 10)); }
@@ -6671,6 +6673,7 @@ function pendFrom(id) {   /* entries from this day on should show up in the bank
 }
 function isWaiting(t, id) {
   if (t.nobal) return false; if (t.account_id !== id && !(t.kind === 'transfer' && t.to_account_id === id)) return false;
+  if (t.category_id != null && t.category_id === corrId()) return false;   /* 3.18: a correction is not waiting for the bank */
   const f = pendFrom(id); return !!f && txDay(t, id) >= f && !legConf(t, id);
 }
 function corrCat() {
@@ -7024,13 +7027,16 @@ function bankBalanceAsk(ids) {
     const now = (acctBalance(g.a.id) || {}).balance || 0;
     const afterAll = dryRun(() => { bankToStart(g.chk.id); for (const t of del) run('DELETE FROM transactions WHERE id=?', [t.id]); }, [g.a.id]).after[0];
     const afterKeep = dryRun(() => bankToStart(g.chk.id), [g.a.id]).after[0];
-    A.push({ g, c, old, del, now, afterAll, afterKeep, sgn }); }
+    /* 3.18: a safety net: on the bank's day the balance must be the bank's plus the entries listed here as not in the bank yet */
+    let unexplained = 0; { db.exec('SAVEPOINT chk'); try { bankToStart(g.chk.id); BALC = {}; const at = (acctBalance(g.a.id, g.chk.date) || {}).balance; const listed = (g.pend || []).reduce((s2, t) => s2 + (sgn(t) || 0), 0);
+      if (at != null) unexplained = Math.round((at - (g.a.type === 'credit' ? -g.chk.balance : g.chk.balance) - listed) * 100) / 100; } finally { db.exec('ROLLBACK TO chk'); db.exec('RELEASE chk'); BALC = {}; } }
+    A.push({ g, c, old, del, now, afterAll, afterKeep, sgn, unexplained }); }
   const ent = (x, t, k, on) => `<label class="chk oldp"><input type="checkbox" data-od="${k}" value="${t.id}"${t.kind === 'transfer' ? ' disabled' : on ? ' checked' : ''}><span><span class="txday">${fmtDate(txDay(t, x.g.a.id))}</span> ${esc(t.payee || t.note || cats().label(t.category_id) || '')} <b>${money(x.sgn(t), x.c)}</b>${t.__twin ? ` <span class="sub">probably the same as the bank’s line “${esc(t.__twin.payee || '')}” of ${fmtDate(t.__twin.date)}: counted twice</span>` : ''}${t.kind === 'transfer' ? ' <span class="sub">(a transfer: open it to fix; not removed here)</span>' : ''}</span></label>`;
   openSheet(`<h2>${A.every(x => x.g.onlyPend) ? 'Entries the bank does not have' : 'The bank and the app differ'}</h2><p class="sub" style="margin-top:0">Which balance is right? Choose for each account.</p>
     ${A.map((x, i) => { const g = x.g, c = x.c, recent = (g.pend || []).filter(t => !x.old.includes(t)); return `<div class="card" style="margin:0 0 10px;padding:10px"><b>${esc(g.a.name)}</b> <span class="sub">on ${fmtDate(g.chk.date)}</span>
       <table class="artab"><tbody><tr><td>The bank says</td><td class="n"><b>${money(g.bank, c)}</b></td></tr><tr><td>${g.onlyPend ? 'Your balance today' : 'The app says'}</td><td class="n">${g.onlyPend ? money(x.now, c) : g.app == null ? '—' : money(g.app, c)}</td></tr></tbody></table>
       ${g.onlyPend ? `<p class="sub" style="margin:4px 0">The app agrees with every line the bank has, but your balance also counts ${x.old.length} entr${x.old.length > 1 ? 'ies' : 'y'} the bank’s file does not have (below).</p>` : ''}
-      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>The bank’s is right</b> (recommended)<small style="display:block">Your balance today becomes <b data-aft="${i}">${money(x.afterAll, c)}</b> (now ${money(x.now, c)}).</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>The bank’s is right</b> (recommended)<small style="display:block">Your balance today becomes <b data-aft="${i}">${money(x.afterAll, c)}</b> (now ${money(x.now, c)}).${Math.abs(x.unexplained) >= 0.01 ? `<br><b class="down">⚠ ${money(x.unexplained, c)} more is counted on top that is not listed here: please tell me; nothing is lost.</b>` : ''}</small></span></label>
       ${x.old.length || recent.length ? `<div class="oldbox" data-ob="${i}">
         ${x.old.length ? `<p class="sub" style="margin:6px 0 2px"><b>${x.old.length} entr${x.old.length > 1 ? 'ies are' : 'y is'} in the app but not in the bank’s file:</b> counted twice, or more than ${OLD_PEND_DAYS} days older than the bank’s balance (the bank would have it by then). Ticked ones are removed so your balance is the bank’s; untick any that is real.</p>${x.old.map(t => ent(x, t, i, true)).join('')}` : ''}
         ${recent.length ? `<p class="sub" style="margin:6px 0 2px"><b>${recent.length} recent entr${recent.length > 1 ? 'ies' : 'y'} the bank has not shown yet</b> (for example a cheque not cashed yet): ${recent.length > 1 ? 'they stay' : 'it stays'} counted on top of the bank’s balance. Tick one only if it is a mistake.</p>${recent.map(t => ent(x, t, i, false)).join('')}` : ''}</div>` : ''}
