@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.16",
+  "version": "3.17",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "8b12bf2d322dd27f754c8e12cda59de55420d6b026c955c415335acd2d1870ef",
-  "notes": "Fixed: the currency search in the converter now filters while you type (Q, then QA \u2192 QAR)."
+  "sha256": "b99bed46bed841e3380893eb547ab69487878ad34dfc6f1604804992de1e3989",
+  "notes": "Fixed: choosing the bank's balance now really sets it; entries the bank does not have (often counted twice) are listed for you to remove. Money in now says From, money out Paid to."
  },
  "linux": {
-  "version": "3.16",
+  "version": "3.17",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Fixed: the currency search in the converter now filters while you type (Q, then QA \u2192 QAR).",
+  "notes": "Fixed: choosing the bank's balance now really sets it; entries the bank does not have (often counted twice) are listed for you to remove. Money in now says From, money out Paid to.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "2ea8802bfe8cb7369e179ba7c8a2f3d6547b5bcd9ebb13eff86ae9fd7d01d4ff"
+   "sha256": "fda5376dcb54a69fbc51be271b580daafc83207a869f63519329d9b36f65332b"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "085a5e0f43d5f7d77b06fa5a0143326df1608f20aa566e057c28525ef0cba859"
+   "sha256": "f25017e801094e53656239bd326de14d64861a5527a055f1060c90f2eecb5fe6"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "16be4711ab505e832c6d1d09b9545115e6eb02f83955cb4a920faf64f261e765"
+   "sha256": "0d8c89709f959142e8482c39e924e9984cf338365c34d47669a00ab514cd1970"
   }
  }
 }
