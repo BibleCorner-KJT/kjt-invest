@@ -18,6 +18,9 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   ok('Case 1: the app counts 860, the bank says 700', bal() === 860, bal());
   let r = await choose(); ok('…the dialog says the balance becomes 700', /700/.test(r.shown), r.shown);
   ok('…and after "The bank\'s is right" the balance is 700', bal() === 700, bal());
+  ok('…by one visible correction of −160 on the bank\'s day (Balance corrections), as Money Manager Ex would; no hidden starting balance', q("SELECT COUNT(*) n FROM transactions WHERE payee='Balance correction' AND kind='out' AND ABS(amount-160)<0.005 AND date=?", [D(10)])[0].n === 1 && q('SELECT COUNT(*) n FROM account_balances WHERE compare IS NULL')[0].n === 1, JSON.stringify(q('SELECT date,balance,compare FROM account_balances')));
+  ok('…the dialog said so', /One correction of −\$160\.00/.test(r.txt), r.txt.slice(0, 400));
+  ok('…balance = opening + every entry', Math.abs(bal() - (1000 + q("SELECT SUM(CASE kind WHEN 'in' THEN amount ELSE -amount END) s FROM transactions WHERE account_id=1")[0].s)) < 0.005);
   // case 2: an entry typed by hand 8 days before the bank's balance, on a day the bank's file covers, never in it: the gap
   setup(); run("INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(1,?,'out',150,'Typed by hand',5)", [D(18)]);
   f = { acctId: '77', format: 'OFX', txs: [{ date: D(20), amount: -40, payee: 'Hydro', ref: 'A2' }], balance: 860, balDate: D(10) }; commitImport(f, 1, prepareImport(f, 1, {}));
