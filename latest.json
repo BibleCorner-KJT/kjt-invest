@@ -1,25 +1,25 @@
 {
   "android": {
-    "version": "3.23",
+    "version": "3.24",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "3086f15f151abc951a7fa32be4a00855bc73be530cfb050f2daed113a1fded8f",
-    "notes": "Cleared / reconciled / void entries with locks, sealed accounts, archived years, a bin for deleted entries; Settings as a short list; your own colours for Assets and Prices; opens much faster."
+    "sha256": "56ce25c3a216fc1d0bd7aedfb6c7d17229b921530c4c218c6368da15edab1825",
+    "notes": "Favourite transactions, category splits, payment method, receipt photos, tags, budget bars, balance sheet, spending circle, 90-day forecast, debts per person; faster start on Android."
   },
   "linux": {
-    "version": "3.23",
+    "version": "3.24",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "Cleared / reconciled / void entries with locks, sealed accounts, archived years, a bin for deleted entries; Settings as a short list; your own colours for Assets and Prices; opens much faster.",
+    "notes": "Favourite transactions, category splits, payment method, receipt photos, tags, budget bars, balance sheet, spending circle, 90-day forecast, debts per person; faster start on Android.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "073cb0ea3b5efbd7ffa7518cfb1da7455962c7515fff5e712ca0586dac01cc89"
+      "sha256": "cfd9082b2b74c27cbe697ac0059c38f5cde2c3845a1b87731b16c68ba17a40a9"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "d571e3a9800493e5d4257ec6c42bc575f9448c350c37097096ab78fcf9e2c27a"
+      "sha256": "3d3a2819650620f80ec59aae64ab81d342cb0c6b9bbfe0d908373e76f6156b50"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "a0ca724b87c6bed0b9a8824030b5c9bc9ad9d0b690352c13aeef0a460fe140e4"
+      "sha256": "f22d67a5d64d5462d6223b4c195cb2d609e47489bad40ea872b999ccc175da27"
     }
   }
 }
