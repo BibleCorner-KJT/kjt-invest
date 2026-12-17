@@ -1321,3 +1321,4 @@ header#top h1 .rbadge { flex: none; margin-left: 0; }
 
 .oldbox { border-left: 3px solid var(--warn, #c80); padding-left: 8px; margin: 4px 0 6px; }
 .oldp { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
+.proof{margin-top:6px;font-size:12px;opacity:.85}

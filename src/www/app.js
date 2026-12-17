@@ -1,9 +1,9 @@
-/* KJT Finance 3.20 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.21 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.20';
+const APP_VERSION = '3.21';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -355,6 +355,7 @@ function prepareDb() { BALC = {};
     qty REAL DEFAULT 0, price REAL DEFAULT 0, fx REAL DEFAULT 1, fees REAL DEFAULT 0)`);
   if (!q('PRAGMA table_info(prices)').some(r => r.name === 'prev')) run('ALTER TABLE prices ADD COLUMN prev REAL');
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
+  try { { const st = ledgerV2(true); if (st && st.corr) setTimeout(() => { try { toast(`Balances: ${st.corr} starting point${st.corr === 1 ? '' : 's'} turned into visible corrections. Every balance is the same.`); } catch (e) {} }, 4000); } } catch (e) {}   /* 3.21 */
   if (+getSetting('schema', 1) < SCHEMA) setSetting('schema', SCHEMA);
 }
 function isOurDb(candidate) {
@@ -2124,7 +2125,7 @@ function renderAccount(id) {
   if (cr) {
     const owed = b ? -b.balance : 0, lim = a.credit_limit || 0, used = lim ? owed / lim : null;
     h = `<div class="card hero"><div class="label">Credit card${a.institution ? ' · ' + esc(a.institution) : ''}</div>
-      <div class="big ${owed > 0 ? 'down' : ''}">${b ? money(owed, c) : '—'}</div><div class="sub">owed${b ? ' as of ' + fmtDate(b.date) : ''}${share < 1 ? ' · your share ' + shareLbl(a) + ': ' + money(owed * share, c) : ''}</div>
+      <div class="big ${owed > 0 ? 'down' : ''}">${b ? money(owed, c) : '—'}</div><div class="sub">owed${b ? ' as of ' + fmtDate(b.date) : ''}${share < 1 ? ' · your share ' + shareLbl(a) + ': ' + money(owed * share, c) : ''}</div>${acctProof(a.id)}
       ${lim ? `${limitBar(used)}<div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Limit</div><div class="v">${money(lim, c, { dec: 0 })}</div></div><div class="stat"><div class="k">Available</div><div class="v ${lim - owed < 0 ? 'down' : 'up'}">${money(lim - owed, c, { dec: 0 })}</div></div><div class="stat"><div class="k">Used</div><div class="v ${used > .7 ? 'down' : ''}">${Math.round(used * 100)}%</div></div></div>` : '<p class="sub">Add the credit limit (Edit) to see what is still available.</p>'}
       ${a.interest_rate ? `<div class="sub" style="margin-top:8px">${a.interest_rate}% interest a year on what is not paid in time</div>` : ''}
       ${(() => { const e = cardExpiry(a); return e ? `<div class="sub${e.soon ? ' down' : ''}" style="margin-top:6px">${e.gone ? 'Expired' : 'Expires'} ${e.label}${e.soon && !e.gone ? ` · in ${e.days} day${e.days === 1 ? '' : 's'}` : ''}</div>` : ''; })()}
@@ -2135,6 +2136,7 @@ function renderAccount(id) {
     h = `<div class="card hero"><div class="label">${esc(ACCT_TYPES[a.type] || 'Account')}${a.institution ? ' · ' + esc(a.institution) : ''}</div>
       <div class="big">${b ? money(b.balance * share, c) : '—'}</div>
       <div class="sub">${b ? 'as of ' + fmtDate(b.date) : 'no balance yet'}${share < 1 ? ' · your share (' + shareLbl(a) + ') of ' + money(b ? b.balance : 0, c) : ''}${a.interest_rate ? ' · ' + a.interest_rate + '% interest' : ''}</div>
+      ${acctProof(a.id)}
       <div class="btns"><button class="btn" data-act="add-tx" data-acct-id="${a.id}">+ New transaction</button><button class="btn light" data-act="add-balance" data-id="${a.id}">${isCash ? 'Count your cash' : 'Update balance'}</button></div>
       <div class="btns">${isCash ? '' : `<button class="btn light" data-act="bank-import" data-id="${a.id}">Import bank file</button>`}<button class="btn light" data-act="recon" data-id="${a.id}">Reconcile</button><button class="btn light" data-act="err-add" data-id="${a.id}">Record an error</button><button class="btn light" data-act="edit-account" data-id="${a.id}">Edit</button></div>
       ${isCash ? '<p class="sub" style="margin:8px 0 0">Counting your cash is optional: do it now and then, and any difference can be recorded as cash spending.</p>' : ''}</div>`;
@@ -2171,7 +2173,7 @@ function accountForm(id, copyOf) {
     ${id ? `<label class="f"><span>Show this account</span><select name="status"><option value="">Open: in all lists</option><option value="hidden"${a.status === 'hidden' ? ' selected' : ''}>Hidden: not in lists, still counted in totals</option><option value="closed"${a.status === 'closed' ? ' selected' : ''}>Closed: not in lists</option></select></label>` : ''}
     <label class="switch"><span>⊘ Leave it out of the totals<small class="sub" style="display:block">Still open and in the lists, with its balance. Its group, Cash & bank and your net worth add up without it.</small></span><input type="checkbox" name="no_total"${a.no_total ? ' checked' : ''}></label>
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
-    ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn light" data-f="merge">Merge into another…</button><button class="btn danger" data-f="delete">Delete account</button></div>' : ''}`, box => {
+    ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn light" data-f="merge">Merge into another…</button><button class="btn light" data-f="backup">Back up this account</button><button class="btn danger" data-f="delete">Delete account</button></div>' : ''}`, box => {
     const ts = box.querySelector('[name=type]'), sync = () => { const cr = ts.value === 'credit', lc = ts.value === 'loc', ch = ts.value === 'chequing';
       box.querySelector('#limit-wrap').style.display = cr || lc || ch ? '' : 'none'; box.querySelector('#exp-wrap').style.display = cr ? '' : 'none';
       box.querySelector('[name=credit_limit]').closest('label').querySelector('span').textContent = ch ? 'Overdraft limit (optional)' : 'Credit limit';
@@ -2185,6 +2187,7 @@ function accountForm(id, copyOf) {
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return accountForm(null, cp); }
       if (f === 'delete') { closeSheet(); return setTimeout(() => deleteAccountSheet(id), 250); }   /* 3.3: your choice, always */
       if (f === 'merge') { closeSheet(); return setTimeout(() => mergeAccountSheet(id), 250); }
+      if (f === 'backup') { closeSheet(); return setTimeout(() => acctBackupSheet(id), 250); }   /* 3.21 */
       const d = formData(box), rate = num(d.interest_rate), bal = id ? null : num(d.balance);
       if (!d.name.trim()) return bad('Give the account a name.');
       if (Number.isNaN(rate) || Number.isNaN(bal)) return bad('Check the amounts.');
@@ -2226,8 +2229,27 @@ function balanceForm(accountId, balId) {
         run('UPDATE account_balances SET date=?,balance=?,note=?,compare=? WHERE id=?', [d.date, v, d.note.trim(), cmp, balId]);
         const b1 = acctBalance(accountId); if (b0 && b1 && Math.abs(b0.balance - b1.balance) >= 0.005) { const m0 = money(b0.balance, a.currency || home()), m1 = money(b1.balance, a.currency || home()); setTimeout(() => toast(`Today's balance: ${m0} → ${m1} (Undo ↶ takes it back)`), 400); } }
       else { const now = Date.now(), mid = box.querySelector('[name=midday]') && box.querySelector('[name=midday]').checked;   /* 2.2: end of day, unless counted during the day */
-        run('INSERT INTO account_balances(account_id,date,balance,note,created,cut) VALUES(?,?,?,?,?,?)', [accountId, d.date, v, d.note.trim(), now, mid ? now : null]); if (mid) { const ok = cutOk(); ok.push(q('SELECT last_insert_rowid() id')[0].id); setSetting('cut_ok', JSON.stringify(ok)); } }
-      save(); closeSheet(); render(); if (!balId) { const rt = lastReconText(accountId); toast((a.type === 'cash' ? 'Count saved' : 'Balance saved') + rt); if (a.type === 'cash') offerCashSpending(accountId); } };
+        /* 3.21: as in Money Manager Ex and My Expenses, a balance you type never becomes a hidden new starting point. With no
+           opening balance yet, it sets the opening balance (before your first entry) so that everything adds up to it. After
+           that, it is kept as a check, and any difference becomes one visible entry under Balance corrections, if you say so. */
+        const op = q('SELECT MIN(date) d FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0)', [accountId])[0].d;
+        if (!op) { const P = openingPlan(accountId, v, d.date); if (P.err) return bad(P.err); openingApply(P, true); save(); closeSheet(); render(); return toast(`Opening balance set on ${fmtDate(P.openDay)}: ${money(Math.abs(P.stored), a.currency || home())}. With every entry it adds up to the balance you typed.`); }
+        run('INSERT INTO account_balances(account_id,date,balance,note,created,cut,compare) VALUES(?,?,?,?,?,?,1)', [accountId, d.date, v, d.note.trim(), now, mid ? now : null]); if (mid) { const ok = cutOk(); ok.push(q('SELECT last_insert_rowid() id')[0].id); setSetting('cut_ok', JSON.stringify(ok)); }
+        save(); closeSheet(); render(); BALC = {}; PFROM = {};
+        const C = a.currency || home(), app = d.date >= op ? (acctBalance(accountId, d.date) || {}).balance : null, want = a.type === 'credit' ? -v : v;
+        if (app == null) return toast(a.type === 'cash' ? 'Count saved' : 'Balance saved');
+        const gap = roundCur(want - app, C), shown = x => money(a.type === 'credit' ? -x : x, C);
+        if (Math.abs(gap) < 0.005) return toast(`${a.type === 'cash' ? 'Count' : 'Balance'} saved · it matches your entries ✓`);
+        setTimeout(async () => {
+          if (a.type === 'cash' && gap < 0 && await ask(`You have ${money(-gap, C)} less cash than your entries say (${shown(app)}). Record it as cash spending (not itemised)?`, 'Record it')) {
+            const cat = (q("SELECT id FROM categories WHERE parent_id IS NULL AND name='Cash spending'")[0] || {}).id || null;
+            run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,created) VALUES(?,?,?,?,?,?,?,?)', [accountId, d.date, 'out', -gap, cat, 'Cash spending', 'Not itemised (from counting your cash)', now - 1]);
+          } else if (await ask(`Your entries add up to ${shown(app)} on ${fmtDate(d.date)}; you typed ${shown(want)}. Add one correction of ${money(gap, C)} on that day (under Balance corrections, not income or spending) so they match? If you find the missing or wrong entry later, delete the correction.`, 'Add the correction')) {
+            addCorrection(accountId, d.date, gap, `To match the balance you typed: ${shown(want)}`, now - 1);
+          } else return toast('Kept as a check: Reconcile shows the difference');
+          markUser(); save(); BALC = {}; PFROM = {}; render(); toast(`Balance now ${shown((acctBalance(accountId, d.date) || {}).balance)} on ${fmtDate(d.date)} (Undo ↶ takes it back)`); }, 300);
+        return; }
+      save(); closeSheet(); render(); };
   });
 }
 
@@ -2456,8 +2478,8 @@ function renderMore() {
   h += syncCard();
   h += `<h2 class="sect">Your data</h2><div class="card">
     <p class="sub">Everything is kept in one SQLite database file on this device. Export it to back it up or to move it to another phone or computer; import it there.</p>
-    <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button></div>
-    <p class="sub" style="margin-top:4px">Import asks first: merge the file into your data, or replace everything with it.</p>
+    <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button><button class="btn light" data-act="acct-backup">Back up some accounts…</button><button class="btn light" data-act="copies">Safety copies…</button></div>
+    <p class="sub" style="margin-top:4px">Import asks first: merge the file into your data, or replace everything with it. A backup of some accounts brings back only those, and you choose for each one (replace it, or keep both). <b>Safety copies</b>: a copy of everything from each of the last 7 days, kept on this device.</p>
     <h3 class="ieh">From another money program</h3><p class="sub">Choose the file from <b>Money Manager Ex</b> (.mmb), <b>GnuCash</b> (.gnucash, XML or SQLite), <b>KMyMoney</b> (.kmy), <b>HomeBank</b> (.xhb), <b>YNAB</b> (the register CSV, or Budget.yfull of YNAB 4), <b>Actual Budget</b> (the export .zip, or its db.sqlite) or <b>Grisbi</b> (.gsb). The app sees which program it comes from. Accounts, categories, payees and every transaction come in; from Money Manager Ex also scheduled bills and assets. Import the same file again later and only what is new is added.</p>
     <div class="btns"><button class="btn" data-act="app-import">Import from MMEX, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget or Grisbi</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the last import</button>' : ''}</div>
     <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF, CSV, CAMT.053 or MT940), or use a spreadsheet (Excel or LibreOffice), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
@@ -2736,6 +2758,7 @@ async function keepBeforeReplace() {
 async function importAsk() {
   const r = await native('importDb', {}); if (!r.b64) { if (r.error) toast('Import failed: ' + r.error); return; }
   const c = await readDbFile(b64ToBytes(r.b64)); if (!c) return;
+  if (isAcctBackup(c)) return acctRestoreSheet(c);   /* 3.21: a backup of some accounts: bring back only those */
   const nT = (() => { try { return qd(c, 'SELECT COUNT(*) n FROM transactions')[0].n; } catch (e) { return '?'; } })(), nA = (() => { try { return qd(c, 'SELECT COUNT(*) n FROM accounts')[0].n; } catch (e) { return '?'; } })();
   openSheet(`<h2>Import a database file</h2><p class="sub">The file has ${nA} account${nA === 1 ? '' : 's'} and ${nT} transaction${nT === 1 ? '' : 's'}. What should happen with it?</p>
     <div class="choice"><button class="btn" data-f="merge">Merge it into my data</button><p class="sub">Recommended. What is new is added; what is the same is recognised and not doubled; the newer change wins. Nothing of yours is removed.</p></div>
@@ -2763,11 +2786,180 @@ async function importDb() {
   }
   try { cand = new SQL.Database(bytes); } catch (e) { return toast('That file is not a database.'); }
   if (!isOurDb(cand)) { cand.close(); return toast('That file is not a KJT Finance database.'); }
+  if (isAcctBackup(cand)) return acctRestoreSheet(cand);
   { const hz = dbHealth(cand); if (!hz.ok) { cand.close(); return bad('That file is damaged (' + hz.why + '). Nothing was changed.'); } }
   if (!await ask('Replace everything in the app with the imported database? A copy of what is here now is kept first, and Undo brings it back.', 'Replace')) { cand.close(); return; }
   if (!await keepBeforeReplace()) { cand.close(); return; }
   db.close(); db = cand; prepareDb(); loadFx(); markUser(); await saveNow();
   state.propertyId = null; toast('Database imported · Undo brings back what was here'); render();
+}
+
+/* 3.21: back up some accounts on their own, and bring back only those. The file is a small KJT Finance database with just
+   those accounts, everything entered in them (transactions, the bank's balances, repeating payments, the bank lines), the
+   categories, and the names of the other accounts their transfers go to. Bringing one back never touches the other accounts,
+   except for transfers between them, and the window shows every balance that would change before you choose. */
+function acctBackupSheet(pre) {
+  const A = q("SELECT id, name, currency, status FROM accounts ORDER BY CASE WHEN COALESCE(status,'')='' THEN 0 ELSE 1 END, name");
+  if (!A.length) return toast('No accounts yet');
+  const nt = id => q('SELECT COUNT(*) n FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0].n;
+  openSheet(`<h2>Back up accounts</h2><p class="sub" style="margin-top:0">Only the accounts you tick go in the file, each with all its transactions, the bank's balances and its repeating payments. To bring one back later: Settings › Your data › <b>Import a database file…</b>, then choose for each account. Nothing else of yours is touched.</p>
+    <p class="sub"><a href="#" data-f="all">Tick all</a> · <a href="#" data-f="none">Untick all</a></p>
+    ${A.map(a => `<label class="freqo nbo"><input type="checkbox" name="a" value="${a.id}"${pre == null || pre === a.id ? ' checked' : ''}><span>${esc(a.name)}<small class="sub" style="display:block">${esc(a.currency || home())} · ${nt(a.id)} transactions${a.status ? ' · ' + esc(a.status) : ''}</small></span></label>`).join('')}
+    <div class="btns"><button class="btn" data-f="go">Back up</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; e.preventDefault();
+      if (f === 'cancel') return closeSheet();
+      if (f === 'all' || f === 'none') { box.querySelectorAll('[name=a]').forEach(x => x.checked = f === 'all'); return; }
+      const ids = [...box.querySelectorAll('[name=a]:checked')].map(x => +x.value); if (!ids.length) return bad('Tick at least one account.');
+      closeSheet(); await acctBackupExport(ids); };
+  });
+}
+function acctBackupDb(ids) {
+  const c = new SQL.Database(), L = ids.map(() => '?').join(',');
+  const mk = t => { const s = q("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", [t])[0]; if (s && s.sql) c.run(s.sql); return !!s; };
+  const put = (t, rows) => { if (!rows.length) return; const cols = Object.keys(rows[0]), st = c.prepare(`INSERT INTO ${t} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);
+    try { for (const r of rows) st.run(cols.map(k => r[k] === undefined ? null : r[k])); } finally { st.free(); } };
+  mk('settings'); c.run("INSERT INTO settings(key, value) VALUES('app', 'investment-tracker'), ('home_currency', ?)", [home()]);
+  c.run('CREATE TABLE acct_backup (key TEXT PRIMARY KEY, value TEXT)');
+  const A = q(`SELECT * FROM accounts WHERE id IN (${L})`, ids), T = q(`SELECT * FROM transactions WHERE account_id IN (${L}) OR to_account_id IN (${L})`, [...ids, ...ids]);
+  const R = q(`SELECT * FROM recurring WHERE account_id IN (${L})`, ids);
+  c.run("INSERT INTO acct_backup VALUES ('version', ?), ('made', ?), ('app', ?), ('names', ?)", [String(1), new Date().toISOString(), APP_VERSION, A.map(a => a.name).join(', ')]);
+  for (const t of ['accounts', 'transactions', 'account_balances', 'recurring', 'categories', 'bank_lines', 'tx_sources']) mk(t);
+  put('accounts', A); put('transactions', T); put('recurring', R); put('categories', q('SELECT * FROM categories'));
+  put('account_balances', q(`SELECT * FROM account_balances WHERE account_id IN (${L})`, ids));
+  c.run('ALTER TABLE bank_lines ADD COLUMN batch_uid TEXT');
+  put('bank_lines', q(`SELECT l.*, b.uid batch_uid FROM bank_lines l LEFT JOIN import_batches b ON b.id = l.batch_id WHERE l.account_id IN (${L})`, ids));
+  const U = new Set(T.map(t => t.uid)); put('tx_sources', q('SELECT * FROM tx_sources').filter(s => U.has(s.tx_uid)));
+  const peer = new Set(); for (const t of [...T, ...R]) for (const x of [t.account_id, t.to_account_id]) if (x != null && !ids.includes(x)) peer.add(x);
+  c.run('CREATE TABLE acct_peers (id INTEGER PRIMARY KEY, uid TEXT, name TEXT, currency TEXT, type TEXT)');
+  put('acct_peers', q(`SELECT id, uid, name, currency, type FROM accounts WHERE id IN (${[...peer].join(',') || 'NULL'})`));
+  return { c, A, nT: T.length };
+}
+async function acctBackupExport(ids) {
+  await saveNow();
+  const { c, A, nT } = acctBackupDb(ids), plain = c.export(); c.close();
+  const slug = A.length === 1 ? A[0].name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'account' : A.length + '-accounts';
+  const r = await native('exportDb', { b64: bytesToB64(await fileBytes(plain)), name: `kjt-finance-${slug}-${today()}${CRYPT ? '-encrypted.itdb' : '.sqlite'}` });
+  if (r.ok) toast(`Backed up: ${A.length === 1 ? A[0].name : A.length + ' accounts'}, ${nT} transactions` + (r.where ? ' to ' + r.where : ''));
+  else if (r.error) toast('Back up failed: ' + r.error);
+}
+const isAcctBackup = c => { try { return qd(c, "SELECT value FROM acct_backup WHERE key='version'").length > 0; } catch (e) { return false; } };
+const acctFind = r => (r.uid && q('SELECT id FROM accounts WHERE uid=?', [r.uid])[0]) || q('SELECT id FROM accounts WHERE lower(trim(name))=? AND COALESCE(currency,?)=COALESCE(?,?) ORDER BY id', [low(r.name), home(), r.currency, home()])[0] || null;
+/* plan: { file account id: { how: 'replace' | 'new' | 'back' | 'skip', to: the account here it replaces } } */
+function acctRestoreRun(c, plan) {
+  const st = { added: 0, changed: 0, removed: 0, accts: [] }, amap = new Map(), restored = new Set(), fresh = new Set(), targets = [];
+  const idm = { recurring: new Map(), transactions: new Map(), categories: new Map() }, cols = {}, XC = transferCat();
+  const lcols = t => cols[t] || (cols[t] = q(`PRAGMA table_info(${t})`).map(x => x.name));
+  const same = (x, y) => (x == null && y == null) || x === y || (typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) < 1e-9);
+  const ins = (t, o, keepUid) => { const o2 = {}; for (const k of lcols(t)) if (k !== 'id' && k !== 'mod' && o[k] !== undefined) o2[k] = o[k];
+    if (!keepUid || !o2.uid) delete o2.uid; else run('DELETE FROM sync_tomb WHERE tbl=? AND uid=?', [t, o2.uid]);
+    const ks = Object.keys(o2); run(`INSERT INTO ${t} (${ks.join(',')}) VALUES (${ks.map(() => '?').join(',')})`, ks.map(k => o2[k])); st.added++;
+    return q('SELECT last_insert_rowid() i')[0].i; };
+  const upd = (t, cur, o) => { const S = [], V = []; for (const k of lcols(t)) if (k !== 'id' && k !== 'uid' && k !== 'mod' && o[k] !== undefined && !same(cur[k], o[k])) { S.push(k + '=?'); V.push(o[k]); }
+    if (S.length) { run(`UPDATE ${t} SET ${S.join(',')} WHERE id=?`, [...V, cur.id]); st.changed++; } };
+  const F = qd(c, 'SELECT * FROM accounts'), P = (() => { try { return qd(c, 'SELECT * FROM acct_peers'); } catch (e) { return []; } })();
+  const FC = (() => { try { return qd(c, 'SELECT * FROM categories'); } catch (e) { return []; } })(), fcat = new Map(FC.map(x => [x.id, x]));
+  const catOf = fid => { if (fid == null) return null; if (idm.categories.has(fid)) return idm.categories.get(fid); const f = fcat.get(fid); if (!f) return null;
+    const par = f.parent_id ? catOf(f.parent_id) : null;
+    let l = (f.uid && q('SELECT id FROM categories WHERE uid=?', [f.uid])[0]) || q('SELECT id FROM categories WHERE kind=? AND lower(trim(name))=? AND COALESCE(parent_id,0)=?', [f.kind, low(f.name), par || 0])[0];
+    const id = l ? l.id : (clearCats(), ins('categories', Object.assign({}, f, { parent_id: par }), !q('SELECT 1 FROM categories WHERE uid=?', [f.uid]).length));
+    idm.categories.set(fid, id); return id; };
+  /* 1. the accounts */
+  for (const f of F) { const p = plan[f.id] || { how: 'skip' };
+    if (p.how === 'skip') { const l = acctFind(f); amap.set(f.id, l ? l.id : null); continue; }
+    restored.add(f.id); let id;
+    if (p.how === 'replace') { id = p.to; upd('accounts', q('SELECT * FROM accounts WHERE id=?', [id])[0], Object.assign({}, f, { name: undefined, currency: undefined })); targets.push(id); }
+    else if (p.how === 'back') id = ins('accounts', f, !q('SELECT 1 FROM accounts WHERE uid=?', [f.uid]).length);
+    else { let nm = f.name + ' (restored)', k = 2; while (q('SELECT 1 FROM accounts WHERE name=?', [nm]).length) nm = `${f.name} (restored ${k++})`; id = ins('accounts', Object.assign({}, f, { name: nm }), false); fresh.add(f.id); }
+    amap.set(f.id, id); st.accts.push(id); }
+  for (const p of P) if (!amap.has(p.id)) { const l = acctFind(p); amap.set(p.id, l ? l.id : null); }
+  const pname = id => ((F.find(x => x.id === id) || P.find(x => x.id === id) || {}).name || 'another account');
+  const isFresh = r => fresh.has(r.account_id) || fresh.has(r.to_account_id);
+  const side = (r, id) => id == null ? null : restored.has(id) ? amap.get(id) : isFresh(r) ? null : (amap.get(id) ?? null);
+  const scope = (t, extra) => targets.length ? q(`SELECT * FROM ${t} WHERE account_id IN (${targets.join(',')})${extra ? ' OR ' + extra.replace(/\?/g, targets.join(',')) : ''}`) : [];
+  const restore = (t, fileRows, local, map, onlyAdd) => { const keep = new Set();
+    for (const r0 of fileRows) { const o = map(r0); if (!o) continue; const fr = isFresh(r0);
+      const ex = !fr && r0.uid ? q(`SELECT * FROM ${t} WHERE uid=?`, [r0.uid])[0] : null;
+      if (ex) { if (!onlyAdd) upd(t, ex, o); keep.add(ex.id); if (idm[t]) idm[t].set(r0.id, ex.id); }
+      else { const id = ins(t, Object.assign({}, o, { uid: r0.uid }), !fr); keep.add(id); if (idm[t]) idm[t].set(r0.id, id); } }
+    for (const r of local) if (!keep.has(r.id)) { run(`DELETE FROM ${t} WHERE id=?`, [r.id]); st.removed++; } };
+  const rows = t => { try { return qd(c, `SELECT * FROM ${t}`); } catch (e) { return []; } };
+  const conv = (r, o, a, b) => {   /* a transfer whose other account is not here (nor in the file): it stays on this side as money in or out */
+    const gone = { to_account_id: null, to_date: null, to_amount: null, to_est: null, transit: null, category_id: XC || null, note: ((r.note ? r.note + ' · ' : '') + (a == null ? 'from ' : 'to ') + pname(a == null ? r.account_id : r.to_account_id)).slice(0, 200) };
+    if (a == null) return Object.assign(o, gone, { account_id: b, kind: 'in', amount: r.to_amount > 0 && !r.to_est ? r.to_amount : r.amount, date: r.to_date || r.date, import_id: r.import_id2 || null, import_id2: null });
+    return Object.assign(o, gone, { account_id: a, kind: 'out', import_id2: null }); };
+  /* 2. what belongs to them */
+  restore('account_balances', rows('account_balances').filter(r => restored.has(r.account_id)), scope('account_balances'), r => Object.assign({}, r, { id: undefined, account_id: amap.get(r.account_id) }));
+  restore('recurring', rows('recurring').filter(r => restored.has(r.account_id)), scope('recurring'), r => { const o = Object.assign({}, r, { id: undefined, account_id: amap.get(r.account_id), category_id: catOf(r.category_id) });
+    if (r.to_account_id != null) { const b = side(r, r.to_account_id); o.to_account_id = b; if (b == null && r.kind === 'transfer') o.kind = 'out'; } return o; });
+  restore('transactions', rows('transactions'), scope('transactions', "(kind='transfer' AND to_account_id IN (?))"), r => { const o = Object.assign({}, r, { id: undefined, category_id: catOf(r.category_id), recurring_id: r.recurring_id == null ? null : (idm.recurring.get(r.recurring_id) ?? null) });
+    if (r.kind !== 'transfer') { if (!restored.has(r.account_id)) return null; o.account_id = amap.get(r.account_id); if (r.to_account_id != null) o.to_account_id = side(r, r.to_account_id); return o; }
+    const a = side(r, r.account_id), b = side(r, r.to_account_id); if (a == null && b == null) return null;
+    if (a == null || b == null) return conv(r, o, a, b); o.account_id = a; o.to_account_id = b; return o; });
+  const BU = new Map(q('SELECT id, uid FROM import_batches').map(x => [x.uid, x.id]));
+  const CB = new Map(rows('import_batches').map(x => [x.id, x.uid]));
+  restore('bank_lines', rows('bank_lines').filter(r => restored.has(r.account_id)), scope('bank_lines'), r => Object.assign({}, r, { id: undefined, account_id: amap.get(r.account_id), batch_id: BU.get(r.batch_uid !== undefined ? r.batch_uid : CB.get(r.batch_id)) ?? null }));
+  const TU = new Set(rows('transactions').filter(r => restored.has(r.account_id) || restored.has(r.to_account_id)).map(r => r.uid));
+  if (!fresh.size) restore('tx_sources', rows('tx_sources').filter(r => TU.has(r.tx_uid)), [], r => Object.assign({}, r, { id: undefined }), true);
+  return st;
+}
+function acctRestoreSheet(c, opt) {
+  opt = opt || {}; const F = qd(c, 'SELECT * FROM accounts'), made = opt.from ? '' : (qd(c, "SELECT value FROM acct_backup WHERE key='made'")[0] || {}).value || '';
+  const nt = id => qd(c, 'SELECT COUNT(*) n, MIN(date) a, MAX(date) b FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0];
+  const loc = new Map(F.map(f => [f.id, acctFind(f)]));
+  const all = () => q('SELECT id FROM accounts').map(x => x.id);
+  openSheet(`<h2>Bring back accounts</h2><p class="sub" style="margin-top:0">${opt.from ? `The copy of ${esc(opt.from)} has ${F.length} accounts. Choose the ones to bring back, and how` : `This is a backup of ${F.length === 1 ? 'one account' : F.length + ' accounts'}${made ? ', made ' + fmtDate(made.slice(0, 10)) : ''}. Choose for each one`}. Accounts not in the file are not touched (except transfers with them, shown below).</p>
+    ${F.map(f => { const n = nt(f.id), l = loc.get(f.id), cur = l ? acctBalance(l.id) : null;
+      return `<div class="card" style="margin:8px 0"><b>${esc(f.name)}</b><p class="sub" style="margin:2px 0">${n.n} transactions${n.n ? `, ${fmtDate(n.a)} to ${fmtDate(n.b)}` : ''}${l && cur ? ` · here now: ${money(cur.balance || 0, f.currency || home())}` : ' · not here now'}</p>
+        <select name="how" data-id="${f.id}">${l ? `<option value="replace">Replace it with the backup: what you entered since is removed</option><option value="new">Add the backup as a separate account (keep both)</option>` : '<option value="back">Bring it back</option>'}<option value="skip"${opt.from ? ' selected' : ''}>Leave it</option></select></div>`; }).join('')}
+    <div id="rprev" class="sub"></div>
+    <div class="btns"><button class="btn" data-f="go">Bring back</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    const plan = () => { const p = {}; box.querySelectorAll('[name=how]').forEach(s => { const id = +s.dataset.id, l = loc.get(id); p[id] = { how: s.value, to: l ? l.id : null }; }); return p; };
+    const prev = () => { const p = plan(), ids = all(); let D; try { D = dryRun(() => { const s = acctRestoreRun(c, p); BALC = {}; s.nb = s.accts.map(i => { const a = q('SELECT * FROM accounts WHERE id=?', [i])[0]; return `${a.name}: ${money((acctBalance(i) || {}).balance || 0, a.currency || home())}`; }); return s; }, ids); }
+      catch (er) { box.querySelector('#rprev').innerHTML = `<p class="warn-t">This file cannot be brought back: ${esc(er.message)}</p>`; return null; }
+      const ch = balChanges(ids, D).filter(x => !D.r.accts.some(i => x.startsWith(((q('SELECT name FROM accounts WHERE id=?', [i])[0]) || {}).name + ':')));
+      box.querySelector('#rprev').innerHTML = !D.r.accts.length ? '<p>Nothing chosen.</p>' : `<p><b>After:</b> ${D.r.nb.map(esc).join(' · ')}</p><p>${D.r.added} entries added, ${D.r.changed} put back as they were, ${D.r.removed} removed.</p>${ch.length ? `<p class="warn-t">Other accounts change (transfers with them): ${ch.map(esc).join('; ')}</p>` : '<p>No other account changes.</p>'}<p>Undo ↶ takes it all back.</p>`;
+      return D; };
+    box.onchange = prev; prev();
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') { closeSheet(); c.close(); return; } if (f !== 'go') return;
+      const p = plan(), D = prev(); if (!D || !D.r.accts.length) return;
+      if (Object.values(p).some(x => x.how === 'replace') && !await keepBeforeReplace()) return;
+      let s; db.exec('BEGIN'); try { s = acctRestoreRun(c, p); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was changed: ' + er.message); }
+      c.close(); BALC = {}; PFROM = {}; clearCats(); markUser(); await saveNow(); syncSoon(); closeSheet();
+      toast(`Brought back: ${s.added} added, ${s.changed} put back, ${s.removed} removed (Undo ↶ takes it back)`); render(); };
+  });
+}
+
+/* 3.21: a copy of all your data every day, kept on this device (as My Expenses' automatic backup does): the last 7 days and the
+   first of each of the last 4 months. From any copy you can bring back only some accounts, or go back to it entirely. */
+let AUTOCOPY_BUSY = false;
+async function autoCopy() {
+  if (AUTOCOPY_BUSY || !db || !APP_READY || DBCUR) return; AUTOCOPY_BUSY = true;
+  try { const name = 'auto-' + today() + '.sqlite', ls = ((await native('fileList', { prefix: 'auto-' })) || {}).files || [];
+    if (!ls.some(f => f.name === name)) { if (saveTimer) await saveNow(); const r = await native('fileWrite', { name, b64: bytesToB64(await fileBytes()) }); if (r && r.ok) ls.push({ name }); }
+    const days = ls.map(f => f.name.slice(5, 15)).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)).sort().reverse(), keep = new Set(days.slice(0, 7)), mo = {};
+    for (const d of [...days].sort()) if (!mo[d.slice(0, 7)]) mo[d.slice(0, 7)] = d;
+    Object.keys(mo).sort().reverse().slice(0, 4).forEach(m => keep.add(mo[m]));
+    for (const d of days) if (!keep.has(d)) await native('fileDelete', { name: 'auto-' + d + '.sqlite' });
+  } catch (e) {} finally { AUTOCOPY_BUSY = false; }
+}
+setInterval(autoCopy, 30 * 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(autoCopy, 3000); });
+async function copiesSheet() {
+  await autoCopy();
+  const F = [...(((await native('fileList', { prefix: 'auto-' })) || {}).files || []), ...(((await native('fileList', { prefix: 'before-' })) || {}).files || [])]
+    .map(f => ({ ...f, day: (f.name.match(/\d{4}-\d\d-\d\d/) || [''])[0], what: f.name.startsWith('auto-') ? 'Automatic copy (start of the day)' : 'Copy made before replacing everything' }))
+    .sort((a, b) => (b.day + b.mtime).localeCompare(a.day + a.mtime));
+  openSheet(`<h2>Safety copies</h2><p class="sub" style="margin-top:0">Every day the app keeps a copy of all your data on this device: the last 7 days and the first of each of the last 4 months${CRYPT ? ', protected by your passcode' : ''}. If a big mistake happens, bring back only the accounts that went wrong, or go back to a copy entirely. Copies stay on this device: Export database still keeps one elsewhere.</p>
+    ${F.length ? F.map(f => `<div class="card" style="margin:8px 0"><b>${f.day ? fmtDate(f.day) : esc(f.name)}</b><p class="sub" style="margin:2px 0">${f.what} · ${(f.size / 1048576).toFixed(1)} MB</p>
+      <div class="btns" style="margin:4px 0 0"><button class="btn light" data-f="accts" data-n="${esc(f.name)}">Bring back some accounts…</button><button class="btn light" data-f="all" data-n="${esc(f.name)}">Go back to it entirely…</button></div></div>`).join('') : '<p class="sub">No copy yet.</p>'}
+    <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
+      const r = await native('fileRead', { name: e.target.dataset.n }); if (!r || !r.b64) return bad('That copy could not be read.');
+      const c = await readDbFile(b64ToBytes(r.b64)); if (!c) return; closeSheet(); await new Promise(z => setTimeout(z, 250));
+      if (f === 'accts') return acctRestoreSheet(c, { from: e.target.closest('.card').querySelector('b').textContent });
+      if (!await ask('Replace everything here with this copy? What you entered since is set aside: a copy of what is here now is kept first, and Undo brings it back.', 'Replace')) { c.close(); return; }
+      if (!await keepBeforeReplace()) { c.close(); return; }
+      db.close(); db = c; prepareDb(); loadFx(); BALC = {}; PFROM = {}; clearCats(); markUser(); await saveNow(); syncSoon(); state.propertyId = null; toast('Back to the copy · Undo brings back what was here'); render(); };
+  });
 }
 
 /* ---------------- events ---------------- */
@@ -2997,6 +3189,8 @@ view().addEventListener('click', e => {
     case 'sync-stop': syncStop(); break;
     case 'merge-file': mergeFile(); break;
     case 'import-ask': importAsk(); break;
+    case 'acct-backup': acctBackupSheet(); break;
+    case 'copies': copiesSheet(); break;
     case 'copy-upd': native('copyText', { text: updateInfo && updateInfo.command || '' }).then(() => toast('Copied: open Terminal and paste it (Ctrl+Shift+V), then press Enter')); break;
     case 'tx-clear': state.txCat = ''; state.txSearch = ''; state.txLink = ''; render(); break;
     case 'select-tx': state.sel = new Set(); render(); selBar(); break;
@@ -4053,6 +4247,43 @@ function acctBalance(id, onDate) {
   if (r) { const from = r.from ? r.from.date : '0000-00-00'; let last = from; for (let i = r.start; i < r.end; i++) if (L.dates[i] > last) last = L.dates[i];
     out = { balance: r.c == null ? null : r.c / L.sc, unknown: !!r.unknown, date: last, checked: r.from ? r.from.date : null }; }
   BALC[key] = out; return out && Object.assign({}, out);
+}
+/* 3.21: one rule for every balance, as in Money Manager Ex and My Expenses: the opening balance + every entry. Before, a balance
+   you typed (or a statement, or the bank's) in the middle of the history became a new hidden starting point, and the entries
+   before it stopped counting. Each such starting point becomes a check (still compared with), and the difference it made is
+   now a visible entry under Balance corrections on its day. Every balance stays exactly what it was: each account is checked
+   on every day it has entries, and one that would change by even a cent is left as it was. Same entry on every device (sync). */
+function ledgerV2(force) {
+  if (!force && getSetting('ledger_v2')) return null; const st = { accts: 0, corr: 0, kept: [] };
+  for (const a of q('SELECT * FROM accounts')) {
+    const A = q('SELECT * FROM account_balances WHERE account_id=? AND (compare IS NULL OR compare=0)', [a.id]).sort(balOrder); if (A.length < 2) continue;
+    BALC = {}; PFROM = {}; const L0 = ledgerOf(a.id), days = [...new Set([...L0.dates, ...L0.adates, today()])].sort(), before = days.map(d => (ledgerAt(L0, d) || {}).c ?? null);
+    run('SAVEPOINT lv2'); let ok = true, n = 0;
+    try { const L = ledgerOf(a.id);
+      for (let k = 1; k < L.anchors.length && ok; k++) { const an = L.anchors[k], pv = L.anchors[k - 1], s0 = upperB(L.keys, pv.key), s1 = upperB(L.keys, an.key);
+        if (L.U[s1] - L.U[s0] > 0) { ok = false; break; }   /* a transfer between currencies without the amount received in between: cannot be worked out */
+        const gap = an.c - (pv.c + L.P[s1] - L.P[s0]), b = A.find(x => x.id === an.id);
+        if (gap) { addCorrection(a.id, an.date, gap / L.sc, `Was a starting balance${an.note ? ' (' + an.note + ')' : ''}: the difference it made`, (b.cut || b.created || 0) - 1);
+          run('UPDATE transactions SET uid=? WHERE id=(SELECT MAX(id) FROM transactions)', ['corr-' + b.uid]); n++; }
+        run("UPDATE account_balances SET compare=1, note=? WHERE id=?", [((b.note || 'Balance') + ' (a check now)').slice(0, 200), b.id]); }
+      if (ok) { BALC = {}; PFROM = {}; const L2 = ledgerOf(a.id); ok = days.every((d, i) => ((ledgerAt(L2, d) || {}).c ?? null) === before[i]); }
+    } catch (e) { ok = false; }
+    if (ok) { run('RELEASE lv2'); st.accts++; st.corr += n; } else { run('ROLLBACK TO lv2'); run('RELEASE lv2'); st.kept.push(a.name); }
+  }
+  BALC = {}; PFROM = {}; if (st.accts || st.kept.length) setSetting('ledger_v2', JSON.stringify({ at: new Date().toISOString(), ...st })); return st;
+}
+
+/* 3.21: how the balance is made, under it, worked out again on its own: opening balance + money in − money out ± transfers ± corrections */
+function acctProof(id) {
+  const L = ledgerOf(id); if (!L || !L.anchors.length) return ''; const a = L.a, C = a.currency || home(), op = L.anchors[0], T = today(), cc = corrId();
+  if (L.anchors.length > 1 && L.anchors[1].date <= T) return `<div class="sub proof">Worked out from a balance of ${fmtDate(L.anchors[L.anchors.length - 1].date)} that could not yet be made a check: Reconcile shows it.</div>`;
+  const g = { in: 0, out: 0, tr: 0, corr: 0 }; let unk = false;
+  for (const t of q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])) { const day = txDay(t, id); if (day > T || ckKey(day, t.created) <= op.key) continue;
+    const v = txEffect(t, id, C); if (v == null) { unk = true; continue; } const m = Math.round(v * L.sc);
+    if (t.kind === 'transfer') g.tr += m; else if (t.category_id != null && t.category_id === cc) g.corr += m; else if (v >= 0) g.in += m; else g.out += m; }
+  if (unk) return '';
+  const sum = op.c + g.in + g.out + g.tr + g.corr, b = acctBalance(id), shown = b && b.balance != null ? Math.round(b.balance * L.sc) : null, f = x => money(x / L.sc, C), sg = x => (x < 0 ? '− ' : '+ ') + money(Math.abs(x) / L.sc, C);
+  return `<div class="sub proof">Opening ${f(op.c)} (${fmtDate(op.date)}) ${sg(g.in)} in ${sg(g.out)} out${g.tr ? ' ' + sg(g.tr) + ' transfers' : ''}${g.corr ? ' ' + sg(g.corr) + ' corrections' : ''} = ${f(sum)} ${shown === sum ? '✓' : `<b class="down">≠ ${f(shown)}: please send a screenshot</b>`}</div>`;
 }
 /* ---- recurring and reminders ---- */
 function nextDate(d, freq, keepDay) {   /* 2.0: keepDay = the day it is meant to fall on (31 = the last day of each month), so the 31st never drifts to the 28th */
@@ -6835,7 +7066,7 @@ function stmtBalances(id) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       const d = formData(box); let n = 0;
       for (const e2 of ends) { const v = d['e' + e2]; if (v == null || String(v).trim() === '' || have[e2] != null) continue; const x = num(v); if (Number.isNaN(x)) return bad('Check the amount for ' + e2.slice(0, 7) + '.');
-        run('INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(?,?,?,?,?)', [id, e2, cr ? Math.abs(x) : x, 'Statement', 9e12]); n++; }
+        run('INSERT INTO account_balances(account_id,date,balance,note,created,compare) VALUES(?,?,?,?,?,1)', [id, e2, cr ? Math.abs(x) : x, 'Statement', 9e12]); n++; }   /* 3.21: a check, never a new starting point */
       save(); closeSheet(); toast(n ? n + ' statement balance' + (n > 1 ? 's' : '') + ' added' : 'Nothing added'); render(); };
   });
 }
@@ -9178,7 +9409,7 @@ window.__updateStatus = msg => toast(msg);
     prepareDb(); loadFx(); processRecurring(); syncInit();
     await saveNow();   /* also stores any upgrade of an older database */
     await loadUndo(loadedPlain);
-    dbTabsRender(); render(); APP_READY = true;
+    dbTabsRender(); render(); APP_READY = true; setTimeout(autoCopy, 8000);
     if (window.__quickPending) setTimeout(window.__quickAdd, 300);
     if (getSetting('auto_update', '1') === '1') setTimeout(() => checkUpdate(false), 3000);   /* every start */
     const last = getSetting('prices_updated');
