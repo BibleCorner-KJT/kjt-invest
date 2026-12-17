@@ -1225,7 +1225,7 @@ details.pdm>summary::-webkit-details-marker{display:none}
 .snmark { display: block; height: 0; margin: 0; padding: 0; }
 
 /* 3.4 */
-.arrbar { display: flex; justify-content: flex-end; margin: 6px 0 -2px; }
+.arrbar { display: flex; justify-content: flex-end; gap: 6px; margin: 6px 0 -2px; }
 .undolist .rrow { padding: 4px 0; font-size: .9rem; border-bottom: 1px solid var(--line); }
 .grp { margin: 2px 0 6px; padding: 4px 8px; background: var(--soft); border-radius: 8px; }
 .grp .rrow { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: .88rem; }
@@ -1322,3 +1322,8 @@ header#top h1 .rbadge { flex: none; margin-left: 0; }
 .oldbox { border-left: 3px solid var(--warn, #c80); padding-left: 8px; margin: 4px 0 6px; }
 .oldp { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
 .proof{margin-top:6px;font-size:12px;opacity:.85}
+.setlist{padding:4px 0}.setitem{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;background:none;border:0;border-bottom:1px solid var(--line,#0001);text-align:left;color:inherit;font:inherit;cursor:pointer}
+.setitem:last-child{border-bottom:0}.seti{font-size:22px;width:30px;text-align:center}.sett{flex:1;display:flex;flex-direction:column}.sett small{opacity:.7;font-size:12.5px;margin-top:2px}.setgo{font-size:22px;opacity:.5}.setback{margin:0 0 10px}
+h2.sect.psec::before{background:var(--secc)!important}h2.sect.psec{color:var(--secc)}.card.psecc{border-left:4px solid var(--secc)}
+.voidtx .txt,.voidtx .txa{text-decoration:line-through;opacity:.55}.lockbar{justify-content:flex-end;margin:6px 0}
+.daybal{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.daybal .sub{font-variant-numeric:tabular-nums}

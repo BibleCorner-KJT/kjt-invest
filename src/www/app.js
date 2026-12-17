@@ -1,9 +1,9 @@
-/* KJT Finance 3.22 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.23 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.22';
+const APP_VERSION = '3.23';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -167,7 +167,7 @@ function bulk(sql, rows) {   /* many rows with one prepared statement, in one tr
 }
 function getSetting(k, d) { const r = q('SELECT value FROM settings WHERE key=?', [k]); return r.length ? r[0].value : d; }
 function setSetting(k, v) { run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [k, String(v)]); }
-function prepareDb() { BALC = {};
+function prepareDb() { BALC = {}; DBGEN++;
   run('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA_SQL);
   if (!getSetting('app')) { setSetting('app', 'investment-tracker'); setSetting('schema', SCHEMA); setSetting('home_currency', 'CAD'); setSetting('auto_prices', '1'); }
@@ -355,6 +355,7 @@ function prepareDb() { BALC = {};
     qty REAL DEFAULT 0, price REAL DEFAULT 0, fx REAL DEFAULT 1, fees REAL DEFAULT 0)`);
   if (!q('PRAGMA table_info(prices)').some(r => r.name === 'prev')) run('ALTER TABLE prices ADD COLUMN prev REAL');
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
+  try { locksDb(); } catch (e) { console.warn('locks', e); }   /* 3.23 */
   try { { const st = ledgerV2(true); if (st && st.corr) setTimeout(() => { try { toast(`Balances: ${st.corr} starting point${st.corr === 1 ? '' : 's'} turned into visible corrections. Every balance is the same.`); } catch (e) {} }, 4000); } } catch (e) {}   /* 3.21 */
   if (+getSetting('schema', 1) < SCHEMA) setSetting('schema', SCHEMA);
 }
@@ -1229,8 +1230,13 @@ const SUBICON = {
 const subBtn = (k, l, on, attr) => `<button class="${on ? 'on' : ''}" ${attr}="${k}">${SUBICON[k] ? SUBICON[k]() : ''}<span>${l}</span></button>`;
 const ASECS = [['accounts', 'Accounts'], ['property', 'Property'], ['metals', 'Metals'], ['invest', 'Investments'], ['loans', 'Loans'], ['assets', 'Other']];
 const isAsset = t => ASECS.some(a => a[0] === t);
+let DVER = null;
+/* what everything worked out depends on: any change to the data (SQLite counts every row changed), the day, the currency, the prices and rates */
+let DBOBJ = null;
+function dver() { if (db !== DBOBJ) { DBOBJ = db; DBGEN++; } let n = 0; try { n = db.exec('SELECT total_changes()')[0].values[0][0]; } catch (e) {} return [DBGEN, n, today(), home(), Object.keys(FX || {}).length, JSON.stringify(FX && [FX.USD, FX.CAD, FX.GBP])].join('|'); }
+let DBGEN = 0;
 function render() {
-  navBefore(); PFROM = {}; BALC = {};
+  navBefore(); { const k = dver(); if (k !== DVER) { PFROM = {}; BALC = {}; DVER = k; } }   /* 3.23: work done for the last screen is kept while nothing changed (opening a page again is instant) */
   if (isAsset(state.tab)) state.lastAsec = state.tab;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab || (b.dataset.tab === 'assetsgroup' && (isAsset(state.tab) || state.tab === 'play'))));
   document.getElementById('settings').classList.toggle('on', state.tab === 'more');
@@ -1258,9 +1264,10 @@ function render() {
   }
   { const pv = pageVerse(); if (pv) view().insertAdjacentHTML('beforeend', pv); }   /* 1.31 */
   document.body.classList.toggle('playmode', state.tab === 'play'); if (state.tab === 'play') musicStart(); else musicStop();   /* 1.45: the practice world looks different */
-  view().dataset.page = state.tab; searchSelects(view());   /* 1.22: each section of Assets has its own colour */
+  view().dataset.page = state.tab; searchSelects(view()); { const pc = secColors()['page:' + state.tab]; if (pc) view().style.setProperty('--tc', pc); else view().style.removeProperty('--tc'); }   /* 1.22: each section of Assets has its own colour */
   enhanceView();
   settingsNav();
+  if (document.getElementById('chkslot')) setTimeout(() => { const sl = document.getElementById('chkslot'); if (!sl) return; try { sl.outerHTML = checkCard(); } catch (e) { sl.remove(); } }, 30);   /* 3.23: the page first, then what to check */
   document.body.classList.toggle('negred', getSetting('neg_red', '1') === '1');
   markAmounts();
   navAfter();
@@ -1311,7 +1318,7 @@ function renderOverview() {
   setTitle('KJT Finance');
   const t = totals(), H = home();
   const nAll = ['metal_holdings', 'properties', 'accounts', 'other_assets', 'loans'].reduce((n, tb) => n + q(`SELECT COUNT(*) n FROM ${tb}`)[0].n, 0);
-  let h = missingWarn() + checkCard() + dailyCard() + `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">Summary</h2>` + summaryHtml(t) + playDoor(true);
+  const chkReady = BALC.__chk; let h = missingWarn() + (chkReady ? checkCard() : '<div id="chkslot"></div>') + dailyCard() + `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">Summary</h2>` + summaryHtml(t) + playDoor(true);
   if (!nAll) {
     h += `<div class="card"><h2>Welcome</h2><p class="sub">Add what you own. Everything stays on this device, in one file you can export at any time.</p>
       <div class="btns"><button class="btn" data-act="add-metal">Add precious metal</button><button class="btn" data-act="add-property">Add property</button><button class="btn" data-act="add-account">Add bank account</button><button class="btn" data-act="add-asset">Add other asset</button></div>
@@ -2073,7 +2080,7 @@ function renderAccounts() {
   const ord = acctOrder().filter(k => k === 'summary' || G[k]); body = ord.filter(k => k !== 'summary').map(k => G[k]).join('');
   let offSum = 0; for (const a of groups._off || []) { const b = acctBalance(a.id), hv = b && !a.no_total ? conv(b.balance * shareOf(a), a.currency || H, H) : null; if (hv != null) offSum += hv; }
   const hdr = `<h2 class="sect"${as.length ? ` data-ftot="${esc(whole(total - offSum, H))}"` : ''}>Your accounts</h2>`;
-  if (as.length) h += `<div class="arrbar"><button class="btn light small" data-act="arrange-accounts">⇅ Arrange this page</button></div>`;
+  if (as.length) h += `<div class="arrbar"><button class="btn light small" data-act="colours">🎨 Colours</button><button class="btn light small" data-act="arrange-accounts">⇅ Arrange this page</button></div>`;
   if (!body) h += sumH + hdr + (as.length ? '<div class="card empty">Every account is hidden or closed.</div>' : `<div class="card empty">No accounts yet. Add your chequing and savings accounts, credit cards, and cash on hand.</div>`);
   else { let first = true, need = true; for (const k of ord) { if (k === 'summary') { h += sumH; need = true; continue; } if (need) { h += first ? hdr : '<h2 class="sect">More accounts</h2>'; first = need = false; } h += G[k]; } }   /* groups after the summary sit under their own heading, not inside it */
   if (offBody) h += `<h2 class="sect" data-fdef="1" data-ftot="${esc(whole(offSum, H))}">Hidden and closed <span class="sub">${(groups._off || []).length} · still counted if they hold money</span></h2>` + offBody;
@@ -2146,10 +2153,16 @@ function renderAccount(id) {
       <div class="btns">${isCash ? '' : `<button class="btn light" data-act="bank-import" data-id="${a.id}">Import bank file</button>`}<button class="btn light" data-act="recon" data-id="${a.id}">Reconcile</button><button class="btn light" data-act="err-add" data-id="${a.id}">Record an error</button><button class="btn light" data-act="edit-account" data-id="${a.id}">Edit</button></div>
       ${isCash ? '<p class="sub" style="margin:8px 0 0">Counting your cash is optional: do it now and then, and any difference can be recorded as cash spending.</p>' : ''}</div>`;
   }
-  const txs = q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=? ORDER BY date DESC, id DESC LIMIT 60', [id, id]);
+  const txs = q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND (? IS NULL OR date>?) ORDER BY date DESC, id DESC LIMIT 60', [id, id, a.archived_to || null, a.archived_to || '']);
+  h += `<div class="btns lockbar">${a.sealed ? '<span class="badge">🔒 sealed</span>' : ''}<button class="btn light small" data-act="recon-lock" data-id="${a.id}">🔒 Lock to a statement</button><button class="btn light small" data-act="seal-arch" data-id="${a.id}">Seal / archive</button></div>`;
+  if (a.archived_to) { const n = q('SELECT COUNT(*) n FROM transactions WHERE (account_id=? OR to_account_id=?) AND date<=?', [id, id, a.archived_to])[0].n; h += `<p class="sub" style="margin:4px 6px">📦 ${n} entries up to ${fmtDate(a.archived_to)} are archived: still counted, locked, and not listed here (Cash flow lists them by month).</p>`; }
   if (txs.length) {
     const A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x]));
-    h += `<h2 class="sect">Transactions <span class="sub">latest</span></h2><div class="card"><div class="txlist">` + txs.map(t => `<div class="txday small">${fmtDate(t.date)}</div>` + txRow(t, A)).join('') + `</div>
+    /* 3.23: as in My Expenses, each day says how the balance moved: balance before ± that day = balance after (Money Manager Ex shows it on every line) */
+    const dayHead = d => { const e = acctBalance(id, d), b0 = acctBalance(id, dstr(dnum(d) - 1)); if (!e || e.balance == null) return `<div class="txday small">${fmtDate(d)}</div>`;
+      const dv = e.balance - (b0 && b0.balance != null ? b0.balance : 0); return `<div class="txday small daybal"><span>${fmtDate(d)}</span><span class="sub">${b0 && b0.balance != null ? money(b0.balance, c) + ' ' : ''}${Math.abs(dv) < 0.005 ? '' : (dv < 0 ? '− ' : '+ ') + money(Math.abs(dv), c) + ' '}= <b>${money(e.balance, c)}</b></span></div>`; };
+    let lastD = null;
+    h += `<h2 class="sect">Transactions <span class="sub">latest</span></h2><div class="card"><div class="txlist">` + txs.map(t => { const d = txDay(t, id), hd = d !== lastD ? dayHead(d) : ''; lastD = d; return hd + txRow(t, A); }).join('') + `</div>
       <div class="btns"><button class="btn light" data-act="tx-of" data-id="${a.id}">All of them under Cash flow</button></div></div>`;
   }
   if (isCash && !bs.length) { view().innerHTML = h; return; }   /* nothing to show until you count your cash once */
@@ -2390,7 +2403,7 @@ function renderCurrency(SEC) {
   SEC.pair = from === to ? `<h2 class="sect">${secIcon('shield')}Sources</h2><div class="card"><p class="sub" style="margin:0">The converter is set to ${esc(from)} → ${esc(to)}: the same currency, so every source says 1. Choose two different currencies above to compare what each source says.</p></div>`
     : `<h2 class="sect">${secIcon('shield')}Sources for ${from} → ${to}</h2><div class="card"><div class="list">${rows.map(([s, v, miss]) => `<div class="item nolink"><span>${esc(s.name)}</span><span class="r">${v == null ? `<span class="sub">${!Object.values(fx).some(q => q && q[s.id] > 0) ? 'no answer (offline, or the source is down)' : miss.length ? 'does not publish ' + miss.join(' or ') : 'no answer yet'}</span>` : fmtNum(v, 6)}${v != null && md ? `<small class="sub"> ${((v / md - 1) * 100 >= 0 ? '+' : '')}${((v / md - 1) * 100).toFixed(2)}%</small>` : ''}</span></div>`).join('')}</div>
     <p class="sub" style="margin:8px 0 0">${vals.length === 1 ? 'Only ' + esc(rows.find(r => r[1])[0].name) + ' has a rate for this pair. ' : ''}${vals.length > 1 ? `The app uses ${getSetting('fx_source', 'auto') === 'auto' ? 'the middle value of the ' + vals.length + ' sources' : esc(SRC_NAME[getSetting('fx_source')])} (change it in Settings).` : vals.length ? '' : 'Press ↻ when you are online to compare the sources.'} Updated ${when(getSetting('prices_updated'))}.</p></div>`;
-  h += playDoor(true) + `<div class="arrbar"><button class="btn light small" data-act="arrange-prices">⇅ Arrange this page</button></div>` + priceOrder().map(k => SEC[k] || '').join('');
+  h += playDoor(true) + `<div class="arrbar"><button class="btn light small" data-act="colours">🎨 Colours</button><button class="btn light small" data-act="arrange-prices">⇅ Arrange this page</button></div>` + priceOrder().map(k => { const c = secColors()['price:' + k], x = SEC[k] || ''; return c ? x.replace('<h2 class="sect"', `<h2 class="sect psec" style="--secc:${c}"`).replace(/<div class="card/g, `<div style="--secc:${c}" class="psecc card`) : x; }).join('');   /* 3.23: your colour for each section */
   h += `<button class="btn wide light" data-go="sources">Price sources: where prices come from ›</button>`;
   view().innerHTML = h;
   document.getElementById('cv-swap').onclick = () => { setSetting('conv_from', to); setSetting('conv_to', from); save('auto'); render(); };
@@ -2470,6 +2483,7 @@ function renderMore() {
     <p class="sub" style="margin:4px 0 0">Tap a heading (or the arrow on an Overview card) to fold it. Turn this off to hide those totals, for privacy.</p>
     <div class="switch"><span>Negative amounts in red, everywhere</span><input type="checkbox" id="set-negred"${getSetting('neg_red', '1') === '1' ? ' checked' : ''}></div>
     <div class="btns"><button class="btn light" data-act="colours">🎨 Colours of accounts, kinds of account and categories</button></div></div>`;
+  h += `<div class="card"><p class="sub" style="margin-top:0">Your own colour for each account, kind of account, category, part of Assets and section of Prices.</p><div class="btns"><button class="btn light" data-act="colours">🎨 Colours…</button></div></div>`;
   h += `<h2 class="sect">Transactions</h2><div class="card"><label class="f"><span>Account for a new transaction</span><select id="set-txdef" class="nosearch"><option value="">The last one I used</option>${q('SELECT id, name FROM accounts ORDER BY name').filter(a => acctOpen(q('SELECT * FROM accounts WHERE id=?', [a.id])[0])).map(a => `<option value="${a.id}"${getSetting('tx_acct_def', '') === String(a.id) ? ' selected' : ''}>Always ${esc(a.name)}</option>`).join('')}</select></label><label class="f"><span>Colour coding in transaction lists</span><select id="set-txcolor">${[['cat', 'By category'], ['acct', 'By account'], ['off', 'No colours']].map(([k, l]) => `<option value="${k}"${txColorBy() === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="sub" style="margin:4px 0 0">Icons and colours of categories: Cash flow › Categories, tap a category.</p></div>`;
   h += `<h2 class="sect">Stewards</h2><div class="card"><p class="sub" style="margin-top:0">Also on the bottom bar (the cross). Bible verses on work, honesty and the right use of money (King James Version).</p>
@@ -2501,7 +2515,7 @@ function renderMore() {
   h += syncCard();
   h += `<h2 class="sect">Your data</h2><div class="card">
     <p class="sub">Everything is kept in one SQLite database file on this device. Export it to back it up or to move it to another phone or computer; import it there.</p>
-    <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button><button class="btn light" data-act="acct-backup">Back up some accounts…</button><button class="btn light" data-act="copies">Safety copies…</button></div>
+    <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button><button class="btn light" data-act="acct-backup">Back up some accounts…</button><button class="btn light" data-act="copies">Safety copies…</button><button class="btn light" data-act="trash">Deleted entries…</button></div>
     <p class="sub" style="margin-top:4px">Import asks first: merge the file into your data, or replace everything with it. A backup of some accounts brings back only those, and you choose for each one (replace it, or keep both). <b>Safety copies</b>: a copy of everything from each of the last 7 days, kept on this device.</p>
     <h3 class="ieh">From another money program</h3><p class="sub">Choose the file from <b>Money Manager Ex</b> (.mmb), <b>GnuCash</b> (.gnucash, XML or SQLite), <b>KMyMoney</b> (.kmy), <b>HomeBank</b> (.xhb), <b>YNAB</b> (the register CSV, or Budget.yfull of YNAB 4), <b>Actual Budget</b> (the export .zip, or its db.sqlite) or <b>Grisbi</b> (.gsb). The app sees which program it comes from. Accounts, categories, payees and every transaction come in; from Money Manager Ex also scheduled bills and assets. Import the same file again later and only what is new is added.</p>
     <div class="btns"><button class="btn" data-act="app-import">Import from MMEX, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget or Grisbi</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the last import</button>' : ''}</div>
@@ -3026,7 +3040,7 @@ document.getElementById('search').onclick = () => { navRoot(); Object.assign(sta
   const s = document.getElementById('tx-search'); if (s) { s.focus(); s.scrollIntoView({ block: 'center' }); } };
 document.getElementById('fab').onclick = () => txForm(null, null, state.txAcct ? { account_id: +state.txAcct } : null);
 document.getElementById('game').onclick = () => { if (state.tab !== 'play') { state.playFrom = state.tab; state.tab = 'play'; render(); view().scrollTop = 0; } };
-document.getElementById('settings').onclick = () => { navRoot(); state.tab = 'more'; render(); view().scrollTop = 0; };
+document.getElementById('settings').onclick = () => { navRoot(); state.tab = 'more'; state.setSec = null; render(); view().scrollTop = 0; };
 document.getElementById('back').onclick = () => goBack();
 /* 3.5: Back from anywhere: Alt+← , Backspace (when not typing), the mouse's back button */
 document.addEventListener('keydown', e => {
@@ -3214,6 +3228,9 @@ view().addEventListener('click', e => {
     case 'merge-file': mergeFile(); break;
     case 'import-ask': importAsk(); break;
     case 'acct-backup': acctBackupSheet(); break;
+    case 'recon-lock': reconLockSheet(+d.id); break;
+    case 'seal-arch': sealArchiveSheet(+d.id); break;
+    case 'trash': trashSheet(); break;
     case 'copies': copiesSheet(); break;
     case 'copy-upd': native('copyText', { text: updateInfo && updateInfo.command || '' }).then(() => toast('Copied: open Terminal and paste it (Ctrl+Shift+V), then press Enter')); break;
     case 'tx-clear': state.txCat = ''; state.txSearch = ''; state.txLink = ''; render(); break;
@@ -3894,6 +3911,9 @@ const txColorBy = () => getSetting('txcolor', 'cat');   /* 'cat', 'acct' or 'off
 const catIco = id => { const i = catIcon(id); return i ? `<span class="cico" aria-hidden="true">${esc(i)}</span>` : ''; };
 /* 1.39: your own colour for an account, a property, an investment, a loan or another asset (chosen when you edit it) */
 /* 3.4: colours you choose: each kind of account (Chequing, Savings…), each account, each category */
+function secColors() { try { return JSON.parse(getSetting('sec_colors', '{}')) || {}; } catch (e) { return {}; } }   /* 3.23: each part of Assets, each section of Prices */
+const PRICE_COLS = [['metals', 'Precious metals'], ['chart', 'Price over time'], ['watch', 'Stocks & funds'], ['conv', 'Currency converter'], ['pair', 'Sources for the pair']];
+const PAGE_DEF = { accounts: '--cat-c', property: '--cat-p', metals: '--cat-m', invest: '--cat-o', loans: '--cat-l', assets: '--cat-o' };
 function typeColors() { try { return JSON.parse(getSetting('type_colors', '{}')) || {}; } catch (e) { return {}; } }
 function typeColor(t) { const c = typeColors()[t]; return /^#[0-9a-f]{6}$/i.test(c || '') ? c : null; }
 const TYPE_DEF = { chequing: '--cat-o', savings: '--cat-c', cash: '--cat-m', gic: '--cat-p', credit: '--cat-l', loc: '--cat-l', other: '--muted' };
@@ -3902,16 +3922,19 @@ function coloursSheet(open) {
   const picker = (key, cur) => `<div class="swatches">${['', ...CAT_COLORS].map(k => `<button type="button" class="swb${(cur || '') === k ? ' on' : ''}" data-col="${key}|${k}" style="${k ? 'background:' + k : ''}" aria-label="${k || 'automatic'}">${k ? '' : 'auto'}</button>`).join('')}
     <label class="swb custom" title="Any colour"><input type="color" data-colin="${key}" value="${cur && /^#[0-9a-f]{6}$/i.test(cur) ? cur : '#888888'}" aria-label="Any colour"><span>other…</span></label></div>`;
   const row = (key, name, cur, auto, sub) => `<details class="crow"${open === key ? ' open' : ''}><summary>${dot(cur, auto)}<span class="cn">${esc(name)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ''}</span><span class="sub">${cur ? 'change' : 'auto · change'}</span></summary>${picker(key, cur)}</details>`;
-  const TC = typeColors(), A = q('SELECT id, name, type, color FROM accounts ORDER BY abc(name)'), C = cats();
+  const TC = typeColors(), SC = secColors(), A = q('SELECT id, name, type, color FROM accounts ORDER BY abc(name)'), C = cats();
   const kinds = Object.keys(ACCT_TYPES).filter(t => A.some(a => (a.type || 'other') === t) || ['chequing', 'savings', 'credit'].includes(t));
   const tops = C.rows.filter(c => !c.parent_id);
   openSheet(`<h2>Colours</h2><p class="sub">Tap one to choose its colour; <b>auto</b> gives back the usual one.</p>
+    <h3 class="ieh">Parts of Assets</h3><p class="sub" style="margin:0 0 4px">The colour of each page: Accounts, Property, Metals…</p>${ASECS.map(([k, l]) => row('page:' + k, l, SC['page:' + k], PAGE_DEF[k])).join('')}
+    <h3 class="ieh">Sections of Prices</h3><p class="sub" style="margin:0 0 4px">The heading and the edge of each section.</p>${PRICE_COLS.map(([k, l]) => row('price:' + k, l, SC['price:' + k], null)).join('')}
     <h3 class="ieh">Kinds of account</h3><p class="sub" style="margin:0 0 4px">The heading of each group on the Accounts page.</p>${kinds.map(t => row('type:' + t, ACCT_TYPES[t], TC[t], TYPE_DEF[t])).join('')}
     <h3 class="ieh">Accounts</h3><p class="sub" style="margin:0 0 4px">A stripe beside the account, its balance chip and its line in charts.</p>${A.map(a => row('acct:' + a.id, a.name, a.color, null, ACCT_TYPES[a.type] || '')).join('') || '<p class="sub">No accounts yet.</p>'}
     <h3 class="ieh">Categories</h3><p class="sub" style="margin:0 0 4px">Main categories; a subcategory takes its main category's colour unless you give it one (Cash flow › Categories).</p>${tops.map(c => row('cat:' + c.id, (c.icon ? c.icon + ' ' : '') + c.name, c.color, null, c.kind === 'in' ? 'money in' : '')).join('')}
     <div class="btns"><button class="btn" data-f="done">Done</button></div>`, box => {
     const put = (key, v) => { const [k, id] = key.split(':'); v = v || null;
-      if (k === 'type') { const o = typeColors(); if (v) o[id] = v; else delete o[id]; setSetting('type_colors', JSON.stringify(o)); }
+      if (k === 'page' || k === 'price') { const o = secColors(), kk = k + ':' + id; if (v) o[kk] = v; else delete o[kk]; setSetting('sec_colors', JSON.stringify(o)); }
+      else if (k === 'type') { const o = typeColors(); if (v) o[id] = v; else delete o[id]; setSetting('type_colors', JSON.stringify(o)); }
       else if (k === 'acct') { run('UPDATE accounts SET color=? WHERE id=?', [v, +id]); for (const x in ACOL) delete ACOL[x]; }
       else if (k === 'cat') { run('UPDATE categories SET color=? WHERE id=?', [v, +id]); clearCats(); }
       save(); render(); const sc = box.scrollTop; coloursSheet(key); document.querySelector('#sheet .sheet-box').scrollTop = sc; };
@@ -4014,7 +4037,7 @@ function journalSync(full) {
     const sig = {}; try { Object.assign(sig, JSON.parse(getSetting('jr_anch', '{}'))); } catch (e) {}
     for (const id of Object.keys(A).map(Number)) { const h = JSON.stringify(AB[id] || []); if (touched.has(id) || sig[id] !== h) { jAnchors(id, A); sig[id] = h; changed++; } }
     for (const id of Object.keys(sig)) if (!A[id]) delete sig[id];
-    setSetting('jr_anch', JSON.stringify(sig));
+    { const js = JSON.stringify(sig); if (getSetting('jr_anch', '{}') !== js) setSetting('jr_anch', js); }
     if (began) db.exec('COMMIT');
     return changed;
   } catch (e) { if (began) db.exec('ROLLBACK'); throw e; }
@@ -4307,7 +4330,104 @@ function acctProof(id) {
     if (t.kind === 'transfer') g.tr += m; else if (t.category_id != null && t.category_id === cc) g.corr += m; else if (v >= 0) g.in += m; else g.out += m; }
   if (unk) return '';
   const sum = op.c + g.in + g.out + g.tr + g.corr, b = acctBalance(id), shown = b && b.balance != null ? Math.round(b.balance * L.sc) : null, f = x => money(x / L.sc, C), sg = x => (x < 0 ? '− ' : '+ ') + money(Math.abs(x) / L.sc, C);
-  return `<div class="sub proof">Opening ${f(op.c)} (${fmtDate(op.date)}) ${sg(g.in)} in ${sg(g.out)} out${g.tr ? ' ' + sg(g.tr) + ' transfers' : ''}${g.corr ? ' ' + sg(g.corr) + ' corrections' : ''} = ${f(sum)} ${shown === sum ? '✓' : `<b class="down">≠ ${f(shown)}: please send a screenshot</b>`}</div>`;
+  let cl = op.c, rc = op.c; for (const t of q("SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND (clr IS NULL OR clr<>'v')", [id, id])) { const day = txDay(t, id); if (day > T || ckKey(day, t.created) <= op.key) continue; const v = txEffect(t, id, C); if (v == null) continue; const m = Math.round(v * L.sc); if (isCleared(t, id)) cl += m; if (t.clr === 'r') rc += m; }
+  const three = `<div class="sub proof">Cleared by the bank: <b>${f(cl)}</b>${rc !== op.c ? ` · Reconciled 🔒: <b>${f(rc)}</b>` : ''}${cl !== sum ? ` · not cleared yet: ${sg(sum - cl)}` : ''}</div>`;
+  return three + `<div class="sub proof">Opening ${f(op.c)} (${fmtDate(op.date)}) ${sg(g.in)} in ${sg(g.out)} out${g.tr ? ' ' + sg(g.tr) + ' transfers' : ''}${g.corr ? ' ' + sg(g.corr) + ' corrections' : ''} = ${f(sum)} ${shown === sum ? '✓' : `<b class="down">≠ ${f(shown)}: please send a screenshot</b>`}</div>`;
+}
+/* 3.23, as in My Expenses and Money Manager Ex:
+   - each entry has a status: not cleared, cleared (the bank has it), reconciled (checked against a statement: locked), or void
+     (kept, shown crossed out, never counted);
+   - an account can be sealed: nothing in it can change; years can be archived: still counted, locked, out of the lists;
+   - a deleted entry goes to the bin first and can be brought back.
+   The database itself refuses a change to a locked entry, whichever screen tries it (sync from your other devices excepted). */
+function locksDb() {
+  if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'sealed')) { run('ALTER TABLE accounts ADD COLUMN sealed INTEGER'); run('ALTER TABLE accounts ADD COLUMN archived_to TEXT'); }
+  run('CREATE TABLE IF NOT EXISTS lock_off (x INTEGER)'); run('DELETE FROM lock_off');
+  run('CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY, tbl TEXT, uid TEXT, row TEXT, deleted INTEGER, why TEXT)');
+  const free = "NOT EXISTS (SELECT 1 FROM sync_busy) AND NOT EXISTS (SELECT 1 FROM lock_off)";
+  const bal = "(NEW.account_id IS NOT OLD.account_id OR NEW.date IS NOT OLD.date OR NEW.kind IS NOT OLD.kind OR abs(NEW.amount - OLD.amount) > 1e-7 OR NEW.to_account_id IS NOT OLD.to_account_id OR abs(coalesce(NEW.to_amount,0) - coalesce(OLD.to_amount,0)) > 1e-7 OR NEW.to_date IS NOT OLD.to_date OR coalesce(NEW.nobal,0) <> coalesce(OLD.nobal,0) OR NEW.transit IS NOT OLD.transit OR NEW.to_est IS NOT OLD.to_est OR coalesce(NEW.fee,0) <> coalesce(OLD.fee,0))";
+  const sealedOf = (a, b) => `EXISTS (SELECT 1 FROM accounts WHERE sealed=1 AND id IN (${a}, ${b}))`;
+  const archOf = (a, b, d) => `EXISTS (SELECT 1 FROM accounts WHERE archived_to IS NOT NULL AND id IN (${a}, ${b}) AND ${d} <= archived_to)`;
+  for (const t of ['tx_lock_u', 'tx_lock_d', 'tx_lock_i', 'tx_trash']) run('DROP TRIGGER IF EXISTS ' + t);
+  run(`CREATE TRIGGER tx_lock_u BEFORE UPDATE ON transactions WHEN ${free} AND (((OLD.clr = 'r' OR ${archOf('OLD.account_id', 'OLD.to_account_id', 'OLD.date')}) AND ${bal})
+    OR (${sealedOf('OLD.account_id', 'OLD.to_account_id')} OR ${sealedOf('NEW.account_id', 'NEW.to_account_id')}) AND (${bal} OR NEW.category_id IS NOT OLD.category_id OR NEW.payee IS NOT OLD.payee OR NEW.note IS NOT OLD.note OR NEW.link IS NOT OLD.link OR NEW.clr IS NOT OLD.clr))
+    BEGIN SELECT RAISE(ABORT, 'locked entry'); END`);
+  run(`CREATE TRIGGER tx_lock_d BEFORE DELETE ON transactions WHEN ${free} AND (OLD.clr = 'r' OR ${sealedOf('OLD.account_id', 'OLD.to_account_id')} OR ${archOf('OLD.account_id', 'OLD.to_account_id', 'OLD.date')})
+    BEGIN SELECT RAISE(ABORT, 'locked entry'); END`);
+  run(`CREATE TRIGGER tx_lock_i BEFORE INSERT ON transactions WHEN ${free} AND (${sealedOf('NEW.account_id', 'coalesce(NEW.to_account_id,0)')} OR ${archOf('NEW.account_id', 'coalesce(NEW.to_account_id,0)', 'NEW.date')})
+    BEGIN SELECT RAISE(ABORT, 'locked entry'); END`);
+  const cols = q('PRAGMA table_info(transactions)').map(c => c.name);
+  run(`CREATE TRIGGER tx_trash AFTER DELETE ON transactions WHEN NOT EXISTS (SELECT 1 FROM sync_busy) AND NOT EXISTS (SELECT 1 FROM settings WHERE key='trash_off' AND value='1')
+    BEGIN INSERT INTO trash(tbl, uid, row, deleted) VALUES ('transactions', OLD.uid, json_object(${cols.map(c => `'${c}', OLD.${c}`).join(', ')}), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END`);
+  run(`DELETE FROM trash WHERE deleted < CAST((julianday('now') - 2440587.5 - 90) * 86400000 AS INTEGER)`);   /* kept 90 days */
+  run('DELETE FROM trash WHERE id NOT IN (SELECT id FROM trash ORDER BY id DESC LIMIT 20000)');
+}
+/* why an entry cannot be changed (null when it can) */
+function txLock(t) {
+  if (!t) return null; const A = q('SELECT id, name, sealed, archived_to FROM accounts WHERE id IN (?, ?)', [t.account_id, t.to_account_id || 0]);
+  const s = A.find(a => a.sealed); if (s) return { why: `${s.name} is sealed: nothing in it can change (Edit the account › Unseal).`, sealed: true };
+  const ar = A.find(a => a.archived_to && t.date <= a.archived_to); if (ar) return { why: `It is archived (${ar.name}, up to ${fmtDate(ar.archived_to)}): the amount, date and account cannot change.`, arch: true };
+  if (t.clr === 'r') return { why: 'It is reconciled with a statement: the amount, date and account cannot change. Unlock it first if it is wrong.', rec: true };
+  return null;
+}
+const isCleared = (t, acc) => t.clr === 'c' || t.clr === 'r' || !!t.bank_ok || !!legConf(t, acc);
+function lockedMsg(e) { return /locked entry/.test(String(e && e.message || e)); }
+window.addEventListener('error', e => { if (lockedMsg(e.error || e.message)) { e.preventDefault(); bad('That entry is locked (reconciled, archived, or in a sealed account), so nothing was changed. Unlock it first.'); } });
+window.addEventListener('unhandledrejection', e => { if (lockedMsg(e.reason)) { e.preventDefault(); bad('That entry is locked (reconciled, archived, or in a sealed account), so nothing was changed. Unlock it first.'); } });
+function withUnlock(fn) { run('INSERT INTO lock_off VALUES (1)'); try { return fn(); } finally { run('DELETE FROM lock_off'); } }
+/* Reconcile with a statement (My Expenses' "Balance"): the cleared entries up to its date become reconciled and locked */
+function reconLockSheet(id) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return; const C = a.currency || home(), L = ledgerOf(id);
+  const calc = day => { let cl = L.anchors.length ? L.anchors[0].c : 0, n = 0, un = 0; const op = L.anchors[0];
+    for (const t of q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND (clr IS NULL OR clr<>\'v\')', [id, id])) { const d = txDay(t, id); if (d > day || (op && ckKey(d, t.created) <= op.key)) continue;
+      const v = txEffect(t, id, C); if (v == null) continue; if (isCleared(t, id)) { cl += Math.round(v * L.sc); if (t.clr !== 'r') n++; } else un++; }
+    return { cl: cl / L.sc, n, un }; };
+  openSheet(`<h2>Reconcile with a statement · ${esc(a.name)}</h2><p class="sub" style="margin-top:0">Type the closing balance and the date of your statement. When the entries the bank has cleared add up to it, they are marked <b>reconciled</b> and locked, so they cannot change by mistake.</p>
+    <div class="f2"><label class="f"><span>Statement date</span><input type="date" name="day" value="${today()}"></label>${field('bal', 'Closing balance', '')}</div><div id="rlk" class="sub"></div>
+    <div class="btns"><button class="btn" data-f="go">Lock them</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    const upd = () => { const d = box.querySelector('[name=day]').value, x = calc(d), v = num(box.querySelector('[name=bal]').value), want = v == null || Number.isNaN(v) ? null : (a.type === 'credit' ? -Math.abs(v) : v), ok = want != null && Math.abs(want - x.cl) < 0.005;
+      box.querySelector('#rlk').innerHTML = `<p>Cleared by the bank on ${fmtDate(d)}: <b>${money(x.cl, C)}</b> · ${x.n} entr${x.n === 1 ? 'y' : 'ies'} to lock${x.un ? ` · ${x.un} not cleared yet (they stay open)` : ''}</p>${want == null ? '' : ok ? '<p class="up">✓ It matches the statement.</p>' : `<p class="warn-t">The statement says ${money(want, C)}: ${money(want - x.cl, C)} apart. Mark the missing entries cleared (or find the mistake) first.</p>`}`;
+      box.querySelector('[data-f=go]').disabled = !ok || !x.n; return x; };
+    box.oninput = upd; upd();
+    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') return closeSheet(); if (f !== 'go') return; const d = box.querySelector('[name=day]').value;
+      const ids = q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND (clr IS NULL OR clr NOT IN (\'r\',\'v\'))', [id, id]).filter(t => txDay(t, id) <= d && isCleared(t, id)).map(t => t.id);
+      db.exec('BEGIN'); try { for (const i of ids) run("UPDATE transactions SET clr='r' WHERE id=?", [i]); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was changed: ' + er.message); }
+      markUser(); save(); closeSheet(); render(); toast(`${ids.length} entries reconciled and locked (Undo ↶ takes it back)`); };
+  });
+}
+/* the bin: deleted entries, kept 90 days */
+function trashSheet() {
+  const R = q("SELECT * FROM trash WHERE tbl='transactions' ORDER BY id DESC LIMIT 300"), A = Object.fromEntries(q('SELECT id, name, currency FROM accounts').map(a => [a.id, a]));
+  const n = q('SELECT COUNT(*) n FROM trash')[0].n;
+  openSheet(`<h2>Deleted entries</h2><p class="sub" style="margin-top:0">Every transaction deleted on this device in the last 90 days (${n}). Bring one back as it was, with the same lasting id, so your other devices get it back too.</p>
+    ${R.length ? `<div class="list">${R.map(r => { let t; try { t = JSON.parse(r.row); } catch (e) { return ''; } const a = A[t.account_id];
+      return `<div class="item nolink"><span class="fn"><b>${esc(t.payee || (t.kind === 'transfer' ? 'Transfer' : '—'))}</b> <span class="sub">${fmtDate(t.date)} · ${esc(a ? a.name : 'account gone')} · deleted ${when(new Date(r.deleted).toISOString())}</span></span><span>${money(t.kind === 'out' ? -t.amount : t.amount, a ? a.currency || home() : home())} <button class="btn light small" data-rs="${r.id}"${a ? '' : ' disabled'}>Bring back</button></span></div>`; }).join('')}</div>` : '<p class="sub">The bin is empty.</p>'}
+    <div class="btns"><button class="btn light" data-f="cancel">Close</button>${n ? '<button class="btn light danger" data-f="empty">Empty the bin</button>' : ''}</div>`, box => {
+    box.onclick = async e => { const b = e.target.closest('[data-rs]'), f = e.target.dataset.f; if (f === 'cancel') return closeSheet();
+      if (f === 'empty') { if (await ask('Empty the bin? The entries in it are then gone for good (Undo can still bring them back for a while).', 'Empty')) { run('DELETE FROM trash'); save(); closeSheet(); } return; }
+      if (!b) return; const r = q('SELECT * FROM trash WHERE id=?', [+b.dataset.rs])[0]; if (!r) return; const t = JSON.parse(r.row);
+      if (t.uid && q('SELECT 1 FROM transactions WHERE uid=?', [t.uid]).length) { run('DELETE FROM trash WHERE id=?', [r.id]); save(); return trashSheet(); }
+      const cols = q('PRAGMA table_info(transactions)').map(c => c.name).filter(c => c !== 'id' && c !== 'mod' && t[c] !== undefined);
+      try { run(`INSERT INTO transactions (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(c => t[c])); } catch (er) { return bad(lockedMsg(er) ? 'It cannot come back: its account is sealed or that year is archived.' : 'It could not come back: ' + er.message); }
+      if (t.uid) run("DELETE FROM sync_tomb WHERE tbl='transactions' AND uid=?", [t.uid]); run('DELETE FROM trash WHERE id=?', [r.id]);
+      markUser(); save(); render(); toast(`Brought back: ${t.payee || 'the entry'}, ${fmtDate(t.date)}`); trashSheet(); };
+  });
+}
+/* seal an account, archive its old years */
+function sealArchiveSheet(id) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
+  const ys = q("SELECT substr(date,1,4) y, COUNT(*) n FROM transactions WHERE account_id=? OR to_account_id=? GROUP BY y ORDER BY y", [id, id]).filter(r => +r.y < +today().slice(0, 4));
+  openSheet(`<h2>Lock · ${esc(a.name)}</h2>
+    <h3 class="ieh">Archive old years</h3><p class="sub">Archived entries are still counted in every balance and report, but they are locked and left out of the account's latest list. ${a.archived_to ? `<b>Archived up to ${fmtDate(a.archived_to)}.</b>` : ''}</p>
+    ${ys.length ? `<label class="f"><span>Archive up to the end of</span><select name="y"><option value="">Nothing archived</option>${ys.map(r => `<option value="${r.y}-12-31"${a.archived_to === r.y + '-12-31' ? ' selected' : ''}>${r.y} (and before)</option>`).join('')}</select></label>` : '<p class="sub">No full year to archive yet.</p>'}
+    <h3 class="ieh">Seal the account</h3><p class="sub">A sealed account cannot change at all: no new entries, no edits, no deletions (good for a closed account). Unseal it any time here.</p>
+    <label class="switch"><span>Sealed 🔒</span><input type="checkbox" name="seal"${a.sealed ? ' checked' : ''}></label>
+    <div class="btns"><button class="btn" data-f="go">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
+    box.onclick = e => { const f = e.target.dataset.f; if (f === 'cancel') return closeSheet(); if (f !== 'go') return;
+      const y = (box.querySelector('[name=y]') || {}).value || null, sl = box.querySelector('[name=seal]').checked ? 1 : null;
+      run('UPDATE accounts SET archived_to=?, sealed=? WHERE id=?', [y, sl, id]); markUser(); save(); closeSheet(); render();
+      toast(sl ? `${a.name} is sealed 🔒` : y ? `Archived up to ${fmtDate(y)}` : 'Saved'); };
+  });
 }
 /* ---- recurring and reminders ---- */
 function nextDate(d, freq, keepDay) {   /* 2.0: keepDay = the day it is meant to fall on (31 = the last day of each month), so the 31st never drifts to the 28th */
@@ -4320,6 +4440,7 @@ function nextDate(d, freq, keepDay) {   /* 2.0: keepDay = the day it is meant to
   return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
 }
 function addFromRecurring(r, date) {
+  if (q('SELECT 1 FROM accounts WHERE sealed=1 AND id IN (?, ?)', [r.account_id, r.to_account_id || 0]).length) return;   /* 3.23: a sealed account takes nothing new */
   run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
     [r.account_id, date, r.kind, r.amount, r.category_id, r.payee, r.note, r.to_account_id, r.link, r.id, Date.now()]);
 }
@@ -4550,13 +4671,14 @@ function txRow(t, A, withDate) {
   A = A || Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
   const a = A[t.account_id] || {}, c = a.currency || home(), to = t.to_account_id ? A[t.to_account_id] : null;
   const title = t.kind === 'transfer' ? `Transfer to ${esc(to ? to.name : '?')}` : esc(t.payee || cats().label(t.category_id));
-  const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`) + (isExpRent(t) ? ` <span class="nbtag exptag" title="Not in the balance until it arrives">${t.amount ? 'expected' : 'not paid'}</span>` : t.nobal ? ' <span class="nbtag" title="Added for the detail: does not change the balance">detail only</span>' : '');
+  const sub = (withDate ? `<b class="txdate">${fmtDate(t.date)}</b> · ` : '') + (t.kind === 'transfer' ? esc(a.name || '') + (t.note ? ' · ' + esc(t.note) : '') : `${esc(cats().label(t.category_id))} · ${esc(a.name || '')}${t.note ? ' · ' + esc(t.note) : ''}`) + (isExpRent(t) ? ` <span class="nbtag exptag" title="Not in the balance until it arrives">${t.amount ? 'expected' : 'not paid'}</span>` : t.nobal && t.clr !== 'v' ? ' <span class="nbtag" title="Added for the detail: does not change the balance">detail only</span>' : '');
   const sign = t.kind === 'in' ? '+' : t.kind === 'out' ? '−' : '';
   const pk = state.sel ? `<span class="tick${state.sel.has(t.id) ? ' on' : ''}" aria-hidden="true"></span>` : '';
   const wait = isExpRent(t) || /^(rent|coown|pitem):/.test(t.import_id || '') && !t.import_id2 && t.bank_ok !== 2 ? '' : isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Entered by you, not in a bank file yet">not in bank yet</span>' : (t.import_id || t.bank_ok) ? ' <span class="bankok" title="Confirmed by the bank file">✓ bank</span>' : '';
   const cb = txColorBy(), col = cb === 'off' ? null : cb === 'acct' ? acctColor(t.account_id) : t.kind === 'transfer' ? null : catColor(t.category_id);
   const ico = t.kind === 'transfer' ? '<span class="cico" aria-hidden="true">↔️</span>' : catIco(t.category_id);
-  return `<div class="txrow${state.sel && state.sel.has(t.id) ? ' picked' : ''}${col ? ' tc' : ''}" data-tx="${t.id}"${col ? ` style="--txc:${col}"` : ''}>${pk}${ico}<div class="txl"><div class="txt">${title}${wait}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
+  const stb = t.clr === 'v' ? ' <span class="badge" title="Void: kept, never counted">void</span>' : t.clr === 'r' ? ' <span class="badge" title="Reconciled with a statement: locked">🔒</span>' : '';
+  return `<div class="txrow${t.clr === 'v' ? ' voidtx' : ''}${state.sel && state.sel.has(t.id) ? ' picked' : ''}${col ? ' tc' : ''}" data-tx="${t.id}"${col ? ` style="--txc:${col}"` : ''}>${pk}${ico}<div class="txl"><div class="txt">${title}${wait}${stb}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
     <div class="txa ${t.kind === 'in' ? 'up' : t.kind === 'out' ? 'down' : ''}">${sign}${money(t.amount, c)}</div></div>`;
 }
 function linkOptions(sel) {
@@ -4627,7 +4749,9 @@ function txForm(id, copyOf, preset) {
       <div class="btns" style="margin-top:4px"><button type="button" class="btn light small" data-sp="add">+ Another part</button><button type="button" class="btn light small" data-sp="even">Divide evenly</button></div><p class="splleft sub"></p></div>
     ${id ? (rec ? `<p class="hint">Part of a repeating transaction (${esc(FREQS[rec.freq])}); change the repeat under Cash flow › Recurring.</p>` : '') : `<div class="f2"><label class="f"><span>Repeat</span><select name="freq"><option value="">Only once</option>${Object.entries(FREQS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
       <label class="f" id="auto-wrap"><span>Next times</span><select name="auto"><option value="0">Remind me</option><option value="1">Add by itself</option></select></label></div>`}
-    ${id && t.account_id && (q('SELECT type FROM accounts WHERE id=?', [t.account_id])[0] || {}).type !== 'cash' ? `<label class="switch"><span>Seen on the bank statement${t.bank_ok === 2 ? ' (from a bank file)' : ''}</span><input type="checkbox" name="bank_ok"${t.bank_ok ? ' checked' : ''}></label>` : ''}
+    ${id ? (() => { const cur = t.clr === 'v' ? 'v' : t.clr === 'r' ? 'r' : t.clr === 'p' ? 'p' : (t.clr === 'c' || t.bank_ok || legConf(t, t.account_id)) ? 'c' : '';   /* 3.23: as in My Expenses and Money Manager Ex */
+      return `<label class="f"><span>Status</span><select name="clr">${[['', 'Not cleared yet'], ['p', 'Not in the bank yet (expected)'], ['c', t.bank_ok === 2 || legConf(t, t.account_id) ? 'Cleared ✓ (from a bank file)' : 'Cleared ✓ (seen on the bank statement)'], ...(cur === 'r' ? [['r', 'Reconciled 🔒']] : []), ['v', 'Void: kept, never counted']].map(([k, l]) => `<option value="${k}"${cur === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`; })() : ''}
+    ${id && txLock(t0) ? `<p class="warn-t lockmsg">🔒 ${esc(txLock(t0).why)}${txLock(t0).rec ? ' <a href="#" data-f="unlock">Unlock</a>' : ''}</p>` : ''}
     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
     ${id ? jEntryHtml(t0) : ''}
     ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
@@ -4725,8 +4849,14 @@ function txForm(id, copyOf, preset) {
       if (f === 'dup') { const cp = Object.assign({}, t); delete cp.id; delete cp.recurring_id; return txForm(null, cp); }
       if (f === 'rgot' || f === 'rnone' || f === 'rforgive') return rentGot(id, f === 'rforgive' ? 'forgive' : f === 'rgot');
       if (f === 'similar') { closeSheet(); return similarTx(id); }
-      if (f === 'delete') { ask('Delete this transaction?').then(y => { if (!y) return; run('DELETE FROM transactions WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
+      if (f === 'delete') { if (txLock(t0)) return bad(txLock(t0).why); ask('Delete this transaction? It goes to the bin (Settings › Data and backups › Deleted entries).').then(y => { if (!y) return; run('DELETE FROM transactions WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
+      if (f === 'unlock') { e.preventDefault(); if (!await ask('Unlock this entry? It can then be changed again (it is no longer reconciled).', 'Unlock')) return; run("UPDATE transactions SET clr='c' WHERE id=?", [id]); markUser(); save(); closeSheet(); render(); return toast('Unlocked'); }
       const d = formData(box), amt = num(d.amount), kind = d.kind || 'out';
+      { const lk = id ? txLock(t0) : null;   /* 3.23: a locked entry: only what does not change any balance */
+        if (lk && lk.sealed) return bad(lk.why);
+        if (lk) { const st0 = d.clr == null ? t0.clr : d.clr; if (st0 !== 'r' && t0.clr === 'r' && st0 !== 'c') return bad('Unlock it first (the link under the form).');
+          run('UPDATE transactions SET category_id=?, payee=?, note=? WHERE id=?', [t0.kind === 'transfer' ? null : (+d.category_id || null), t0.kind === 'transfer' ? t0.payee : (d.payee || '').trim(), (d.note || '').trim(), id]);
+          markUser(); save(); closeSheet(); render(); return toast('Saved (the amount, date and account stay locked)'); } }
       if (!(amt > 0)) return bad('Enter the amount.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
       if (kind === 'transfer' && d.to_account_id === d.account_id) return bad('Choose two different accounts.');
@@ -4756,7 +4886,11 @@ function txForm(id, copyOf, preset) {
         if (d.freq) return bad('A repeating payment cannot be split yet: save it without repeating, or link it to one place.');
         spl = JSON.stringify(P.map(x => ({ l: x.l, a: Math.round(x.a * 100) / 100 }))); }
       if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, to_est=?, nobal=?, link_split=?, fee=?, fee_side=? WHERE id=?', [toAmount, toEst, nb0, spl, feeV, feeSide, id]);
-        const bo = box.querySelector('[name=bank_ok]'); if (bo) run('UPDATE transactions SET bank_ok=? WHERE id=?', [bo.checked ? (t.bank_ok || 1) : null, id]);  }
+        const sc = box.querySelector('[name=clr]'); if (sc) { const v = sc.value, was = t.clr;   /* 3.23: the status */
+          if (v === 'v') run("UPDATE transactions SET clr='v', nobal=1 WHERE id=?", [id]);
+          else { if (was === 'v') run('UPDATE transactions SET nobal=? WHERE id=?', [isExpRent(t) ? 1 : null, id]);
+            if (v === 'c') run("UPDATE transactions SET clr=CASE WHEN bank_ok=2 OR import_id IS NOT NULL THEN NULL ELSE 'c' END, bank_ok=COALESCE(bank_ok,1) WHERE id=?", [id]);
+            else if (v === 'r') {} else run('UPDATE transactions SET clr=?, bank_ok=CASE WHEN bank_ok=2 THEN 2 ELSE NULL END WHERE id=?', [v || null, id]); } } }
       else {
         let rid = null;
         if (d.freq) { run('INSERT INTO recurring(account_id,kind,amount,category_id,payee,note,to_account_id,link,freq,next_date,auto,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',
@@ -7094,21 +7228,28 @@ function stmtBalances(id) {
       save(); closeSheet(); toast(n ? n + ' statement balance' + (n > 1 ? 's' : '') + ' added' : 'Nothing added'); render(); };
   });
 }
+/* 3.23: Settings as in Money Manager Ex: a short list of groups; each opens on its own page (Back returns to the list) */
+const SET_GROUPS = [['general', '⚙️', 'General', 'Account for new transactions, currencies', ['Transactions', 'Currencies']],
+  ['look', '🎨', 'Look and feel', 'Colours and themes', ['Look']],
+  ['data', '💾', 'Data and backups', 'Export, import, safety copies, backups of accounts, bank files', ['Your data']],
+  ['sync', '🔄', 'Sync and databases', 'Your other devices, other databases', ['Databases', 'Sync between your devices']],
+  ['security', '🔒', 'Security', 'Passcode and fingerprint', ['Security']],
+  ['prices', '📈', 'Prices', 'Where prices and rates come from, price history', ['Price sources', 'Price history']],
+  ['stewards', '✝️', 'Stewards', 'Bible verses and reflections', ['Stewards']],
+  ['updates', '⬆️', 'Updates', 'Version and updates', ['Updates']],
+  ['about', 'ℹ️', 'About', 'About the app', ['About']]];
 function settingsNav() {
-  const v = view(); v.classList.toggle('hasnav', state.tab === 'more'); if (state.tab !== 'more') return;
-  const hs = Array.from(v.querySelectorAll(':scope > h2.sect')); if (hs.length < 3) return;
-  const nav = document.createElement('nav'); nav.className = 'setnav nomask'; nav.setAttribute('aria-label', 'Settings sections');
-  nav.innerHTML = hs.map((h, i) => `<button data-sn="${i}">${esc((h.childNodes[0] && h.childNodes[0].textContent || h.textContent).trim())}</button>`).join('');
-  v.prepend(nav);
-  const place = () => { const hd = document.getElementById('top'); nav.style.top = window.innerWidth >= 980 && hd ? (hd.getBoundingClientRect().bottom + 14) + 'px' : ''; };
-  place(); window.onresize = place;
-  nav.onclick = e => { const b = e.target.closest('[data-sn]'); if (!b) return; const h = hs[+b.dataset.sn];
-    if (h.classList.contains('closed')) h.click();
-    nav.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    /* 3.3: measured from a marker just before the heading: a heading pinned at the top (sticky) reports where it is pinned, not where its section starts, so going UP did nothing */
-    let mk = h.previousElementSibling; if (!mk || !mk.classList.contains('snmark')) { mk = document.createElement('span'); mk.className = 'snmark'; h.before(mk); }
-    const top = v.scrollTop + mk.getBoundingClientRect().top - v.getBoundingClientRect().top - (window.innerWidth >= 980 ? 8 : nav.offsetHeight + 12);
-    v.scrollTo({ top: Math.max(0, top), behavior: 'smooth' }); };
+  const v = view(); v.classList.remove('hasnav'); if (state.tab !== 'more') return;
+  const kids = [...v.children], secOf = new Map(); let cur = 'general';
+  for (const el of kids) { if (el.matches('h2.sect')) { const t = (el.childNodes[0] && el.childNodes[0].textContent || el.textContent).trim(); const g = SET_GROUPS.find(x => x[4].some(n => t.startsWith(n))); cur = g ? g[0] : 'general'; } secOf.set(el, cur); }
+  const G = SET_GROUPS.find(x => x[0] === state.setSec);
+  for (const el of kids) el.style.display = G && secOf.get(el) === G[0] ? '' : 'none';
+  const top = document.createElement('div'); top.className = 'setmenu nomask';
+  if (!G) { setTitle('Settings');
+    top.innerHTML = `<div class="card setlist">${SET_GROUPS.filter(g => kids.some(el => secOf.get(el) === g[0])).map(g => `<button class="setitem" data-sg="${g[0]}"><span class="seti" aria-hidden="true">${g[1]}</span><span class="sett"><b>${esc(g[2])}</b><small>${esc(g[3])}</small></span><span class="setgo" aria-hidden="true">›</span></button>`).join('')}</div>`;
+  } else { setTitle(G[2], true); top.innerHTML = `<button class="btn light small setback" data-sg="">‹ Settings</button>`; }
+  v.prepend(top);
+  top.onclick = e => { const b = e.target.closest('[data-sg]'); if (!b) return; state.setSec = b.dataset.sg || null; render(); view().scrollTop = 0; };
 }
 /* 1.20: an error you cannot trace: recorded as a balance correction (not spending, not income), so the balance matches the bank */
 function addCorrection(id, date, diff, note, created) {
@@ -7513,7 +7654,8 @@ document.getElementById('selbar').addEventListener('click', e => {
     state.sel = state.sel.size === ids.length ? new Set() : new Set(ids); const st = view().scrollTop; render(); view().scrollTop = st; return selBar(); }
   const ids = Array.from(state.sel); if (!ids.length) return;
   if (k === 'del') { ask(`Delete ${ids.length} transaction${ids.length > 1 ? 's' : ''}?`).then(y => { if (!y) return;
-    db.exec('BEGIN'); for (const id of ids) run('DELETE FROM transactions WHERE id=?', [id]); db.exec('COMMIT'); save(); toast(ids.length + ' deleted'); endSel(); }); return; }
+    { const lk = ids.filter(i => txLock(q('SELECT * FROM transactions WHERE id=?', [i])[0])); if (lk.length) return bad(`${lk.length} of them ${lk.length > 1 ? 'are' : 'is'} locked (reconciled, archived or in a sealed account): nothing was deleted. Leave ${lk.length > 1 ? 'them' : 'it'} out, or unlock first.`); }
+    db.exec('BEGIN'); try { for (const id of ids) run('DELETE FROM transactions WHERE id=?', [id]); db.exec('COMMIT'); } catch (er) { db.exec('ROLLBACK'); return bad('Nothing was deleted: ' + er.message); } save(); toast(ids.length + ' deleted'); endSel(); }); return; }
   if (k === 'edit') multiEditForm(ids);
 });
 function multiEditForm(ids) {
@@ -7563,7 +7705,7 @@ view().addEventListener('contextmenu', async e => {
     else if (a === 'dup') { const cp = Object.assign({}, t); delete cp.id; delete cp.recurring_id; delete cp.import_id; delete cp.import_id2; delete cp.bank_ok; txForm(null, cp); }
     else if (a === 'dups') findDups(id);
     else if (a === 'sim') similarTx(id);
-    else if (a === 'del') { if (await ask('Delete this transaction?')) { run('DELETE FROM transactions WHERE id=?', [id]); save(); render(); } }
+    else if (a === 'del') { { const lk = txLock(q('SELECT * FROM transactions WHERE id=?', [id])[0]); if (lk) return bad(lk.why); } if (await ask('Delete this transaction? It goes to the bin (Settings › Data and backups › Deleted entries).')) { run('DELETE FROM transactions WHERE id=?', [id]); save(); render(); } }
     if (a !== 'sel') return;
   }
   if (!state.sel) { state.sel = new Set(); render(); }
@@ -7572,8 +7714,8 @@ view().addEventListener('contextmenu', async e => {
 
 /* ---------------- 1.10: Back goes to the page you saw before ---------------- */
 const NAVH = []; let navLast = null, navRestoring = false;
-const NAVKEYS = ['tab', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'invId', 'txAcct', 'txMonth', 'reconId'];
-const navKey = s => ['tab', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'invId', 'reconId'].map(k => s[k] == null ? '' : s[k]).join('|');
+const NAVKEYS = ['tab', 'setSec', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'invId', 'txAcct', 'txMonth', 'reconId'];
+const navKey = s => ['tab', 'setSec', 'msec', 'propertyId', 'accountId', 'assetId', 'loanId', 'invId', 'reconId'].map(k => s[k] == null ? '' : s[k]).join('|');
 function navSnap() { const s = {}; for (const k of NAVKEYS) s[k] = state[k] == null ? null : state[k]; return s; }
 function navBefore() {   /* called at the start of every render */
   const cur = navSnap();
@@ -7653,7 +7795,7 @@ const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', '
   'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades', 'div_links', 'import_batches', 'bank_lines', 'tx_sources', 'bank_files'];   /* 3.11: and the import history    /* 2.4: the bank lines and joined entries go to every device too */
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
-const SYNC_SETTINGS = /^(type_colors|home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
+const SYNC_SETTINGS = /^(type_colors|sec_colors|home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
 function syncMeta() {
   run('CREATE TABLE IF NOT EXISTS sync_tomb (tbl TEXT NOT NULL, uid TEXT NOT NULL, mod INTEGER, PRIMARY KEY(tbl, uid))');
   run('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); run('DELETE FROM sync_busy');
@@ -9430,10 +9572,12 @@ window.__updateStatus = msg => toast(msg);
     }
     db = opened || new SQL.Database();
     native('secure', { on: !!CRYPT || !!PREFS.noShots });
+    const sig = () => { try { return db.exec("SELECT group_concat(name || ':' || coalesce(sql,''), ';') FROM sqlite_master WHERE type IN ('table','index')")[0].values[0][0]; } catch (e) { return ''; } }, sg0 = opened ? sig() : null;
     prepareDb(); loadFx(); processRecurring(); syncInit();
-    await saveNow();   /* also stores any upgrade of an older database */
+    /* 3.23: the file is written again only when opening it changed something (an upgrade, a repeating payment due): opening is faster */
+    if (!opened || sig() !== sg0 || db.exec('SELECT total_changes()')[0].values[0][0] > 0) await saveNow();
     await loadUndo(loadedPlain);
-    dbTabsRender(); render(); APP_READY = true; setTimeout(autoCopy, 8000);
+    dbTabsRender(); render(); APP_READY = true; setTimeout(autoCopy, 45000);
     if (window.__quickPending) setTimeout(window.__quickAdd, 300);
     if (getSetting('auto_update', '1') === '1') setTimeout(() => checkUpdate(false), 3000);   /* every start */
     const last = getSetting('prices_updated');
