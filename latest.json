@@ -1,25 +1,25 @@
 {
  "android": {
-  "version": "3.17",
+  "version": "3.18",
   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "b99bed46bed841e3380893eb547ab69487878ad34dfc6f1604804992de1e3989",
-  "notes": "Fixed: choosing the bank's balance now really sets it; entries the bank does not have (often counted twice) are listed for you to remove. Money in now says From, money out Paid to."
+  "sha256": "77d9617aa9cb55a45895249f7a3bc60be8abcb72dec0bd9d715e67a912264034",
+  "notes": "Fixed: choosing the bank's balance now always applies, even when the account had another starting balance on the same day."
  },
  "linux": {
-  "version": "3.17",
+  "version": "3.18",
   "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Fixed: choosing the bank's balance now really sets it; entries the bank does not have (often counted twice) are listed for you to remove. Money in now says From, money out Paid to.",
+  "notes": "Fixed: choosing the bank's balance now always applies, even when the account had another starting balance on the same day.",
   "x86_64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "fda5376dcb54a69fbc51be271b580daafc83207a869f63519329d9b36f65332b"
+   "sha256": "dbad11955fa834c013ccf9084c36ea2e269e21cb2a6eae78b593a2722c3c9e0e"
   },
   "aarch64": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "f25017e801094e53656239bd326de14d64861a5527a055f1060c90f2eecb5fe6"
+   "sha256": "f85ff28b42ff545173e606530d8b7c2a3f11ec9a2384462ce05587be487578dd"
   },
   "zip": {
    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "0d8c89709f959142e8482c39e924e9984cf338365c34d47669a00ab514cd1970"
+   "sha256": "989307dcb377dc3ea4779129e18988899a4c543efa7a78a16aa1993a9c8c53e0"
   }
  }
 }
