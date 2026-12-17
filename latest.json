@@ -1,25 +1,25 @@
 {
   "android": {
-    "version": "3.22",
+    "version": "3.23",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "26dc76e9c06b9d28a9fbed9c44a87665c58a4526d2b47ed85ee6f218c897e5e0",
-    "notes": "One rule for every balance (opening balance + every entry, as Money Manager Ex and My Expenses); each account shows how its balance adds up; back up and bring back single accounts; a safety copy every day; arrange the accounts page."
+    "sha256": "3086f15f151abc951a7fa32be4a00855bc73be530cfb050f2daed113a1fded8f",
+    "notes": "Cleared / reconciled / void entries with locks, sealed accounts, archived years, a bin for deleted entries; Settings as a short list; your own colours for Assets and Prices; opens much faster."
   },
   "linux": {
-    "version": "3.22",
+    "version": "3.23",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "One rule for every balance (opening balance + every entry, as Money Manager Ex and My Expenses); each account shows how its balance adds up; back up and bring back single accounts; a safety copy every day; arrange the accounts page.",
+    "notes": "Cleared / reconciled / void entries with locks, sealed accounts, archived years, a bin for deleted entries; Settings as a short list; your own colours for Assets and Prices; opens much faster.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "72f6f58c6d702bfeee9adee6ee1be7b294a0deb43e4755fd5d83df67f15208b0"
+      "sha256": "073cb0ea3b5efbd7ffa7518cfb1da7455962c7515fff5e712ca0586dac01cc89"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "6322a173364fc6d953b1fa2e42c11e6c974b51a8b0dfebfab60f4939dea0a4bf"
+      "sha256": "d571e3a9800493e5d4257ec6c42bc575f9448c350c37097096ab78fcf9e2c27a"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "43988ca91ebb93290f938e4722b8519ac94553505e2d24e1cd4468915272aadc"
+      "sha256": "a0ca724b87c6bed0b9a8824030b5c9bc9ad9d0b690352c13aeef0a460fe140e4"
     }
   }
 }
