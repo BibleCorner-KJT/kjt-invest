@@ -38,6 +38,11 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.24" date="2026-12-17">
+      <description>
+        <p>Favourite transactions in one tap; split a payment between categories; payment method; a photo or PDF of the receipt; tags. Budgets as progress bars on Overview. New reports: balance sheet, spending by category (a circle), cash-flow forecast for 90 days, debts per person. Opens faster on Android.</p>
+      </description>
+    </release>
     <release version="3.23" date="2026-12-17">
       <description>
         <p>As in My Expenses and Money Manager Ex: each entry is not cleared, cleared, reconciled (locked) or void; each account shows its cleared and reconciled balances; lock entries to a statement; seal an account; archive old years; a bin for deleted entries. Each day in an account shows the balance before and after. Settings as a short list. Your own colours for each part of Assets and each section of Prices. Opens much faster.</p>

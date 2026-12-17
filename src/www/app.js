@@ -1,9 +1,9 @@
-/* KJT Finance 3.23 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.24 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.23';
+const APP_VERSION = '3.24';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -354,6 +354,8 @@ function prepareDb() { BALC = {}; DBGEN++;
   run(`CREATE TABLE IF NOT EXISTS play_trades (id INTEGER PRIMARY KEY, date TEXT NOT NULL, kind TEXT NOT NULL, symbol TEXT NOT NULL, name TEXT, currency TEXT,
     qty REAL DEFAULT 0, price REAL DEFAULT 0, fx REAL DEFAULT 1, fees REAL DEFAULT 0)`);
   if (!q('PRAGMA table_info(prices)').some(r => r.name === 'prev')) run('ALTER TABLE prices ADD COLUMN prev REAL');
+  if (!q('PRAGMA table_info(transactions)').some(r => r.name === 'method')) { run('ALTER TABLE transactions ADD COLUMN method TEXT'); run('ALTER TABLE transactions ADD COLUMN tags TEXT'); }   /* 3.24: payment method, tags */
+  run('CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY, tx_uid TEXT, name TEXT, mime TEXT, b64 TEXT, created INTEGER)');   /* 3.24: a photo or PDF of the receipt */
   syncMeta();   /* 1.14: lasting ids, change times and deletion notes, for syncing and merging */
   try { locksDb(); } catch (e) { console.warn('locks', e); }   /* 3.23 */
   try { { const st = ledgerV2(true); if (st && st.corr) setTimeout(() => { try { toast(`Balances: ${st.corr} starting point${st.corr === 1 ? '' : 's'} turned into visible corrections. Every balance is the same.`); } catch (e) {} }, 4000); } } catch (e) {}   /* 3.21 */
@@ -1325,7 +1327,7 @@ function renderOverview() {
       <div class="btns"><button class="btn light" data-act="app-import">Bring my data from MMEX, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget or Grisbi</button><button class="btn light" data-act="merge-file">From my other device (file)</button></div>${moodVerse('start')}</div>`;
   }
   const M = mcur(), mGain = t.metalsPaidM - t.metalsCostM;
-  h += remindersCard();
+  h += remindersCard() + budgetBars();
   if (q('SELECT COUNT(*) n FROM transactions')[0].n) h += monthCard();
   const cards = {};
   cards.metals = `<div class="card tap ocard${cardFolded('metals') ? ' folded' : ''}" data-go="metals"><div class="phead"><span class="pbadge">${metalIcon('XAU', 'bar', 28)}</span><h2 style="margin:0">Precious metals${M !== H ? ' (' + M + ')' : ''}</h2>${foldBits('metals', whole(t.metals, H))}</div>
@@ -3644,11 +3646,11 @@ function moneyEvents(a, b) {
   const corr = (C.rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id, XC0 = transferCat(), RL = rentLikeTx(), LO = Object.fromEntries(q('SELECT id, written_off, dir FROM loans').map(x => [x.id, x]));
   const fx = (amt, c, day, what, t) => { if (!c || c === H) return amt; const v = convOn(amt, c, H, day); if (v == null) missing.push({ amt, c, day, what, ym: day.slice(0, 7), t }); return v; };
   for (const t of q("SELECT * FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=? AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p') ORDER BY date, id", [a, b2])) {
-    const ac = A[t.account_id] || {}, sh = shareOf(ac), cur = ac.currency || H, top = C.top(t.category_id), sgn = t.kind === 'in' ? 1 : -1;
+    const ac = A[t.account_id] || {}, sh = shareOf(ac), cur = ac.currency || H, top0 = C.top(t.category_id), sgn = t.kind === 'in' ? 1 : -1;
     let parts = [{ l: t.link || null, a: +t.amount }];
     if (t.link === 'split') { const sp = splitParts(t), used = sp.reduce((x, y) => x + (+y.a), 0), k = used > +t.amount + 0.0005 ? +t.amount / used : 1;
-      parts = sp.map(x => ({ l: x.l, a: +x.a * k })); if (+t.amount - used > 0.0005) parts.push({ l: null, a: +t.amount - used }); }
-    for (const pt of parts) {
+      parts = sp.map(x => x.l.startsWith('cat:') ? { l: null, c: +x.l.slice(4), a: +x.a * k } : { l: x.l, a: +x.a * k }); if (+t.amount - used > 0.0005) parts.push({ l: null, a: +t.amount - used }); }
+    for (const pt of parts) { const top = pt.c != null ? C.top(pt.c) : top0;   /* 3.24: a part of a split may be a category of its own */
       const raw = fx(pt.a * sh, cur, t.date, t.payee || C.label(t.category_id), t); if (raw == null) continue;
       const E = { t, date: t.date, ym: t.date.slice(0, 7), cash: true, inflow: t.kind === 'in', amt: raw, part: parts.length > 1 ? pt.a : null };
       const l = pt.l || '', propLine = (pid, kind) => {
@@ -3992,7 +3994,7 @@ function jPosts(t, A) {   /* the postings of one transaction */
   if (t.kind === 'in' || t.kind === 'out') { const v = U1(t.amount) * (t.kind === 'in' ? 1 : -1), cat = t.category_id ? 'C:' + t.category_id : (t.kind === 'in' ? 'U:in' : 'U:out');
     if (t.link === 'split') {   /* 3.6: one posting per part (property rent, its other income…), the rest to its category: it adds up exactly */
       const P = [['A:' + t.account_id, c1, v, k1]]; let left = v;
-      for (const x of splitParts(t)) { const pv = U1(+x.a) * (t.kind === 'in' ? 1 : -1); P.push(['L:' + x.l, c1, -pv, k1]); left -= pv; }
+      for (const x of splitParts(t)) { const pv = U1(+x.a) * (t.kind === 'in' ? 1 : -1); P.push([x.l.startsWith('cat:') ? 'C:' + x.l.slice(4) : 'L:' + x.l, c1, -pv, k1]); left -= pv; }
       if (left) P.push([cat, c1, -left, k1]); return P; }
     return [['A:' + t.account_id, c1, v, k1], [cat, c1, -v, k1]]; }
   const a2 = A[t.to_account_id]; if (t.kind !== 'transfer' || !a2) return null;
@@ -4429,6 +4431,38 @@ function sealArchiveSheet(id) {
       toast(sl ? `${a.name} is sealed 🔒` : y ? `Archived up to ${fmtDate(y)}` : 'Saved'); };
   });
 }
+
+/* 3.24: payment method, tags, receipts, favourites (as My Expenses and Money Manager Ex) */
+const METHODS = { '': 'Not said', debit: 'Debit card', credit: 'Credit card', cheque: 'Cheque', etransfer: 'e-Transfer', cash: 'Cash', deposit: 'Direct deposit', preauth: 'Pre-authorized', online: 'Online / bill payment', other: 'Other' };
+const tagNorm = s0 => [...new Set(String(s0 || '').split(',').map(x => x.trim().replace(/^#/, '')).filter(Boolean))].join(', ');
+function allTags() { const S = new Set(); for (const r of q("SELECT tags FROM transactions WHERE tags IS NOT NULL AND tags<>''")) for (const x of r.tags.split(',')) if (x.trim()) S.add(x.trim()); return [...S].sort(); }
+const ATTN = () => BALC.__att || (BALC.__att = new Set(q('SELECT DISTINCT tx_uid FROM attachments').map(r => r.tx_uid)));
+let PENDATT = [];
+function attachRows(uid) { return q('SELECT id, name, length(b64) n FROM attachments WHERE tx_uid=? ORDER BY id', [uid]).map(a => `<div class="attrow">📎 <a href="#" data-f="attview" data-aid="${a.id}">${esc(a.name)}</a> <span class="sub">${Math.round(a.n * 0.75 / 1024)} KB</span> <a href="#" class="down" data-f="attdel" data-aid="${a.id}">remove</a></div>`).join(''); }
+async function pickAttachment() {
+  const r = await native('importDb', { title: 'Choose a photo or PDF of the receipt', filter: 'image' }); if (!r || !r.b64) { if (r && r.error) toast(r.error); return null; }
+  const name = r.name || 'receipt', isPdf = /\.pdf$/i.test(name) || r.b64.startsWith('JVBER'), mime = isPdf ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : 'image/jpeg';
+  if (isPdf) { if (r.b64.length > 8e6) { bad('That PDF is too large (over 6 MB).'); return null; } return { name, mime, b64: r.b64 }; }
+  try { const img = new Image(); img.src = `data:${mime};base64,${r.b64}`; await img.decode(); const k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');   /* a photo is made smaller (1600 px), so it takes little room */
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return { name: name.replace(/\.\w+$/, '') + '.jpg', mime: 'image/jpeg', b64: cv.toDataURL('image/jpeg', 0.82).split(',')[1] }; }
+  catch (e) { bad('That file is not a photo or a PDF.'); return null; } }
+function attachView(aid) {
+  const a = q('SELECT * FROM attachments WHERE id=?', [aid])[0]; if (!a) return;
+  if (a.mime === 'application/pdf') return native('exportDb', { b64: a.b64, name: a.name }).then(r => r && r.ok && toast('Saved' + (r.where ? ' to ' + r.where : '')));
+  const ov = document.createElement('div'); ov.className = 'attov'; ov.innerHTML = `<img alt="${esc(a.name)}" src="data:${a.mime};base64,${a.b64}"><button class="btn light">Close</button>`; ov.onclick = () => ov.remove(); document.body.appendChild(ov); }
+function favList() { try { return JSON.parse(getSetting('tx_templates', '[]')) || []; } catch (e) { return []; } }
+function favChips() { const L = favList(); return L.length ? `<div class="favchips"><span class="sub">⭐ Favourites:</span> ${L.map((x, i) => `<span class="favchip"><a href="#" data-f="tpl" data-i="${i}">${esc(x.n)}</a><a href="#" data-f="tpldel" data-i="${i}" aria-label="Remove ${esc(x.n)}">×</a></span>`).join(' ')}</div>` : ''; }
+function favSave(d) {
+  const uidOf = (tb, id) => id ? (q(`SELECT uid FROM ${tb} WHERE id=?`, [+id])[0] || {}).uid || null : null;
+  const n = (d.payee || '').trim() || (d.kind === 'transfer' ? 'Transfer' : cats().label(+d.category_id)) || 'Favourite';
+  const L = favList().filter(x => x.n !== n); L.push({ n, kind: d.kind || 'out', amount: d.amount || '', acct: uidOf('accounts', d.account_id), to: uidOf('accounts', d.to_account_id), cat: uidOf('categories', d.category_id), payee: d.payee || '', note: d.note || '', method: d.method || '', tags: d.tags || '', link: d.link && d.link !== 'split' ? d.link : '' });
+  setSetting('tx_templates', JSON.stringify(L.slice(-30))); save(); toast(`⭐ “${n}” is a favourite: it is at the top of every new transaction`); }
+function favApply(box, i) { const x = favList()[i]; if (!x) return; const idOf = (tb, u) => u ? (q(`SELECT id FROM ${tb} WHERE uid=?`, [u])[0] || {}).id : null;
+  const set = (nm, v) => { const el = box.querySelector(`[name=${nm}]`); if (el && v != null && v !== '') { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); } };
+  const k = box.querySelector(`[name=kind][value=${x.kind}]`); if (k) { k.checked = true; k.dispatchEvent(new Event('change', { bubbles: true })); }
+  set('account_id', idOf('accounts', x.acct)); set('to_account_id', idOf('accounts', x.to)); set('category_id', idOf('categories', x.cat)); set('amount', x.amount); set('payee', x.payee); set('note', x.note); set('method', x.method); set('tags', x.tags); set('link', x.link);
+  toast('Filled in from “' + x.n + '”: check the date and amount, then Save'); }
 /* ---- recurring and reminders ---- */
 function nextDate(d, freq, keepDay) {   /* 2.0: keepDay = the day it is meant to fall on (31 = the last day of each month), so the 31st never drifts to the 28th */
   const n = dnum(d);
@@ -4539,7 +4573,7 @@ function txListHtml() {
   else if (state.txCat) { const ids = [+state.txCat].concat(C.rows.filter(c => c.parent_id === +state.txCat).map(c => c.id)); sql += ` AND category_id IN (${ids.map(() => '?').join(',')})`; p.push(...ids); }
   const srch = (state.txSearch || '').trim().toLowerCase();
   let txs = q(sql + ' ORDER BY date DESC, id DESC', p);
-  if (srch) txs = txs.filter(t => (t.payee || '').toLowerCase().includes(srch) || (t.note || '').toLowerCase().includes(srch) || C.label(t.category_id).toLowerCase().includes(srch) || String(t.amount).includes(srch));
+  if (srch) txs = txs.filter(t => (t.payee || '').toLowerCase().includes(srch) || (t.note || '').toLowerCase().includes(srch) || (t.tags || '').toLowerCase().includes(srch.replace(/^#/, '')) || (METHODS[t.method] || '').toLowerCase().includes(srch) || C.label(t.category_id).toLowerCase().includes(srch) || String(t.amount).includes(srch));
   const hv = t => conv(t.amount, (A[t.account_id] || {}).currency || H, H) || 0;
   if (sort === 'old') txs.reverse();
   else if (sort === 'big') txs.sort((a, b) => hv(b) - hv(a));
@@ -4677,8 +4711,9 @@ function txRow(t, A, withDate) {
   const wait = isExpRent(t) || /^(rent|coown|pitem):/.test(t.import_id || '') && !t.import_id2 && t.bank_ok !== 2 ? '' : isWaiting(t, t.account_id) ? ' <span class="badge wait" title="Entered by you, not in a bank file yet">not in bank yet</span>' : (t.import_id || t.bank_ok) ? ' <span class="bankok" title="Confirmed by the bank file">✓ bank</span>' : '';
   const cb = txColorBy(), col = cb === 'off' ? null : cb === 'acct' ? acctColor(t.account_id) : t.kind === 'transfer' ? null : catColor(t.category_id);
   const ico = t.kind === 'transfer' ? '<span class="cico" aria-hidden="true">↔️</span>' : catIco(t.category_id);
+  const xtra = (t.method ? ` <span class="nbtag">${esc(METHODS[t.method] || t.method)}</span>` : '') + (t.tags ? ' ' + t.tags.split(',').map(x => `<span class="tagchip">#${esc(x.trim())}</span>`).join(' ') : '') + (ATTN().has(t.uid) ? ' <span title="Receipt attached">📎</span>' : '');
   const stb = t.clr === 'v' ? ' <span class="badge" title="Void: kept, never counted">void</span>' : t.clr === 'r' ? ' <span class="badge" title="Reconciled with a statement: locked">🔒</span>' : '';
-  return `<div class="txrow${t.clr === 'v' ? ' voidtx' : ''}${state.sel && state.sel.has(t.id) ? ' picked' : ''}${col ? ' tc' : ''}" data-tx="${t.id}"${col ? ` style="--txc:${col}"` : ''}>${pk}${ico}<div class="txl"><div class="txt">${title}${wait}${stb}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
+  return `<div class="txrow${t.clr === 'v' ? ' voidtx' : ''}${state.sel && state.sel.has(t.id) ? ' picked' : ''}${col ? ' tc' : ''}" data-tx="${t.id}"${col ? ` style="--txc:${col}"` : ''}>${pk}${ico}<div class="txl"><div class="txt">${title}${wait}${stb}${xtra}${t.recurring_id ? ' <span class="badge">↻</span>' : ''}${t.link ? ' <span class="badge">' + esc(linkLabel(t.link)) + '</span>' : ''}</div><div class="sub">${sub}</div></div>
     <div class="txa ${t.kind === 'in' ? 'up' : t.kind === 'out' ? 'down' : ''}">${sign}${money(t.amount, c)}</div></div>`;
 }
 function linkOptions(sel) {
@@ -4691,6 +4726,7 @@ function linkOptions(sel) {
   if (lo.length) o.push(`<optgroup label="Loans you owe">${lo.map(x => `<option value="loan:${x.id}"${sel === 'loan:' + x.id ? ' selected' : ''}>${esc(x.person)}: payment (principal and interest)</option><option value="loan:${x.id}:int"${sel === 'loan:' + x.id + ':int' ? ' selected' : ''}>${esc(x.person)}: interest only</option>`).join('')}</optgroup>`);
   return o.join('');
 }
+function catSplitOptions() { const C = cats(); return `<optgroup label="Categories (split a payment between them)">${C.rows.filter(c => c.kind !== 'save').map(c => `<option value="cat:${c.id}">${esc(C.label(c.id))}</option>`).join('')}</optgroup>`; }
 /* 1.58: split payments: each part counts as a payment of its own amount, linked to its own place; the transaction itself (amount, balance) is unchanged */
 const splitParts = t => { if (!t || t.link !== 'split' || !t.link_split) return []; try { return JSON.parse(t.link_split).filter(x => x && x.l && +x.a > 0); } catch (e) { return []; } };
 function linkedRows(sql0, link, extra) {   /* rows linked to `link` (or under it), with split parts turned into rows of their own */
@@ -4701,6 +4737,7 @@ function linkedRows(sql0, link, extra) {   /* rows linked to `link` (or under it
 }
 function linkLabel(link) {
   if (link === 'split') return 'Split between several';
+  if (String(link).startsWith('cat:')) return cats().label(+String(link).slice(4)) || 'category';
   const [k, id, sub] = String(link).split(':');
   if (k === 'property' && sub === 'rent') { const r0 = q('SELECT name n FROM properties WHERE id=?', [+id])[0]; return (r0 ? r0.n : 'property') + ' › Rent received'; }
   if (k === 'property' && sub && PITEMS[sub]) { const r0 = q('SELECT name n FROM properties WHERE id=?', [+id])[0]; return (r0 ? r0.n : 'property') + ' › ' + PITEMS[sub][0]; }
@@ -4715,6 +4752,7 @@ function linkedTxHtml(link, title) {
   return `<h2 class="sect">${title || 'Transactions linked to this'}</h2><div class="card"><div class="txlist">${txs.map(t => `<div class="txday small">${fmtDate(t.date)}</div>` + txRow(t, A)).join('')}</div></div>`;
 }
 function txForm(id, copyOf, preset) {
+  PENDATT = [];
   const all = q('SELECT * FROM accounts ORDER BY abc(name)'); if (!all.length) return toast('First add an account under Assets › Accounts.');
   const t0 = id ? q('SELECT * FROM transactions WHERE id=?', [id])[0] : null, keep = t0 ? [t0.account_id, t0.to_account_id] : [];
   const accts = all.filter(a => acctOpen(a) || keep.includes(a.id) || (state.txAcct && a.id === +state.txAcct)); if (!accts.length) accts.push(...all);
@@ -4723,7 +4761,7 @@ function txForm(id, copyOf, preset) {
   if (copyOf) t.date = today();
   const payees = q("SELECT DISTINCT payee FROM transactions WHERE payee IS NOT NULL AND payee<>'' ORDER BY abc(payee) LIMIT 300").map(r => r.payee);
   const rec = t.recurring_id ? q('SELECT * FROM recurring WHERE id=?', [t.recurring_id])[0] : null;
-  openSheet(`<h2>${id ? 'Edit' : copyOf ? 'Copy of' : 'New'} transaction</h2>
+  openSheet(`<h2>${id ? 'Edit' : copyOf ? 'Copy of' : 'New'} transaction</h2>${id ? '' : favChips()}
     <div class="freqs">${Object.entries(KIND_NAME).map(([k, l]) => `<label class="freqo"><input type="radio" name="kind" value="${k}"${k === t.kind ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
     ${isExpRent(t) ? (() => { const out = t.kind === 'out', what = /^coown:/.test(t.import_id) ? (out ? "The other owner's share" : "The other owner's part of the costs") : /^pitem:/.test(t.import_id) ? (out ? 'Expected cost' : 'Expected income') : 'Expected rent';
       return `<div class="card note rentexp"><b>🔁 ${what}</b>${t.nobal ? '' : ' · confirmed'}${t.amount ? '' : ' · marked not paid'}<div class="sub">Added by itself on its due day. It counts for the property, but not in the account's balance until it really happens. Your bank file confirms it by itself; or say so here:</div>
@@ -4743,7 +4781,10 @@ function txForm(id, copyOf, preset) {
     <div id="cat-wrap"><label class="f"><span>Category</span><select name="category_id"></select></label>
     ${field('payee', payeeLabel(t.kind || 'out') + ' (optional)', t.payee, 'autocomplete="off" list="payees"')}<datalist id="payees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
-    <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link && t.link !== 'split' ? t.link : '').replace('</select>', '')}<option value="split"${t.link === 'split' ? ' selected' : ''}>➗ Split between several…</option></select></label>
+    <div class="f2"><label class="f"><span>Payment method</span><select name="method">${Object.entries(METHODS).map(([k, l]) => `<option value="${k}"${(t.method || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f"><span>Tags (optional)</span><input name="tags" value="${esc(t.tags || '')}" list="tagl" autocomplete="off" placeholder="e.g. trip 2026, tax"></label></div><datalist id="tagl">${allTags().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <div class="attbox"><div class="attlist">${id ? attachRows(t0.uid) : ''}</div><button type="button" class="btn light small" data-f="attach">📎 Add a photo or PDF of the receipt</button></div>
+    <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link && t.link !== 'split' ? t.link : '').replace('</select>', '')}<option value="split"${t.link === 'split' ? ' selected' : ''}>➗ Split between categories or places…</option></select></label>
     <label class="f" id="formonth-wrap"${/:(payout|rent)$/.test(t.link || '') ? '' : ' hidden'}><span>For the month of (a late or early payment)</span><input type="month" name="for_month" value="${esc(t.date ? payMonth(t) : '')}"></label>
     <div class="splitbox" hidden><p class="sub" style="margin:0 0 6px">Divide this payment between properties (or their costs). Only how it is counted changes: the amount and the balance stay as they are.</p><div class="splrows"></div>
       <div class="btns" style="margin-top:4px"><button type="button" class="btn light small" data-sp="add">+ Another part</button><button type="button" class="btn light small" data-sp="even">Divide evenly</button></div><p class="splleft sub"></p></div>
@@ -4752,7 +4793,7 @@ function txForm(id, copyOf, preset) {
     ${id ? (() => { const cur = t.clr === 'v' ? 'v' : t.clr === 'r' ? 'r' : t.clr === 'p' ? 'p' : (t.clr === 'c' || t.bank_ok || legConf(t, t.account_id)) ? 'c' : '';   /* 3.23: as in My Expenses and Money Manager Ex */
       return `<label class="f"><span>Status</span><select name="clr">${[['', 'Not cleared yet'], ['p', 'Not in the bank yet (expected)'], ['c', t.bank_ok === 2 || legConf(t, t.account_id) ? 'Cleared ✓ (from a bank file)' : 'Cleared ✓ (seen on the bank statement)'], ...(cur === 'r' ? [['r', 'Reconciled 🔒']] : []), ['v', 'Void: kept, never counted']].map(([k, l]) => `<option value="${k}"${cur === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`; })() : ''}
     ${id && txLock(t0) ? `<p class="warn-t lockmsg">🔒 ${esc(txLock(t0).why)}${txLock(t0).rec ? ' <a href="#" data-f="unlock">Unlock</a>' : ''}</p>` : ''}
-    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
+    <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button><button class="btn light" data-f="fav" title="Keep it as a favourite, to add the same in one tap">⭐ Favourite</button></div>
     ${id ? jEntryHtml(t0) : ''}
     ${id ? '<div class="btns"><button class="btn light" data-f="dup">Duplicate</button><button class="btn danger" data-f="delete">Delete</button></div>' : ''}`, box => {
     const sync = () => { const k = (box.querySelector('[name=kind]:checked') || {}).value || 'out';
@@ -4811,7 +4852,7 @@ function txForm(id, copyOf, preset) {
     box.querySelector('[name=date]').addEventListener('change', nobalAsk); box.querySelector('[name=date]').addEventListener('input', nobalAsk);
     /* 1.58: split between several properties */
     const lsel = box.querySelector('[name=link]'), sbox = box.querySelector('.splitbox'), srows = sbox.querySelector('.splrows');
-    const lopts = linkOptions('').replace('<option value="">Not linked</option>', '<option value="">Choose…</option>');
+    const lopts = linkOptions('').replace('<option value="">Not linked</option>', '<option value="">Choose…</option>') + catSplitOptions();
     const spRow = (l, a) => { const d0 = document.createElement('div'); d0.className = 'splrow'; d0.innerHTML = `<select>${lopts}</select><input class="spa" inputmode="decimal" placeholder="Amount" value="${a ? fmtNum(a) : ''}"><button type="button" class="iconbtn" data-sp="del" aria-label="Remove">✕</button>`; d0.querySelector('select').value = l || ''; srows.append(d0); };
     const spRead = () => [...srows.querySelectorAll('.splrow')].map(r => ({ l: r.querySelector('select').value, a: num(r.querySelector('.spa').value) }));
     const spLeft = () => { const tot = num(box.querySelector('[name=amount]').value) || 0, used = spRead().reduce((x, r) => x + (r.a || 0), 0), left = Math.round((tot - used) * 100) / 100;
@@ -4850,6 +4891,12 @@ function txForm(id, copyOf, preset) {
       if (f === 'rgot' || f === 'rnone' || f === 'rforgive') return rentGot(id, f === 'rforgive' ? 'forgive' : f === 'rgot');
       if (f === 'similar') { closeSheet(); return similarTx(id); }
       if (f === 'delete') { if (txLock(t0)) return bad(txLock(t0).why); ask('Delete this transaction? It goes to the bin (Settings › Data and backups › Deleted entries).').then(y => { if (!y) return; run('DELETE FROM transactions WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
+      if (f === 'attach') { const a0 = await pickAttachment(); if (a0) { PENDATT.push(a0); box.querySelector('.attlist').insertAdjacentHTML('beforeend', `<div class="attrow">📎 ${esc(a0.name)} <span class="sub">(${Math.round(a0.b64.length * 0.75 / 1024)} KB, kept when you save)</span></div>`); } return; }
+      if (f === 'attview') return attachView(+e.target.dataset.aid);
+      if (f === 'attdel') { e.preventDefault(); if (await ask('Remove this attachment?', 'Remove')) { run('DELETE FROM attachments WHERE id=?', [+e.target.dataset.aid]); e.target.closest('.attrow').remove(); markUser(); save(); } return; }
+      if (f === 'fav') return favSave(formData(box));
+      if (f === 'tpl') { e.preventDefault(); return favApply(box, +e.target.dataset.i); }
+      if (f === 'tpldel') { e.preventDefault(); const L = favList(); L.splice(+e.target.dataset.i, 1); setSetting('tx_templates', JSON.stringify(L)); save(); e.target.closest('.favchip').remove(); return; }
       if (f === 'unlock') { e.preventDefault(); if (!await ask('Unlock this entry? It can then be changed again (it is no longer reconciled).', 'Unlock')) return; run("UPDATE transactions SET clr='c' WHERE id=?", [id]); markUser(); save(); closeSheet(); render(); return toast('Unlocked'); }
       const d = formData(box), amt = num(d.amount), kind = d.kind || 'out';
       { const lk = id ? txLock(t0) : null;   /* 3.23: a locked entry: only what does not change any balance */
@@ -4882,7 +4929,7 @@ function txForm(id, copyOf, preset) {
       let spl = null; if (d.link === 'split') { const P = spRead().filter(x => x.l || x.a);
         if (P.length < 2 || P.some(x => !x.l || !(x.a > 0))) return bad('Choose a place and an amount for each part (at least two), or choose a single link.');
         if (Math.abs(spLeft()) >= 0.005) return bad('The parts must add up to the full amount.');
-        for (const x of P) { const pd = (x.l.startsWith('property:') ? q('SELECT purchase_date d FROM properties WHERE id=?', [+x.l.split(':')[1]])[0] : null) || {}; if (pd.d && d.date < pd.d) return bad(`${linkLabel(x.l).split(' › ')[0]} was bought on ${fmtDate(pd.d)}, after this payment.`); }
+        for (const x of P) { if (x.l.startsWith('cat:')) continue; const pd = (x.l.startsWith('property:') ? q('SELECT purchase_date d FROM properties WHERE id=?', [+x.l.split(':')[1]])[0] : null) || {}; if (pd.d && d.date < pd.d) return bad(`${linkLabel(x.l).split(' › ')[0]} was bought on ${fmtDate(pd.d)}, after this payment.`); }
         if (d.freq) return bad('A repeating payment cannot be split yet: save it without repeating, or link it to one place.');
         spl = JSON.stringify(P.map(x => ({ l: x.l, a: Math.round(x.a * 100) / 100 }))); }
       if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, to_est=?, nobal=?, link_split=?, fee=?, fee_side=? WHERE id=?', [toAmount, toEst, nb0, spl, feeV, feeSide, id]);
@@ -4897,9 +4944,12 @@ function txForm(id, copyOf, preset) {
           [vals[0], kind, amt, vals[4], vals[5], vals[6], vals[7], vals[8], d.freq, nextDate(d.date, d.freq), +d.auto || 0]); rid = q('SELECT last_insert_rowid() id')[0].id; if (FREQ_MONTHS[d.freq]) run('UPDATE recurring SET day=? WHERE id=?', [+d.date.slice(8, 10), rid]); }
         run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,to_amount,to_est,nobal) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', vals.concat([rid, Date.now(), toAmount, toEst, nb0])); try { setSetting('tx_acct_last', String(vals[0])); } catch (e) {} if (spl) run('UPDATE transactions SET link_split=? WHERE id=last_insert_rowid()', [spl]);
         if (feeV) run('UPDATE transactions SET fee=?, fee_side=? WHERE id=(SELECT MAX(id) FROM transactions)', [feeV, feeSide]);
+        if (spl) run('UPDATE transactions SET link_split=? WHERE id=(SELECT MAX(id) FROM transactions)', [spl]);   /* 3.24: a new transaction split from the start (it was kept only when edited) */
         state.txMonth = d.date.slice(0, 7);
       }
       { const tid = id || q('SELECT MAX(id) i FROM transactions')[0].i, fm = /:(payout|rent)$/.test(d.link || '') && /^\d{4}-\d{2}$/.test(d.for_month || '') ? d.for_month : null;   /* 3.11: kept only when it differs from what the app would work out */
+        run('UPDATE transactions SET method=?, tags=? WHERE id=?', [d.method || null, tagNorm(d.tags) || null, tid]);   /* 3.24 */
+        { const u = (q('SELECT uid FROM transactions WHERE id=?', [tid])[0] || {}).uid; for (const x of PENDATT.splice(0)) run('INSERT INTO attachments(tx_uid, name, mime, b64, created) VALUES(?,?,?,?,?)', [u, x.name, x.mime, x.b64, Date.now()]); }
         const cur = q('SELECT * FROM transactions WHERE id=?', [tid])[0]; if (cur) { const auto = payMonth(Object.assign({}, cur, { for_month: null })); run('UPDATE transactions SET for_month=? WHERE id=?', [fm && fm !== auto ? fm : null, tid]); } }
       oweLinkFix(); save(); closeSheet(); render();
       /* sorting one transaction can sort the others from the same payee */
@@ -5141,6 +5191,10 @@ const REPORTS = [
   ['giving', '🙏', 'Giving', 'What you give, against your income'],
   ['invest', '📊', 'Investment returns', 'Each holding: gain, dividends, a year'],
   ['review', '🗓', 'Year in review', 'The year on one page'],
+  ['balsheet', '⚖️', 'Balance sheet', 'What you own and owe: today, a month, a year and five years ago'],
+  ['pie', '🥧', 'Spending by category', 'A circle of where the money went'],
+  ['forecast', '🔮', 'Cash-flow forecast', 'Each account, day by day for 90 days, from your repeating payments'],
+  ['people', '👥', 'Debts per person', 'Who owes whom, what was paid, what is left'],
 ];
 const ymOf = d => d.slice(0, 7), ymAdd = (ym, n) => { let [y, m] = ym.split('-').map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return `${y}-${String(m).padStart(2, '0')}`; };
 const ymEnd = ym => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
@@ -5329,6 +5383,57 @@ function reportData(key, o) {
     R.tables.push({ h: 'Interest and dividends, one by one', cols: ['Day', 'From', 'Amount'], num: [2], rows: intE.concat(divE).sort((x, z) => x.date < z.date ? -1 : 1).map(e => [e.date, e.t ? (e.t.payee || C.label(e.t.category_id) || '') : e.label, T(e.v)]) });
   }
 
+
+  if (key === 'balsheet') {   /* 3.24: as My Expenses' balance sheet */
+    const items = worthModel(), days = [['Today', now], ['A month ago', dstr(dnum(now) - 30)], ['A year ago', dstr(dnum(now) - 365)], ['Five years ago', dstr(dnum(now) - 1826)]];
+    const W = days.map(([l, d]) => { const w = worthAt(d, items); return { l, d, w, tot: w.missing ? null : w.c + (w.t || 0) + w.m + w.p + w.l + w.o + w.i }; });
+    const parts = [['c', 'Cash & bank (less cards owed)'], ['i', 'Investments'], ['p', 'Real estate (your share, less mortgage)'], ['m', 'Precious metals'], ['l', 'Loans you made, less loans you owe'], ['o', 'Other assets']];
+    R.title = 'Balance sheet'; R.sub = 'What you own less what you owe · ' + H;
+    R.html = `<div class="ie3">${W.slice(0, 3).map(x => `<div class="stat"><div class="k">${x.l}</div><div class="v">${M(x.tot)}</div></div>`).join('')}</div>` +
+      parts.map(([k, l]) => rRow(l, M(W[0].w[k] + (k === 'c' ? W[0].w.t || 0 : 0)), W[0].w[k] < 0 ? 'down' : '', W.slice(1).map(x => x.l.toLowerCase() + ' ' + M(x.w[k] + (k === 'c' ? x.w.t || 0 : 0))).join(' · '))).join('') + rRow('<b>Net worth</b>', `<b>${M(W[0].tot)}</b>`, '');
+    R.tables.push({ h: 'Balance sheet', cols: ['', ...W.map(x => x.l + ' (' + x.d + ')')], num: [1, 2, 3, 4], rows: [...parts.map(([k, l]) => [l, ...W.map(x => T(x.w[k] + (k === 'c' ? x.w.t || 0 : 0)))]), ['Net worth', ...W.map(x => T(x.tot))]] });
+    return R; }
+  if (key === 'pie') {
+    const per = o.per || '12', a1 = per === 'm' ? cm + '-01' : dstr(dnum(now) - (per === '3' ? 91 : 364)), S = spendBy(a1, now);
+    const L = Object.entries(S.out).filter(([, v]) => v > 0.5).sort((x, y) => y[1] - x[1]), tot = L.reduce((x, y) => x + y[1], 0), top = L.slice(0, 9), rest = L.slice(9).reduce((x, y) => x + y[1], 0);
+    const seg = [...top, ...(rest > 0.5 ? [['Everything else', rest]] : [])], C = cats(), colOf = (nm, i) => { const c = C.rows.find(x => !x.parent_id && x.name === nm); return c ? catColor(c.id) : CAT_COLORS[i % CAT_COLORS.length]; };
+    let ang = -Math.PI / 2; const arc = (v, i, nm) => { const a0 = ang, a2 = ang + v / tot * Math.PI * 2; ang = a2; const big = a2 - a0 > Math.PI ? 1 : 0, P = (a, r) => `${(100 + r * Math.cos(a)).toFixed(2)} ${(100 + r * Math.sin(a)).toFixed(2)}`;
+      return seg.length === 1 ? `<circle cx="100" cy="100" r="80" fill="none" stroke="${colOf(nm, i)}" stroke-width="34"/>` : `<path d="M ${P(a0, 97)} A 97 97 0 ${big} 1 ${P(a2, 97)} L ${P(a2, 63)} A 63 63 0 ${big} 0 ${P(a0, 63)} Z" fill="${colOf(nm, i)}" stroke="var(--card,#fff)" stroke-width="2"/>`; };
+    R.title = 'Spending by category'; R.sub = `${fmtDate(a1)} – ${fmtDate(now)} · ${H}`;
+    R.html = `<div class="segs" style="margin-bottom:8px">${[['m', 'This month'], ['3', '3 months'], ['12', '12 months']].map(([k, l]) => `<button class="seg${per === k ? ' on' : ''}" data-rper="${k}">${l}</button>`).join('')}</div>` + (tot ? `<div class="piewrap"><svg viewBox="0 0 200 200" class="pie" role="img" aria-label="Spending by category">${seg.map(([nm, v], i) => arc(v, i, nm)).join('')}<text x="100" y="96" text-anchor="middle" class="piet">${esc(whole(tot, H))}</text><text x="100" y="114" text-anchor="middle" class="pies">spent</text></svg>
+      <div class="pieleg">${seg.map(([nm, v], i) => `<div><span class="cdot" style="background:${colOf(nm, i)}"></span>${esc(nm)} <b>${M(v)}</b> <span class="sub">${pctTxt(v / tot)}</span></div>`).join('')}</div></div>` : '<p class="sub">No spending in this time.</p>');
+    R.tables.push({ h: 'Spending by category', cols: ['Category', 'Spent', 'Share'], num: [1, 2], rows: L.map(([k, v]) => [k, T(v), pctTxt(v / tot)]) });
+    return R; }
+  if (key === 'forecast') {   /* 3.24: as Money Manager Ex's cash flow: today's balance, the entries already dated ahead, and every repeating payment */
+    const end = dstr(dnum(now) + 90), A = q("SELECT * FROM accounts WHERE (status IS NULL OR status<>'closed') AND type<>'gic'"), R0 = q('SELECT * FROM recurring WHERE active=1');
+    const occ = r => { const out = []; let d = r.next_date, k = 0; while (d && d <= end && k++ < 400) { if (d > now && (!r.end_date || d <= r.end_date)) out.push(d); d = nextDate(d, r.freq, FREQ_MONTHS[r.freq] ? r.day : null); } return out; };
+    const plan = {}; for (const r of R0) for (const d of occ(r)) { const add = (id, v) => { (plan[id] = plan[id] || []).push([d, v, r.payee || '']); };
+      if (r.kind === 'in') add(r.account_id, r.amount); else if (r.kind === 'out') add(r.account_id, -r.amount); else if (r.kind === 'transfer') { add(r.account_id, -r.amount); if (r.to_account_id) add(r.to_account_id, r.amount); } }
+    const weeks = []; for (let w = 0; w <= 12; w++) weeks.push(dstr(dnum(now) + w * 7));
+    const tw = weeks.map(() => 0); const rows = [], warn = [];
+    for (const a of A) { const b0 = acctBalance(a.id); if (!b0 || b0.balance == null) continue; const c = a.currency || H, P = (plan[a.id] || []).sort((x, y) => x[0] < y[0] ? -1 : 1);
+      const at = d => (acctBalance(a.id, d) || {}).balance + P.filter(x => x[0] <= d).reduce((s0, x) => s0 + x[1], 0);
+      let low = { v: b0.balance, d: now }; const days = [...new Set([...P.map(x => x[0]), ...q('SELECT date FROM transactions WHERE (account_id=? OR to_account_id=?) AND date>? AND date<=?', [a.id, a.id, now, end]).map(x => x.date), end])].sort();
+      for (const d of days) { const v = at(d); if (v < low.v) low = { v, d }; }
+      weeks.forEach((d, i) => { tw[i] += conv(at(d), c, H) || 0; });
+      const floor = a.type === 'credit' ? -(a.credit_limit || Infinity) : -(a.credit_limit || 0), v90 = at(end);
+      if (low.v < floor - 0.005) warn.push(`<li class="down"><b>${esc(a.name)}</b> goes to ${money(low.v, c)} on ${fmtDate(low.d)}${floor ? ' (below its limit)' : ''}.</li>`);
+      rows.push([a.name, T(conv(b0.balance, c, H)), T(conv(v90, c, H)), T(conv(low.v, c, H)), low.d]);
+      R.html += rRow(esc(a.name), money(v90, c), v90 < 0 ? 'down' : '', `today ${money(b0.balance, c)} · lowest ${money(low.v, c)} on ${fmtDate(low.d)}${P.length ? ` · ${P.length} repeating entr${P.length === 1 ? 'y' : 'ies'}` : ''}`); }
+    R.title = 'Cash-flow forecast'; R.sub = `${fmtDate(now)} – ${fmtDate(end)}: today's balances, the entries dated ahead, and your repeating payments · ${H}`;
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Cash & bank today</div><div class="v">${M(tw[0])}</div></div><div class="stat"><div class="k">In 90 days</div><div class="v ${tw[12] < tw[0] ? 'down' : 'up'}">${M(tw[12])}</div></div></div>`
+      + rBars(weeks.map((d, i) => ({ l: i % 2 ? '' : fmtDate(d).replace(/, \d{4}$/, ''), v: tw[i] })), { label: 'Cash & bank, week by week' })
+      + (warn.length ? `<ul class="notes">${warn.join('')}</ul>` : '<p class="sub up">✓ No account goes below zero (or its limit) in the next 90 days.</p>') + R.html;
+    R.tables.push({ h: 'Each account', cols: ['Account', 'Today', 'In 90 days', 'Lowest', 'On'], num: [1, 2, 3], rows });
+    return R; }
+  if (key === 'people') {   /* 3.24: as My Expenses' debts: one line per person */
+    const P = {}; for (const l of q('SELECT * FROM loans ORDER BY date')) { const k = (l.person || '?').trim(), st = loanStats(l), c = l.currency || H, x = P[k] || (P[k] = { lent: 0, owe: 0, paid: 0, n: 0, last: '' });
+      const v = conv(st.owed, c, H) || 0; if (owes(l)) x.owe += v; else x.lent += v; x.paid += conv(st.repaid, c, H) || 0; x.n++; const lp = st.pays[0]; if (lp && lp.date > x.last) x.last = lp.date; }
+    const L = Object.entries(P).sort((a, b) => (b[1].lent + b[1].owe) - (a[1].lent + a[1].owe));
+    R.title = 'Debts per person'; R.sub = 'What each person owes you, and what you owe them · ' + H;
+    R.html = L.length ? L.map(([k, x]) => rRow(esc(k), x.lent - x.owe >= 0 ? M(x.lent - x.owe) : '−' + M(x.owe - x.lent), x.lent - x.owe < 0 ? 'down' : 'up', `${x.lent > 0.005 ? 'owes you ' + M(x.lent) + ' · ' : ''}${x.owe > 0.005 ? 'you owe ' + M(x.owe) + ' · ' : ''}${x.n} loan${x.n > 1 ? 's' : ''} · ${M(x.paid)} paid back${x.last ? ' · last ' + fmtDate(x.last) : ''}`)).join('') : '<p class="sub">No loans yet. Add money you lent or borrowed under Assets › Loans; each person then has a line here.</p>';
+    R.tables.push({ h: 'Per person', cols: ['Person', 'Owes you', 'You owe', 'Paid back', 'Loans', 'Last payment'], num: [1, 2, 3, 4], rows: L.map(([k, x]) => [k, T(x.lent), T(x.owe), T(x.paid), x.n, x.last]) });
+    return R; }
   if (key === 'budget') {
     const B = budgets(), ym = o.month || cm, a = ym + '-01', b = ym === cm ? now : ymEnd(ym), S = spendBy(a, b), C = cats();
     const unkC = new Set(S.missing.filter(m => m.t).map(m => { const tp = C.top(m.t.category_id); return tp ? tp.name : 'No category'; }));   /* 3.9: a category with an amount that has no exchange rate: spent and left are not known */
@@ -5431,7 +5536,7 @@ function openReport(key, o) {
   openSheet(`<h2>${meta[1]} ${esc(R.title)}</h2><p class="sub" style="margin-top:-4px">${esc(R.sub)}</p><div class="rep">${R.html}</div>
     <div class="btns"><button class="btn" data-f="out">🖨 Print, PDF, spreadsheet or copy</button><button class="btn light" data-f="x">Close</button></div>`, box => {
     box.onclick = e => { const f = e.target.closest('[data-f]'), yb = e.target.closest('[data-ryear]'), mb = e.target.closest('[data-rmonth]');
-      if (yb) return openReport(key, Object.assign({}, o, { year: yb.dataset.ryear })); if (mb) return openReport(key, Object.assign({}, o, { month: mb.dataset.rmonth }));
+      const pb = e.target.closest('[data-rper]'); if (pb) return openReport(key, Object.assign({}, o, { per: pb.dataset.rper })); if (yb) return openReport(key, Object.assign({}, o, { year: yb.dataset.ryear })); if (mb) return openReport(key, Object.assign({}, o, { month: mb.dataset.rmonth }));
       if (!f) return; if (f.dataset.f === 'x') return closeSheet();
       if (f.dataset.f === 'out') { const spec = { title: R.title, sub: R.sub, name: 'kjt-finance-' + key, tables: R.tables.map(t => ({ h: t.h, cols: t.cols, num: t.num, rows: t.rows.map(r => r.map(c => c == null ? '' : String(c))) })) }; closeSheet(); outMenu(() => spec); } };
     box.onchange = e => { const fx = e.target.closest('[data-fixed]'), bu = e.target.closest('[data-budget]'), be = e.target.closest('[data-bench]');
@@ -5442,6 +5547,11 @@ function openReport(key, o) {
 function reportsGrid() {
   return `<h2 class="sect">More reports</h2><div class="card"><div class="rgrid">${REPORTS.map(([k, ic, t, d]) => `<button class="rtile" data-act="rep-open" data-r="${k}"><span class="ri">${ic}</span><b>${esc(t)}</b><span class="sub">${esc(d)}</span></button>`).join('')}</div></div>`;
 }
+/* 3.24: this month's budgets as progress bars on Overview (as My Expenses) */
+function budgetBars() { const B = budgets(); if (!Object.keys(B).length) return ''; const H = home(), cm = ymOf(today()), S = spendBy(cm + '-01', today()), C = cats(), frac = (+today().slice(8, 10)) / (+ymEnd(cm).slice(8, 10));
+  const rows = Object.entries(B).map(([id, b]) => { const c = C.byId[+id]; return c ? { c, b: +b, s: S.out[c.name] || 0 } : null; }).filter(Boolean).sort((x, y) => y.s / y.b - x.s / x.b);
+  return `<h2 class="sect">Budgets <span class="sub">${ymName(cm, true)} · ${Math.round(frac * 100)}% of the month</span></h2><div class="card tap" data-act="rep-open" data-r="budget">${rows.slice(0, 8).map(r => { const p = r.s / r.b;
+    return `<div class="budbar"><div class="bbh"><span>${catIco(r.c.id)}${esc(r.c.name)}</span><span class="${p > 1 ? 'down' : p > frac + 0.1 ? 'warn-t' : ''}">${whole(r.s, H)} of ${whole(r.b, H)}</span></div><div class="bbt"><i style="width:${Math.min(100, p * 100).toFixed(1)}%" class="${p > 1 ? 'over' : p > frac + 0.1 ? 'ahead' : ''}"></i><b style="left:${(frac * 100).toFixed(1)}%"></b></div></div>`; }).join('')}</div>`; }
 /* over budget this month: one line under Reports' notes */
 function budgetNote() { const B = budgets(); if (!Object.keys(B).length) return ''; const cm = ymOf(today()), S = spendBy(cm + '-01', today()), C = cats();
   const over = Object.entries(B).map(([id, b]) => { const c = C.byId[id]; return c ? [c.name, b, S.out[c.name] || 0] : null; }).filter(x => x && x[2] > x[1]);
@@ -7792,10 +7902,10 @@ function enhanceView() {
    The sync folder is any folder your devices share, for example with Syncthing: the app keeps one file there,
    "KJT Finance data.kjtf" (encrypted when you use a passcode), and merges the copies other devices write. */
 const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', 'other_assets', 'loans', 'investments', 'recurring', 'transactions',
-  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades', 'div_links', 'import_batches', 'bank_lines', 'tx_sources', 'bank_files'];   /* 3.11: and the import history    /* 2.4: the bank lines and joined entries go to every device too */
+  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades', 'div_links', 'import_batches', 'bank_lines', 'tx_sources', 'bank_files', 'attachments'];   /* 3.11: and the import history    /* 2.4: the bank lines and joined entries go to every device too */
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
-const SYNC_SETTINGS = /^(type_colors|sec_colors|home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
+const SYNC_SETTINGS = /^(type_colors|sec_colors|tx_templates|home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
 function syncMeta() {
   run('CREATE TABLE IF NOT EXISTS sync_tomb (tbl TEXT NOT NULL, uid TEXT NOT NULL, mod INTEGER, PRIMARY KEY(tbl, uid))');
   run('CREATE TABLE IF NOT EXISTS sync_busy (x INTEGER)'); run('DELETE FROM sync_busy');
@@ -7831,6 +7941,7 @@ const SYNC_SPEC = {
   import_batches: { fk: { account_id: 'accounts' }, nat: r => [r.created, r.account_id, r.file, r.n] },   /* 3.11: the import history on every device; undo only where it was made (gen) */
   bank_lines: { fk: { account_id: 'accounts', batch_id: 'import_batches' }, nat: r => [r.account_id, r.iid, r.created, r.status] },
   tx_sources: { nat: r => [r.tx_uid, r.created, r.why] },
+  attachments: { nat: r => [r.tx_uid, r.name, r.created] },
   bank_files: { nat: r => [r.digest], always: r => r.digest ? [['dig', r.digest]] : null },   /* 2.9: the same file on two devices is one file */
   categories: { fk: { parent_id: 'categories' }, nat: r => [r.kind, low(r.name), r.parent_id || 0] },
   accounts: { nat: r => [low(r.name), r.type, r.currency] },
@@ -9557,10 +9668,11 @@ window.__updateStatus = msg => toast(msg);
       SQL = await initSqlJs();
     }
     await loadPrefs();
-    const r = await native('loadDb', {});
+    let r = await native('loadDb', { url: true }), raw = null;
+    if (r && r.url) { try { const res = await fetch(r.url, { cache: 'no-store' }); if (!res.ok) throw new Error(res.status); raw = new Uint8Array(await res.arrayBuffer()); if (r.size != null && raw.length !== r.size) throw new Error('short'); } catch (e) { raw = null; r = await native('loadDb', {}); } }   /* 3.24: straight from the file (Android); the old way if that fails */
     let opened = null, loadedPlain = null;
-    if (r.b64) {
-      let bytes = b64ToBytes(r.b64);
+    if (raw || r.b64) {
+      let bytes = raw || b64ToBytes(r.b64);
       if (isEncrypted(bytes)) {
         if (!(window.crypto && crypto.subtle)) throw new Error('Your data is encrypted, but encryption is not available on this device.');
         const o = await unlockLoop(bytes); CRYPT = o.crypt; bytes = o.plain;

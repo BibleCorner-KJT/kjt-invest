@@ -19,6 +19,8 @@ import android.webkit.ValueCallback;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 
 import org.json.JSONObject;
 
@@ -72,6 +74,20 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
                 return url == null || !url.startsWith("file:///android_asset/");
+            }
+
+            /* 3.24: the database is read by the page straight from the file (bytes, no text conversion): opening is much faster */
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                try {
+                    Uri u = req.getUrl();
+                    if (u != null && "kjt.local".equals(u.getHost()) && "/db".equals(u.getPath()) && dbFile.exists()) {
+                        java.util.Map<String, String> h = new java.util.HashMap<String, String>();
+                        h.put("Access-Control-Allow-Origin", "*"); h.put("Cache-Control", "no-store");
+                        return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new FileInputStream(dbFile));
+                    }
+                } catch (Exception ignored) { }
+                return super.shouldInterceptRequest(v, req);
             }
 
             @Override
@@ -232,7 +248,8 @@ public class MainActivity extends Activity {
             if (dbFile.exists() && dbFile.length() > 0) {
                 /* a copy of the database as it was when the app opened: one step back if something goes wrong */
                 copy(dbFile, new File(getFilesDir(), "portfolio.backup.sqlite"));
-                o.put("b64", Base64.encodeToString(readAll(new FileInputStream(dbFile)), Base64.NO_WRAP));
+                if (a.optBoolean("url", false)) { o.put("url", "https://kjt.local/db?t=" + System.currentTimeMillis()); o.put("size", dbFile.length()); }   /* 3.24 */
+                else o.put("b64", Base64.encodeToString(readAll(new FileInputStream(dbFile)), Base64.NO_WRAP));
             }
             reply(id, o);
         } else if ("saveDb".equals(cmd)) {
@@ -281,7 +298,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.23"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.24"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml, text/csv, */*;q=0.5");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
@@ -510,6 +527,7 @@ public class MainActivity extends Activity {
             final Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
+            if ("image".equals(a.optString("filter"))) i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "image/*", "application/pdf" });   /* 3.24: a receipt */
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() { startActivityForResult(i, REQ_IMPORT); }

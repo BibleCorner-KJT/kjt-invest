@@ -20,7 +20,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '3.23'
+VERSION = '3.24'
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
@@ -637,6 +637,9 @@ class Tracker:
             elif filt == 'apps':   # files from other money programs
                 f.set_name('Money Manager Ex, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget, Grisbi')
                 pats = ('*.mmb', '*.MMB', '*.gnucash', '*.kmy', '*.xhb', '*.csv', '*.CSV', '*.yfull', '*.json', '*.xml', '*.sqlite', '*.gnucash.sqlite', '*.gsb', '*.GSB', '*.zip', '*.db')
+            elif filt == 'image':   # 3.24: a photo or PDF of a receipt
+                f.set_name('Photos and PDF')
+                pats = ('*.jpg', '*.jpeg', '*.png', '*.webp', '*.heic', '*.pdf', '*.JPG', '*.JPEG', '*.PNG', '*.PDF')
             else:
                 f.set_name('KJT Finance database')
                 pats = ('*.sqlite', '*.db', '*.sqlite3', '*.itdb')
