@@ -1,25 +1,25 @@
 {
- "android": {
-  "version": "3.20",
-  "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-  "sha256": "dde38430a92e3cd8b8cb45b43c62ca7ddf9ebf633234360df661f52ed97ccb75",
-  "notes": "Fixed for good: choosing the bank's balance now adds one visible correction (as Money Manager Ex would) instead of a hidden starting point, so your balance becomes the bank's."
- },
- "linux": {
-  "version": "3.20",
-  "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-  "notes": "Fixed for good: choosing the bank's balance now adds one visible correction (as Money Manager Ex would) instead of a hidden starting point, so your balance becomes the bank's.",
-  "x86_64": {
-   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-   "sha256": "029d780d54d30a8e800c7fa8c3c043fbdbaba7790d01d821476fb9727abf96cf"
+  "android": {
+    "version": "3.22",
+    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
+    "sha256": "26dc76e9c06b9d28a9fbed9c44a87665c58a4526d2b47ed85ee6f218c897e5e0",
+    "notes": "One rule for every balance (opening balance + every entry, as Money Manager Ex and My Expenses); each account shows how its balance adds up; back up and bring back single accounts; a safety copy every day; arrange the accounts page."
   },
-  "aarch64": {
-   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-   "sha256": "979ed8ea0944fb27904ff50997de6273e29a5032232d6ee67672824bcded4142"
-  },
-  "zip": {
-   "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-   "sha256": "4603ebd8ca5cf370430ac678f8132174da0424b64a5a3b2071b430852a54bfb2"
+  "linux": {
+    "version": "3.22",
+    "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
+    "notes": "One rule for every balance (opening balance + every entry, as Money Manager Ex and My Expenses); each account shows how its balance adds up; back up and bring back single accounts; a safety copy every day; arrange the accounts page.",
+    "x86_64": {
+      "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
+      "sha256": "72f6f58c6d702bfeee9adee6ee1be7b294a0deb43e4755fd5d83df67f15208b0"
+    },
+    "aarch64": {
+      "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
+      "sha256": "6322a173364fc6d953b1fa2e42c11e6c974b51a8b0dfebfab60f4939dea0a4bf"
+    },
+    "zip": {
+      "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
+      "sha256": "43988ca91ebb93290f938e4722b8519ac94553505e2d24e1cd4468915272aadc"
+    }
   }
- }
 }
