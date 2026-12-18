@@ -1,25 +1,25 @@
 {
   "android": {
-    "version": "3.25",
+    "version": "3.27",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "50dcaa64778090df093b3e1a986584d31b127b85afb9fb4658cfd03ed6382338",
-    "notes": "Overview opens at once; a new, more compact look; Settings \u203a About shows how long opening took."
+    "sha256": "4ad2cf626cb59a29a2d976df268cbd808ecb48113cc74b907270389cad9a22cf",
+    "notes": "Financial repair after two independent audits: past exchange rates are never guessed, bank imports are all or nothing, bank vs app never deletes entries, safer sync and backups, loan repayments only in the loan's currency."
   },
   "linux": {
-    "version": "3.25",
+    "version": "3.27",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "Overview opens at once; a new, more compact look; Settings \u203a About shows how long opening took.",
+    "notes": "Financial repair after two independent audits: past exchange rates are never guessed, bank imports are all or nothing, bank vs app never deletes entries, safer sync and backups, loan repayments only in the loan's currency.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "e2712060daae456be158aa740effca82a05bcf3e2b615dcb374ecbb649bfc123"
+      "sha256": "829fffcba1cb24b7c47c9c6dd6d6291fb17e1aea974e283b3aa227b14bc43392"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "b9c6ae3a618a154b2ff5853b882372b8f77ae1f581cf45b37c5ae8e9daf6cdba"
+      "sha256": "57e037a8cf5c3a49b3a0a01c5155cf539c5ec7f4d525f33d3e0cd3737a6f6f95"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "56b0027cf39d72b58239a8a811279aee3043606c3c496ad4c04392cf3a4b6ad2"
+      "sha256": "1b3b418bb57ecfd16ccf4ff496bba9e0d05534b74b6c3e7f3b4a67ccf4decb1f"
     }
   }
 }
