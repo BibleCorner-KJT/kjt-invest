@@ -1,0 +1,58 @@
+{"clock":"2026-12-10"}
+{"name":"control salary and groceries","expected":[2000,300,2000,300],"actual":[2000,300,2000,300],"pass":true}
+{"name":"control internal transfer not income or outflow","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"control principal repayment not income, cash receipt counted","expected":[0,0,500,0],"actual":[0,0,500,0],"pass":true}
+{"name":"control actual rent linked once","expected":[1000,0,1000,0],"actual":[1000,0,1000,0],"pass":true}
+{"name":"heuristically matched rent counted once in reports","expected":[1000,0,1000,0],"actual":[1000,0,1000,0],"pass":true}
+{"name":"heuristic rent control overview removes ordinary income","expected":[1000,0,1000,0],"actual":[1000,0,1000,0],"pass":true}
+{"name":"unreceived untracked rent is not actual cash","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"unpaid modeled property cost is not actual cash out","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"planned other property income is not actual cash","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"split rent deposit is not doubled","expected":[1000,0,1000,0],"actual":[1000,0,1000,0],"pass":true}
+{"name":"split property cost is not doubled","expected":[0,300,0,300],"actual":[0,300,0,300],"pass":true}
+{"name":"dividend logged in holdings and bank counts once","expected":[100,0,100,0],"actual":[100,0,100,0],"pass":true}
+{"name":"GIC scheduled interest plus matching bank deposit counts once","expected":[120,0,120,0],"actual":[120,0,120,0],"pass":true}
+{"name":"closed GIC does not earn interest after cash-out","expected":{},"actual":{},"pass":true}
+{"name":"loan write-off is not a cash withdrawal","expected":0,"actual":0,"pass":true}
+{"name":"joint loan write-off uses ownership share","expected":500,"actual":500,"pass":true}
+{"name":"outside-account joint loan interest uses ownership share","expected":50,"actual":50,"pass":true}
+{"name":"detail-only income excluded from overview actuals","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"detail-only property expense excluded from actual cash flow","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"exact date report excludes earlier linked rental deposit","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"exact date report excludes later linked rental deposit","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"tenant name alone must not reclassify salary","expected":0,"actual":0,"pass":true}
+{"name":"refund larger than rent is not omitted from expense/income net","expected":-100,"actual":-100,"pass":true}
+{"name":"equal rent receipt and refund nets to zero","expected":0,"actual":0,"pass":true}
+{"name":"unknown FX balance flags net worth as missing","expected":true,"actual":true,"pass":true}
+{"name":"future stock trade does not inflate current position","expected":1,"actual":1,"pass":true}
+{"name":"control investment average cost and realized gain","expected":[5,50,25],"actual":[5,50,25],"pass":true}
+{"name":"journal split uses postings for each property part","expected":3,"actual":3,"pass":true}
+{"name":"explicit pending withdrawal carried past bank anchor","expected":850,"actual":850,"pass":true}
+{"name":"explicit pending withdrawal excluded from cleared reconciliation","expected":0,"actual":0,"pass":true}
+{"name":"noncash balance correction excluded from income and cash flow","expected":[0,0,0,0],"actual":[0,0,0,0],"pass":true}
+{"name":"control joint account income uses share","expected":[500,0,500,0],"actual":[500,0,500,0],"pass":true}
+{"name":"excluded account not included in net worth","expected":0,"actual":0,"pass":true}
+{"name":"three-decimal CSV amount with explicit currency rejects ambiguity","expected":null,"actual":null,"pass":true}
+{"name":"missing historical exchange rate does not silently report zero income","expected":false,"actual":false,"pass":true}
+{"name":"joint loan current worth and chart agree","expected":[500,500],"actual":[500,500],"pass":true}
+{"name":"future property valuation does not inflate present worth","expected":100000,"actual":100000,"pass":true}
+{"name":"future other asset valuation does not inflate present worth","expected":1000,"actual":1000,"pass":true}
+{"name":"joint loan closure does not zero historic receivable before repayment","expected":1000,"actual":1000,"pass":true}
+{"name":"journal sync refreshes anchor after clearing status changes","expected":[900,900],"actual":[900,900],"pass":true}
+{"name":"GIC monthly payment on month end uses February last day","expected":{"2026-02":120},"actual":{"2026-02":120},"pass":true}
+{"name":"cash flow report preserves three-decimal monetary precision","expected":"1.234","actual":"1.234","pass":true}
+{"name":"control credit card purchase and repayment does not double expenses","expected":[0,100,0,100],"actual":[0,100,0,100],"pass":true}
+{"name":"bookkeeping preserves in-transit funds in net worth","expected":1000,"actual":1000,"pass":true}
+{"name":"account-specific breakdown groups incoming transfer by receiving date","expected":"2026-12","actual":"2026-12","pass":true}
+{"name":"foreign currency report applies transaction date FX instead of month midpoint","expected":150,"actual":150,"pass":true}
+{"name":"prior-period comparison range does not count same rent twice","expected":0,"actual":0,"pass":true}
+{"name":"current-month rent not received remains outside actual income","expected":0,"actual":0,"pass":true}
+{"name":"outside-account interest appears consistently in reports and overview","expected":[100,100],"actual":[100,100],"pass":true}
+{"name":"property linked deposit in future is not current cash","expected":0,"actual":0,"pass":true}
+{"name":"overlapping rental schedules do not duplicate one unit rental plan","expected":1000,"actual":1000,"pass":true}
+{"name":"asset disposal proceeds categorized as capital not ordinary income","expected":[0,0,5000,0],"actual":[0,0,5000,0],"pass":true}
+{"name":"unclassified loan principal must not be ordinary income","expected":0,"actual":0,"pass":true}
+{"name":"cash flow for a joint account correctly applies share, raw account breakdown is whole amount","expected":[500,1000],"actual":[500,1000],"pass":true}
+{"name":"QIF three-decimal amount without source currency is ambiguous","expected":0,"actual":0,"pass":true}
+{"name":"manual entry parser does not turn malformed grouped amount into 1234","expected":true,"actual":true,"pass":true}
+{"name":"control database rejects unbalanced journal entry","expected":true,"actual":true,"pass":true}

@@ -1,0 +1,38 @@
+today 2026-12-18
+{"name":"Unknown FX receipt: balance, overview and history","actual":[null,null,true,true],"expected":[null,null,true,true],"pass":true}
+{"name":"Transfer with future receipt","actual":[1000,400,1000],"expected":[1000,400,1000],"pass":true}
+{"name":"Future metal purchase","actual":[0,0],"expected":[0,0],"pass":true}
+{"name":"Metal value known in home currency, display currency missing","actual":[2000,true],"expected":[2000,true],"pass":true}
+{"name":"Stock quote currency differs from investment currency","actual":1400,"expected":1400,"pass":true}
+{"name":"Future manual stock quote","actual":1000,"expected":1000,"pass":true}
+{"name":"Oversold history silently clipped","actual":true,"expected":true,"pass":true}
+{"name":"Underpaid accrued interest carried into next payment","actual":183.97,"expected":183.97,"pass":true}
+{"name":"Rent overlap current badge vs monthly amount","actual":[null,645.1612903225806],"expected":[null,645.1612903225806],"pass":true}
+{"name":"Historical FX before first observation","actual":null,"expected":null,"pass":true}
+{"name":"Control: basic account balance","actual":950,"expected":950,"pass":true}
+{"name":"Control: completed transfer preserves worth","actual":1000,"expected":1000,"pass":true}
+{"name":"Change audit receipt dated in interval but transfer sent before interval","actual":[{"id":2,"flow":400,"jump":0}],"expected":[{"id":2,"flow":400,"jump":0}],"pass":true}
+{"name":"Change audit omits transit movement","actual":[0,0],"expected":[0,0],"pass":true}
+{"name":"Lent loan overview vs loan page total","actual":[500,true],"expected":[500,true],"pass":true}
+{"name":"Disabled FX sources still used","actual":null,"expected":null,"pass":true}
+{"name":"Unknown cost counted as profit in overview hero","actual":[1800,1285.7142857142858],"expected":[1800,1285.7142857142858],"pass":true}
+{"name":"Estimated same-currency transfer: journal and ledger disagree","actual":[null,null],"expected":[null,null],"pass":true}
+{"name":"Pending expenditure semantics","actual":[900,0],"expected":[900,0],"pass":true}
+{"name":"Cross-currency loan payment safely blocked (settlement support pending)","actual":[1000,1000,0,0],"expected":[1000,1000,0,0],"pass":true}
+{"name":"Editing lent-loan repayment actual form save","actual":[1300,700,2000],"expected":[1300,700,2000],"pass":true}
+{"name":"Three-decimal loan payment actual form save","actual":[8.766,8.766],"expected":[8.766,8.766],"pass":true}
+{"name":"Unknown cash-flow net displayed as zero arithmetic","actual":[null,null,null],"expected":[null,null,null],"pass":true}
+{"name":"New lent repayment stores linked principal and interest","actual":[1210,800,1,true],"expected":[1210,800,1,true],"pass":true}
+{"name":"Edit principal and interest together","actual":[1315,700,2015],"expected":[1315,700,2015],"pass":true}
+{"name":"Delete linked unconfirmed repayment atomically","actual":[1000,1000,0,0],"expected":[1000,1000,0,0],"pass":true}
+{"name":"Three-decimal loan survives journal and synchronization","actual":[8.765,8.765,1.234,0.001],"expected":[8.765,8.765,1.234,0.001],"pass":true}
+{"name":"Reject invalid, negative, overpaid, overprecision, and invalid-date repayments without writes","actual":[0,0,1000],"expected":[0,0,1000],"pass":true}
+{"name":"Full payoff closes loan","actual":[1,0,2000],"expected":[1,0,2000],"pass":true}
+{"name":"Reducing full repayment reopens loan","actual":[0,500,1500],"expected":[0,500,1500],"pass":true}
+{"name":"Confirmed transaction not edited or deleted","actual":[1,500,1500],"expected":[1,500,1500],"pass":true}
+{"name":"SQLite failure rolls back paired transaction","actual":[0,0,1000],"expected":[0,0,1000],"pass":true}
+{"name":"Legacy cross-currency repayment flagged, not rewritten","actual":[1,null,true,true],"expected":[1,null,true,true],"pass":true}
+{"name":"Disabled preferred stock source is not used","actual":null,"expected":null,"pass":true}
+{"name":"Enabled stock quote retains its own currency","actual":"CAD","expected":"CAD","pass":true}
+{"name":"Fees alone are not a known acquisition cost","actual":[null,0],"expected":[null,0],"pass":true}
+{"name":"Database export/reopen preserves original transaction and repaired net worth","actual":[true,1000],"expected":[true,1000],"pass":true}

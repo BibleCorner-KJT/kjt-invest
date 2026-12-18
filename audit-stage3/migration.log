@@ -1,0 +1,7 @@
+{"name":"3.25-generated database: every user table and stored row preserved by prepareDb","actual":true,"expected":true,"pass":true}
+{"name":"Migrated ledger balances from independent arithmetic","actual":[820,500,-130,125],"expected":[820,500,-130,125],"pass":true}
+{"name":"Migrated statement check matches independent 1100 closing balance","actual":[[1100,1100,0]],"expected":[[1100,1100,0]],"pass":true}
+{"name":"Historical account balances before delayed transfer","actual":[1100,500],"expected":[1100,500],"pass":true}
+{"name":"Migrated overview net worth from independent asset and liability calculation","actual":[1377.5,250,300,200,2000,100,100000,500,104327.5],"expected":[1377.5,250,300,200,2000,100,100000,500,104327.5],"pass":true}
+{"name":"Migrated current history and overview both equal independent net worth","actual":[104327.5,0],"expected":[104327.5,0],"pass":true}
+{"name":"Previously imported 3.25 statement remains idempotent after upgrade","actual":[6,820,"AAECAwQ="],"expected":[6,820,"AAECAwQ="],"pass":true}

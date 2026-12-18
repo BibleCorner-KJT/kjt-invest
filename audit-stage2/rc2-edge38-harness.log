@@ -1,0 +1,30 @@
+{"name":"unrelated uncategorized deposit must not suppress separate retained dividend","expected":200,"actual":200,"pass":true}
+{"name":"combined dividend deposit plus a third unrelated dividend","expected":150,"actual":150,"pass":true}
+{"name":"one dividend split across two bank deposits","expected":100,"actual":100,"pass":true}
+{"name":"future bank deposit cannot suppress dividend already received as of today","expected":100,"actual":100,"pass":true}
+{"name":"future dividend cannot cause unrelated current deposit to be classified as dividend","expected":0,"actual":0,"pass":true}
+{"name":"three-decimal distinct dividend and deposit do not match","expected":2.465,"actual":2.465,"pass":true}
+{"name":"property actual all-time net excludes pending rent","expected":0,"actual":0,"pass":true}
+{"name":"property actual all-time net excludes detail-only expense","expected":0,"actual":0,"pass":true}
+{"name":"property actual all-time net excludes pending expense","expected":0,"actual":0,"pass":true}
+{"name":"property personal return respects same joint account ownership","expected":500,"actual":500,"pass":true}
+{"name":"tax rent only is not counted as other property income control","expected":1000,"actual":1000,"pass":true}
+{"name":"property report net does not count rent twice","expected":1000,"actual":1000,"pass":true}
+{"name":"budget missing FX must not show full budget as available","expected":null,"actual":null,"pass":true}
+{"name":"savings unknown expense cannot appear as zero","expected":null,"actual":null,"pass":true}
+{"name":"runway monthly spending unknown FX must be unknown","expected":null,"actual":null,"pass":true}
+{"name":"debt repayment not yet received must not count as payment","expected":0,"actual":0,"pass":true}
+{"name":"pending debt interest excluded from actual paid charges","expected":0,"actual":0,"pass":true}
+{"name":"loan interest received outside tracked accounts is cash inflow","expected":100,"actual":100,"pass":true}
+{"name":"writeoff loss at writeoff date unaffected by future recovery","expected":1000,"actual":1000,"pass":true}
+{"name":"historical net worth preserves transfer between sending and receipt dates","expected":1000,"actual":1000,"pass":true}
+{"name":"future purchase exclusion control","expected":0,"actual":0,"pass":true}
+{"name":"confirmed GIC receipt categorized as interest control","expected":120,"actual":120,"pass":true}
+{"name":"period partition for confirmed dividend control","expected":100,"actual":100,"pass":true}
+{"name":"property report other income excludes rental receipt","expected":0,"actual":0,"pass":true}
+{"name":"partial rent with detail-only expected entry leaves only unpaid remainder","expected":600,"actual":600,"pass":true}
+{"name":"pending rent forecast counts each payment only once","expected":1000,"actual":1000,"pass":true}
+{"name":"runway foreign expense missing rate control with actual CAD expense","expected":null,"actual":null,"pass":true}
+{"name":"tax property total unknown with missing linked foreign receipt","expected":null,"actual":null,"pass":true}
+{"name":"XIRR same-day purchase and valuation has no annualized return","expected":null,"actual":null,"pass":true}
+{"name":"current-year review unknown net worth not shown as zero","expected":null,"actual":null,"pass":true}

@@ -1,0 +1,48 @@
+{"name":"empty database report renders: networth","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: savings","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: spending","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: property","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: fixed","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: runway","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: debt","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: tax","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: budget","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: giving","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: invest","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: review","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: balsheet","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: pie","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: forecast","expected":true,"actual":true,"pass":true}
+{"name":"empty database report renders: people","expected":true,"actual":true,"pass":true}
+{"name":"tax GIC interest should be interest, not dividends","expected":[0,0],"actual":[0,0],"pass":true}
+{"name":"tax scheduled unconfirmed GIC amounts excluded from actual income","expected":0,"actual":0,"pass":true}
+{"name":"tax foreign income missing rate not presented as zero","expected":null,"actual":null,"pass":true}
+{"name":"year review unknown income makes kept unknown","expected":null,"actual":null,"pass":true}
+{"name":"net worth export today components reconcile to total with transit","expected":true,"actual":true,"pass":true}
+{"name":"runway excludes closed account cash","expected":0,"actual":0,"pass":true}
+{"name":"runway excludes pending receipt from usable cash","expected":1000,"actual":1000,"pass":true}
+{"name":"runway unknown cash not zero","expected":null,"actual":null,"pass":true}
+{"name":"debt payment average excludes future scheduled transfers","expected":0,"actual":0,"pass":true}
+{"name":"debt payment average uses actual receiving currency amount","expected":100,"actual":100,"pass":true}
+{"name":"debt interest year to date excludes future charges","expected":0,"actual":0,"pass":true}
+{"name":"debt interest costs respect ownership share","expected":50,"actual":50,"pass":true}
+{"name":"fixed category detail distinguishes mixed scheduled and discretionary spending","expected":true,"actual":true,"pass":true}
+{"name":"property report partial rent unpaid remainder","expected":600,"actual":600,"pass":true}
+{"name":"property report missing FX not presented as zero rent","expected":null,"actual":null,"pass":true}
+{"name":"investment report closed GIC interest preserved in total return","expected":120,"actual":120,"pass":true}
+{"name":"investment report unknown holding value not zero in portfolio total","expected":null,"actual":null,"pass":true}
+{"name":"investment control simple purchase and market appreciation","expected":5,"actual":5,"pass":true}
+{"name":"budget control normal expense leaves correct remainder","expected":70,"actual":70,"pass":true}
+{"name":"budget refund restores available budget","expected":70,"actual":70,"pass":true}
+{"name":"review combined dividends not duplicated","expected":100,"actual":100,"pass":true}
+{"name":"review control ordinary salary and spending surplus","expected":70,"actual":70,"pass":true}
+{"name":"giving report personal share of gift from joint account","expected":50,"actual":50,"pass":true}
+{"name":"giving report excludes detail-only expected gift","expected":0,"actual":0,"pass":true}
+{"name":"savings report missing FX month not represented as zero income","expected":null,"actual":null,"pass":true}
+{"name":"spending report unknown FX does not show zero spending headline","expected":false,"actual":false,"pass":true}
+{"name":"tax current-year capital gains excludes future-dated sale","expected":0,"actual":0,"pass":true}
+{"name":"runway excludes noncash loan writeoff from usual cash burn","expected":0,"actual":0,"pass":true}
+{"name":"runway counts debt repayment as required cash out when forecasting unchanged debt service","expected":100,"actual":100,"pass":true}
+{"name":"investment annualized money-weighted return with late contribution","expected":"100%","actual":"100%","pass":true}
+{"name":"control fully sold stock retains realized return","expected":10,"actual":10,"pass":true}
+{"name":"tax control correctly labeled ordinary bank interest","expected":[120,0],"actual":[120,0],"pass":true}

@@ -1,0 +1,6 @@
+const fs=require('fs'), vm=require('vm'); const dir=require("path").resolve(__dirname,"../../src/www")+"/";
+const RealDate=Date; class FixedDate extends RealDate { constructor(...args){super(...(args.length?args:['2026-12-18T12:00:00Z']));} static now(){return +new RealDate('2026-12-18T12:00:00Z');} }
+const el={addEventListener(){},style:{},classList:{add(){},remove(){}},querySelector(){return el;}}; const ctx=vm.createContext({console,el,window:{addEventListener(){}},document:{addEventListener(){},querySelector(){return el},getElementById(){return el}},localStorage:{getItem(){return null}},setInterval(){},setTimeout(){},clearTimeout(){},clearInterval(){},performance,Date:FixedDate,Intl,TextEncoder,TextDecoder,crypto:require('crypto').webcrypto});
+let src=fs.readFileSync(dir+'app.js','utf8').replace(/\(async function start\(\) \{[\s\S]*?\n\}\)\(\);/,'/* startup disabled */');
+vm.runInContext(src,ctx,{filename:'app.js'});
+(async()=>{ctx.SQLX=await require(dir+'sql-wasm.js')({wasmBinary:Buffer.from(fs.readFileSync(dir+'sql-wasm-b64.js','utf8').match(/"([A-Za-z0-9+/=]+)"/)[1],'base64')}); vm.runInContext('SQL=SQLX; db=new SQL.Database(); prepareDb(); loadFx();',ctx); const go=s=>vm.runInContext(s,ctx); console.log('today',go('today()')); const tests=fs.readFileSync(__dirname+'/repair-cases.js','utf8'); vm.runInContext(tests,ctx,{filename:'tests.js'});})();

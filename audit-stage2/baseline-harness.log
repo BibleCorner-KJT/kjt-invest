@@ -1,0 +1,95 @@
+{"name":"basic signed ledger control","expected":1050,"actual":1050,"pass":true}
+{"name":"credit balance control","expected":-90,"actual":-90,"pass":true}
+{"name":"credit statement positive asset preserved","expected":50,"actual":50,"pass":true}
+{"name":"same-day late imported transaction already included in closing balance","expected":900,"actual":900,"pass":true}
+{"name":"compare-only first statement mismatch listed","expected":1,"actual":1,"pass":true}
+{"name":"two comparison gaps not summed twice","expected":-100,"actual":-100,"pass":true}
+{"name":"distinct FITIDs same merchant same amount retained","expected":800,"actual":800,"pass":true}
+{"name":"repeat exact FITID across imports idempotent","expected":900,"actual":900,"pass":true}
+{"name":"duplicate FITID within single file idempotent","expected":900,"actual":900,"pass":true}
+{"name":"different FITID nearby amount does not mutate previous import","expected":[100,101],"actual":[100,101],"pass":true}
+{"name":"unmatched older transaction not dropped by last manual date","expected":850,"actual":850,"pass":true}
+{"name":"transfer linking preserves receiving posting date","expected":0,"actual":0,"pass":true}
+{"name":"FX incoming transfer matching uses receiving amount","expected":1,"actual":1,"pass":true}
+{"name":"FX without receiving amount not silently zero","expected":null,"actual":null,"pass":true}
+{"name":"CSV descending same-day running balance selects final","expected":900,"actual":900,"pass":true}
+{"name":"CSV invalid calendar date rejected","expected":null,"actual":null,"pass":true}
+{"name":"European amount grouped correctly","expected":1234.56,"actual":1234.56,"pass":true}
+{"name":"QIF repeated check number is not unique bank ID","expected":2,"actual":2,"pass":true}
+{"name":"confirmed manual transaction uses bank booking day","expected":1000,"actual":1000,"pass":true}
+{"name":"confirmed transfer destination uses actual booking day","expected":0,"actual":0,"pass":true}
+{"name":"explicit same transfer with corrected receiving amount","expected":[72,"2026-11-04"],"actual":[72,"2026-11-04"],"pass":true}
+{"name":"historical FX without actual received amount stays unknown despite live FX","expected":null,"actual":null,"pass":true}
+{"name":"known FX amount unaffected by updated FX rates","expected":70,"actual":70,"pass":true}
+{"name":"comparison then anchor with same discrepancy counted once","expected":-100,"actual":-100,"pass":true}
+{"name":"persistent comparison gap remains flagged at latest check","expected":true,"actual":true,"pass":true}
+{"name":"statement opening used for imported nonzero opening account","expected":900,"actual":900,"pass":true}
+{"name":"no-reference same-day independent files preserve both purchases","expected":800,"actual":800,"pass":true}
+{"name":"same FITID with changed amount is not silently classified as exact duplicate","expected":false,"actual":false,"pass":true}
+{"name":"same bank id on distinct transfer legs is scoped to its own account","expected":1,"actual":1,"pass":true}
+{"name":"undo simple import removes inserted transaction","expected":0,"actual":0,"pass":true}
+{"name":"undo older import does not delete unrelated reused row id","expected":1,"actual":1,"pass":true}
+{"name":"undo match preserves edits made after import","expected":"Edited later","actual":"Edited later","pass":true}
+{"name":"invalid transfer to nonexistent account rejected","expected":true,"actual":true,"pass":true}
+{"name":"account breakdown includes transfer on destination booking date","expected":100,"actual":100,"pass":true}
+{"name":"three-decimal currency balance exact","expected":1.234,"actual":1.234,"pass":true}
+{"name":"saving never writes a guessed receipt as actual","expected":null,"actual":null,"pass":true}
+{"name":"reference-free rows with distinct merchant branch IDs retained","expected":800,"actual":800,"pass":true}
+{"name":"MT940 opening plus rows validation passes balanced fixture","expected":900,"actual":900,"pass":true}
+{"name":"MT940 invalid statement closing rejected","expected":null,"actual":null,"pass":true}
+{"name":"OFX impossible date rejected","expected":null,"actual":null,"pass":true}
+{"name":"CSV invalid amount not silently dropped without rejection count","expected":1,"actual":1,"pass":true}
+{"name":"undo import after immediate later edit does not delete edited transaction","expected":1,"actual":1,"pass":true}
+{"name":"same FITID with reversed sign must be flagged","expected":"maybe","actual":"maybe","pass":true}
+{"name":"conflicting duplicate FITID within same file must be flagged","expected":true,"actual":true,"pass":true}
+{"name":"confirmed sign correction uses bank direction","expected":200,"actual":200,"pass":true}
+{"name":"undo must preserve edited statement balance","expected":950,"actual":950,"pass":true}
+{"name":"undo must preserve unrelated balance reusing deleted id","expected":700,"actual":700,"pass":true}
+{"name":"undo edited joined transfer must not resurrect its incoming leg","expected":100,"actual":100,"pass":true}
+{"name":"estimated received amount does not enter authoritative balance","expected":null,"actual":null,"pass":true}
+{"name":"confirmed incoming transfer retains exact three-decimal receipt","expected":1.234,"actual":1.234,"pass":true}
+{"name":"MT940 three-decimal amount retained","expected":1.234,"actual":1.234,"pass":true}
+{"name":"MT940 invalid booking date rejected","expected":0,"actual":0,"pass":true}
+{"name":"CSV malformed numeric expression rejected","expected":null,"actual":null,"pass":true}
+{"name":"CSV blank amount reported as rejected","expected":1,"actual":1,"pass":true}
+{"name":"statement check detects one thousandth discrepancy","expected":true,"actual":true,"pass":true}
+{"name":"bank opening balance alone imports with no transactions","expected":1000,"actual":1000,"pass":true}
+{"name":"confirmed legacy MMEX entry reimport idempotent","expected":1,"actual":1,"pass":true}
+{"name":"normal exact FITID repeats retain original raw lines","expected":2,"actual":2,"pass":true}
+{"name":"explicit same reference-free line is not duplicated","expected":-100,"actual":-100,"pass":true}
+{"name":"no-start equality is not flagged as verified","expected":true,"actual":true,"pass":true}
+{"name":"known pending withdrawal excluded from cleared reconciliation","expected":50,"actual":50,"pass":true}
+{"name":"three-decimal balance correction preserves amount","expected":0.003,"actual":0.003,"pass":true}
+{"name":"already confirmed MMEX entry cannot swallow distinct bank references","expected":2,"actual":2,"pass":true}
+{"name":"already confirmed expected rent cannot swallow distinct bank references","expected":2,"actual":2,"pass":true}
+{"name":"incoming FX transfer rule keeps actual bank receipt","expected":70,"actual":70,"pass":true}
+{"name":"no-reference reimport after explicit both-real choice presents second occurrence","expected":2,"actual":2,"pass":true}
+{"name":"JPY fractional amounts do not create invalid fractional balance","expected":100,"actual":100,"pass":true}
+{"name":"invalid amount with embedded minus rejected","expected":null,"actual":null,"pass":true}
+{"name":"invalid amount with embedded plus rejected","expected":null,"actual":null,"pass":true}
+{"name":"invalid amount with unmatched parenthesis rejected","expected":null,"actual":null,"pass":true}
+{"name":"ambiguous comma three-decimal amount not silently interpreted as thousands","expected":null,"actual":null,"pass":true}
+{"name":"reimport changed bank booking date within 3 days flagged","expected":true,"actual":true,"pass":true}
+{"name":"exact three-decimal manual confirmation adopts actual bank amount","expected":1.234,"actual":1.234,"pass":true}
+{"name":"same-currency transfer rule does not claim money arrived before receiving bank line","expected":0,"actual":0,"pass":true}
+{"name":"incoming same-currency transfer rule does not invent confirmed source date","expected":0,"actual":0,"pass":true}
+{"name":"manual comparison cannot verify unexplained 50 difference using unrelated bank reference","expected":50,"actual":50,"pass":true}
+{"name":"unconfirmed withdrawal actually reflected in bank statement should not create mismatch","expected":0,"actual":0,"pass":true}
+{"name":"pending transaction before an imported closing anchor counts in book balance after cutoff","expected":900,"actual":900,"pass":true}
+{"name":"legacy v3 undo protects joined transfer as a group","expected":100,"actual":100,"pass":true}
+{"name":"explicit bank sign reversal of transfer must not count both versions","expected":100,"actual":100,"pass":true}
+{"name":"invalid MT940 amount rejected and reported","expected":1,"actual":1,"pass":true}
+{"name":"QIF record lacking amount is reported","expected":1,"actual":1,"pass":true}
+{"name":"new explicit estimated transfer excluded from ledger control","expected":null,"actual":null,"pass":true}
+{"name":"confirmed existing transfer receiving leg exact duplicate control","expected":100,"actual":100,"pass":true}
+{"name":"legacy estimated receiving amount is not silently included as actual","expected":null,"actual":null,"pass":true}
+{"name":"books checker detects same-currency unequal transfer control","expected":1,"actual":1,"pass":true}
+{"name":"books check internal agreement despite missing $100 bank movement","expected":{"bankGap":-100,"booksBad":0,"booksOff":0},"actual":{"bankGap":-100,"booksBad":0,"booksOff":0},"pass":true}
+{"name":"unknown FX balance must not be counted as verified books agreement","expected":false,"actual":false,"pass":true}
+{"name":"confirmed equal-nominal cross-currency transfer retains receiving amount","expected":100,"actual":100,"pass":true}
+{"name":"three-decimal unequal movements not suggested as same-currency transfer","expected":0,"actual":0,"pass":true}
+{"name":"bank reference trigger rejects duplicate within one account","expected":1,"actual":1,"pass":true}
+{"name":"same fingerprint in two distinct accounts allowed","expected":2,"actual":2,"pass":true}
+{"name":"merge does not duplicate same receiving-only bank reference","expected":100,"actual":100,"pass":true}
+{"name":"merging same bank file digest twice is idempotent","expected":1,"actual":1,"pass":true}
+{"name":"same-currency manual transfer link preserves destination bank reference stored in secondary slot","expected":"ref:b:1","actual":"ref:b:1","pass":true}

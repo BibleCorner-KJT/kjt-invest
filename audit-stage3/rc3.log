@@ -1,0 +1,78 @@
+{"name":"September missing FX: monthly drilldown, range and report show unknown, not fabricated zero","actual":[null,null,null,null,null,null,null,null,null],"expected":[null,null,null,null,null,null,null,null,null],"pass":true}
+{"name":"Missing FX identifies exact date, transaction, both currencies","actual":["2026-09-06","Missing FX purchase","USD",2,true,true],"expected":["2026-09-06","Missing FX purchase","USD",2,true,true],"pass":true}
+{"name":"Unknown month does not claim it adds up to the cent","actual":[true,false,true],"expected":[true,false,true],"pass":true}
+{"name":"Verified historical rates resolve September at historical not current rates","actual":[400,150,400,150,0],"expected":[400,150,400,150,0],"pass":true}
+{"name":"Manual historical input leaves current rate separate","actual":[150,200,0],"expected":[150,200,0],"pass":true}
+{"name":"Invalid historical rates rejected","actual":5,"expected":5,"pass":true}
+{"name":"FX history includes currencies from accounts, loans, investments and assets","actual":true,"expected":true,"pass":true}
+{"name":"Co-owned payout does not use current FX for historic rent allocation","actual":[true,0,[600]],"expected":[true,0,[600]],"pass":true}
+{"name":"Co-owner payout split at historical rate: 750 rent less 150 costs = 600 cash","actual":[0,750,150],"expected":[0,750,150],"pass":true}
+{"name":"Net worth report includes borrowed principal in component sum","actual":[-200,800,800],"expected":[-200,800,800],"pass":true}
+{"name":"Daily safety copy matches every original user table including receipt bytes","actual":true,"expected":true,"pass":true}
+{"name":"Daily safety copy differs from deliberately changed live database and equals original","actual":[true,true],"expected":[true,true],"pass":true}
+{"name":"Encrypted daily backup restores every table; wrong passcode rejected","actual":[true,true,true],"expected":[true,true,true],"pass":true}
+{"name":"Disk-full daily backup never prunes previous backups","actual":[12,0],"expected":[12,0],"pass":true}
+{"name":"Backup reopen exact KWD balance and attachment","actual":[98.889,"AAECAwQ="],"expected":[98.889,"AAECAwQ="],"pass":true}
+{"name":"Independent reconciliation oracle 1 (CAD, credit card)","actual":[-52064,24,-52040,[0,24],-52040,-48545,true,6,0],"expected":[-52064,24,-52040,[0,24],-52040,-48545,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 2 (JPY)","actual":[47110,-70,47040,[0,-70],47040,51327,true,6,0],"expected":[47110,-70,47040,[0,-70],47040,51327,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 3 (KWD)","actual":[46808,28,46836,[0,28],46836,50295,true,6,0],"expected":[46808,28,46836,[0,28],46836,50295,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 4 (CAD)","actual":[47714,-14,47700,[0,-14],47700,51199,true,6,0],"expected":[47714,-14,47700,[0,-14],47700,51199,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 5 (JPY)","actual":[47832,24,47856,[0,24],47856,51135,true,6,0],"expected":[47832,24,47856,[0,24],47856,51135,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 6 (KWD, credit card)","actual":[-52218,-18,-52236,[0,-18],-52236,-48809,true,6,0],"expected":[-52218,-18,-52236,[0,-18],-52236,-48809,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 7 (CAD)","actual":[47164,32,47196,[0,32],47196,51135,true,6,0],"expected":[47164,32,47196,[0,32],47196,51135,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 8 (JPY)","actual":[46394,-54,46340,[0,-54],46340,50463,true,6,0],"expected":[46394,-54,46340,[0,-54],46340,50463,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 9 (KWD)","actual":[46652,92,46744,[0,92],46744,50743,true,6,0],"expected":[46652,92,46744,[0,92],46744,50743,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 10 (CAD)","actual":[46302,-86,46216,[0,-86],46216,50375,true,6,0],"expected":[46302,-86,46216,[0,-86],46216,50375,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 11 (JPY, credit card)","actual":[-52596,96,-52500,[0,96],-52500,-48577,true,6,0],"expected":[-52596,96,-52500,[0,96],-52500,-48577,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 12 (KWD)","actual":[47662,-66,47596,[0,-66],47596,51287,true,6,0],"expected":[47662,-66,47596,[0,-66],47596,51287,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 13 (CAD)","actual":[47280,48,47328,[0,48],47328,51255,true,6,0],"expected":[47280,48,47328,[0,48],47328,51255,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 14 (JPY)","actual":[47690,-14,47676,[0,-14],47676,51527,true,6,0],"expected":[47690,-14,47676,[0,-14],47676,51527,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 15 (KWD)","actual":[47052,84,47136,[0,84],47136,50919,true,6,0],"expected":[47052,84,47136,[0,84],47136,50919,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 16 (CAD, credit card)","actual":[-52190,-30,-52220,[0,-30],-52220,-48561,true,6,0],"expected":[-52190,-30,-52220,[0,-30],-52220,-48561,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 17 (JPY)","actual":[48204,80,48284,[0,80],48284,51511,true,6,0],"expected":[48204,80,48284,[0,80],48284,51511,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 18 (KWD)","actual":[46870,-78,46792,[0,-78],46792,50455,true,6,0],"expected":[46870,-78,46792,[0,-78],46792,50455,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 19 (CAD)","actual":[46828,52,46880,[0,52],46880,51015,true,6,0],"expected":[46828,52,46880,[0,52],46880,51015,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 20 (JPY)","actual":[47326,-10,47316,[0,-10],47316,51135,true,6,0],"expected":[47326,-10,47316,[0,-10],47316,51135,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 21 (KWD, credit card)","actual":[-52784,56,-52728,[0,56],-52728,-49281,true,6,0],"expected":[-52784,56,-52728,[0,56],-52728,-49281,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 22 (CAD)","actual":[47218,-78,47140,[0,-78],47140,50983,true,6,0],"expected":[47218,-78,47140,[0,-78],47140,50983,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 23 (JPY)","actual":[46996,16,47012,[0,16],47012,51031,true,6,0],"expected":[46996,16,47012,[0,16],47012,51031,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 24 (KWD)","actual":[47654,-18,47636,[0,-18],47636,50903,true,6,0],"expected":[47654,-18,47636,[0,-18],47636,50903,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 25 (CAD)","actual":[46688,20,46708,[0,20],46708,50767,true,6,0],"expected":[46688,20,46708,[0,20],46708,50767,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 26 (JPY, credit card)","actual":[-52126,-86,-52212,[0,-86],-52212,-48425,true,6,0],"expected":[-52126,-86,-52212,[0,-86],-52212,-48425,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 27 (KWD)","actual":[46328,48,46376,[0,48],46376,50207,true,6,0],"expected":[46328,48,46376,[0,48],46376,50207,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 28 (CAD)","actual":[47334,-6,47328,[0,-6],47328,51039,true,6,0],"expected":[47334,-6,47328,[0,-6],47328,51039,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 29 (JPY)","actual":[47316,16,47332,[0,16],47332,50671,true,6,0],"expected":[47316,16,47332,[0,16],47332,50671,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 30 (KWD)","actual":[47858,-70,47788,[0,-70],47788,51167,true,6,0],"expected":[47858,-70,47788,[0,-70],47788,51167,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 31 (CAD, credit card)","actual":[-52652,60,-52592,[0,60],-52592,-48577,true,6,0],"expected":[-52652,60,-52592,[0,60],-52592,-48577,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 32 (JPY)","actual":[46886,-62,46824,[0,-62],46824,50343,true,6,0],"expected":[46886,-62,46824,[0,-62],46824,50343,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 33 (KWD)","actual":[46572,8,46580,[0,8],46580,50351,true,6,0],"expected":[46572,8,46580,[0,8],46580,50351,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 34 (CAD)","actual":[48274,-46,48228,[0,-46],48228,51703,true,6,0],"expected":[48274,-46,48228,[0,-46],48228,51703,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 35 (JPY)","actual":[46864,16,46880,[0,16],46880,51063,true,6,0],"expected":[46864,16,46880,[0,16],46880,51063,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 36 (KWD, credit card)","actual":[-52798,-82,-52880,[0,-82],-52880,-48817,true,6,0],"expected":[-52798,-82,-52880,[0,-82],-52880,-48817,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 37 (CAD)","actual":[47080,4,47084,[0,4],47084,50687,true,6,0],"expected":[47080,4,47084,[0,4],47084,50687,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 38 (JPY)","actual":[46634,-10,46624,[0,-10],46624,50391,true,6,0],"expected":[46634,-10,46624,[0,-10],46624,50391,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 39 (KWD)","actual":[47560,12,47572,[0,12],47572,50903,true,6,0],"expected":[47560,12,47572,[0,12],47572,50903,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 40 (CAD)","actual":[47646,-94,47552,[0,-94],47552,51399,true,6,0],"expected":[47646,-94,47552,[0,-94],47552,51399,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 41 (JPY, credit card)","actual":[-51616,92,-51524,[0,92],-51524,-48425,true,6,0],"expected":[-51616,92,-51524,[0,92],-51524,-48425,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 42 (KWD)","actual":[47398,-10,47388,[0,-10],47388,51071,true,6,0],"expected":[47398,-10,47388,[0,-10],47388,51071,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 43 (CAD)","actual":[47132,28,47160,[0,28],47160,50991,true,6,0],"expected":[47132,28,47160,[0,28],47160,50991,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 44 (JPY)","actual":[47414,-42,47372,[0,-42],47372,50831,true,6,0],"expected":[47414,-42,47372,[0,-42],47372,50831,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 45 (KWD)","actual":[48080,72,48152,[0,72],48152,51447,true,6,0],"expected":[48080,72,48152,[0,72],48152,51447,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 46 (CAD, credit card)","actual":[-52414,-86,-52500,[0,-86],-52500,-48321,true,6,0],"expected":[-52414,-86,-52500,[0,-86],-52500,-48321,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 47 (JPY)","actual":[47052,96,47148,[0,96],47148,50999,true,6,0],"expected":[47052,96,47148,[0,96],47148,50999,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 48 (KWD)","actual":[46954,-26,46928,[0,-26],46928,51167,true,6,0],"expected":[46954,-26,46928,[0,-26],46928,51167,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 49 (CAD)","actual":[48252,20,48272,[0,20],48272,51639,true,6,0],"expected":[48252,20,48272,[0,20],48272,51639,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 50 (JPY)","actual":[47182,-66,47116,[0,-66],47116,50703,true,6,0],"expected":[47182,-66,47116,[0,-66],47116,50703,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 51 (KWD, credit card)","actual":[-52976,80,-52896,[0,80],-52896,-49433,true,6,0],"expected":[-52976,80,-52896,[0,80],-52896,-49433,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 52 (CAD)","actual":[48350,-94,48256,[0,-94],48256,51895,true,6,0],"expected":[48350,-94,48256,[0,-94],48256,51895,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 53 (JPY)","actual":[46192,24,46216,[0,24],46216,50191,true,6,0],"expected":[46192,24,46216,[0,24],46216,50191,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 54 (KWD)","actual":[47022,-94,46928,[0,-94],46928,50927,true,6,0],"expected":[47022,-94,46928,[0,-94],46928,50927,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 55 (CAD)","actual":[47492,44,47536,[0,44],47536,50783,true,6,0],"expected":[47492,44,47536,[0,44],47536,50783,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 56 (JPY, credit card)","actual":[-53298,-94,-53392,[0,-94],-53392,-49569,true,6,0],"expected":[-53298,-94,-53392,[0,-94],-53392,-49569,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 57 (KWD)","actual":[47256,36,47292,[0,36],47292,51159,true,6,0],"expected":[47256,36,47292,[0,36],47292,51159,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 58 (CAD)","actual":[46950,-58,46892,[0,-58],46892,50943,true,6,0],"expected":[46950,-58,46892,[0,-58],46892,50943,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 59 (JPY)","actual":[47608,52,47660,[0,52],47660,51471,true,6,0],"expected":[47608,52,47660,[0,52],47660,51471,true,6,0],"pass":true}
+{"name":"Independent reconciliation oracle 60 (KWD)","actual":[47650,-74,47576,[0,-74],47576,51311,true,6,0],"expected":[47650,-74,47576,[0,-74],47576,51311,true,6,0],"pass":true}
+{"name":"Bulk reconciliation corrects same persistent gap once","actual":[1,850,2],"expected":[1,850,2],"pass":true}
+{"name":"Bulk reconciliation refuses missing opening balance without writing","actual":[true,0],"expected":[true,0],"pass":true}
+{"name":"Explicit JPY opening balance independent oracle","actual":[1000,900,true,true],"expected":[1000,900,true,true],"pass":true}

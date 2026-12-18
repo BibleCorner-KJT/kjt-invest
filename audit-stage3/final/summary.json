@@ -1,0 +1,87 @@
+{
+  "passed": 455,
+  "expected": 455,
+  "success": true,
+  "suites": [
+    {
+      "suite": "audit-3.8/harness.cjs",
+      "expected": 95,
+      "observed": 95,
+      "passed": 95,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "audit-3.8/report-harness.cjs",
+      "expected": 57,
+      "observed": 57,
+      "passed": 57,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "audit-3.8/new-harness.cjs",
+      "expected": 48,
+      "observed": 48,
+      "passed": 48,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "audit-3.8/fuzz-harness.cjs",
+      "expected": 40,
+      "observed": 40,
+      "passed": 40,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "audit-3.8/edge38-harness.cjs",
+      "expected": 30,
+      "observed": 30,
+      "passed": 30,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "audit-3.8/followup-harness.cjs",
+      "expected": 26,
+      "observed": 26,
+      "passed": 26,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "financial-rc2/repair-harness.cjs",
+      "expected": 37,
+      "observed": 37,
+      "passed": 37,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "financial-rc2/stage2-harness.cjs",
+      "expected": 28,
+      "observed": 28,
+      "passed": 28,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "financial-rc3/harness.cjs",
+      "expected": 87,
+      "observed": 87,
+      "passed": 87,
+      "exit": 0,
+      "ok": true
+    },
+    {
+      "suite": "financial-rc3/migration.cjs",
+      "expected": 7,
+      "observed": 7,
+      "passed": 7,
+      "exit": 0,
+      "ok": true
+    }
+  ]
+}

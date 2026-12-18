@@ -1,0 +1,52 @@
+--- 3.27-original/src/www/app.js
++++ 3.27-r2/src/www/app.js
+@@ -6171,7 +6171,7 @@
+ }
+ function loanPaymentWrite(l,p,d,remove=false) {
+   const c=l.currency||home(), aid=p&&p.id?p.account_id:(+d.account_id||null), a=aid?q('SELECT * FROM accounts WHERE id=?',[aid])[0]:null;
+-  if (aid && (!a || (a.currency||home())!==c)) return bad('Bank and loan currencies differ. Linked payment blocked: the actual settlement must be reconciled separately; no records changed.');
++  if (aid && (!a || (a.currency||home())!==c)) return bad('Choose an account in the loan currency. No records changed.');
+   let txs; try { txs=loanPaymentTx(l,p); } catch(e) { return bad(e.message); }
+   if(txs.some(t=>t.bank_ok||t.import_id||t.import_id2||t.clr==='c'||t.nobal||q('SELECT 1 FROM bank_lines WHERE tx_uid=?',[t.uid]).length)) return bad('This bank entry is imported, confirmed, or excluded. Reconcile it before changing the payment.');
+   let pr=0,it=0;
+@@ -6202,16 +6202,21 @@
+   } catch(e) {run('ROLLBACK TO repair_payment'); run('RELEASE repair_payment'); BALC={}; return bad('Payment not saved: '+e.message);}
+   BALC={}; save(); closeSheet(); render(); return true;
+ }
++// Loan repayments are a same-currency feature. Keep the write-time guard for stale forms and old records.
++function loanRepaymentAccounts(l) {
++  const c=l.currency||home();
++  return q('SELECT * FROM accounts ORDER BY abc(name)').filter(a=>acctOpen(a) && (a.currency||home())===c && (owes(l)||a.type!=='credit'));
++}
+ function loanPayForm(loanId, payId) {
+   const l = q('SELECT * FROM loans WHERE id=?', [loanId])[0]; if (!l) return;
+   if (owes(l)) return owePayForm(l, payId);
+   const p = payId ? q('SELECT * FROM loan_payments WHERE id=?', [payId])[0] : { date: today() };
+-  const s = loanStats(l), c = l.currency || home(), accts = q("SELECT * FROM accounts WHERE type<>'credit' ORDER BY abc(name)").filter(acctOpen);
++  const s = loanStats(l), c = l.currency || home(), accts = loanRepaymentAccounts(l);
+   openSheet(`<h2>${esc(l.person)}: ${payId ? 'edit' : 'new'} repayment</h2>
+     <p class="sub">Still owed: <b>${money(s.owed, c)}</b></p>
+     <div class="f2">${field('principal', 'Repaid (' + c + ')', p.principal)}${field('interest', l.profit ? 'Interest or profit received (optional)' : 'Interest received (optional)', p.interest)}</div>
+     ${field('date', 'Date', p.date, 'type="date"')}
+-    ${payId ? '' : `<label class="f"><span>Paid into (optional)</span><select name="account_id"><option value="">Not into an account here (cash in hand…)</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>`}
++    ${payId ? '' : `<label class="f"><span>Paid into (${esc(c)} accounts, optional)</span><select name="account_id"><option value="">Not into an account here (cash in hand…)</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>`}
+     ${field('note', 'Note (optional)', p.note, 'autocomplete="off"')}
+     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
+     ${payId ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>' : `<div class="btns"><button class="btn light" data-f="all">All of it (${money(s.owed, c)})</button></div>`}`, box => {
+@@ -6227,14 +6232,14 @@
+    From an account: one transaction (the amount that leaves the account) in two linked parts, so a bank file later matches it */
+ function owePayForm(l, payId) {
+   const p = payId ? q('SELECT * FROM loan_payments WHERE id=?', [payId])[0] : { date: today() }, c = l.currency || home(), s = loanStats(l);
+-  const accts = q("SELECT * FROM accounts ORDER BY abc(name)").filter(acctOpen), tx = p.tx_uid ? q('SELECT * FROM transactions WHERE uid=?', [p.tx_uid])[0] : null;
++  const accts = loanRepaymentAccounts(l), tx = p.tx_uid ? q('SELECT * FROM transactions WHERE uid=?', [p.tx_uid])[0] : null;
+   const tot0 = payId ? (p.principal || 0) + (p.interest || 0) : l.payment || '';
+   openSheet(`<h2>${esc(l.person)}: ${payId ? 'edit the' : 'new'} payment</h2>
+     <p class="sub">Still to pay: <b>${money(s.owed, c)}</b>${l.rate ? ' · ' + l.rate + '% a year' : ''}</p>
+     <div class="f2">${field('total', 'Payment (' + c + ')', tot0 === '' ? null : roundCurrency(+tot0,c))}${field('date', 'Date', p.date, 'type="date"')}</div>
+     <div class="f2">${field('principal', 'Of which principal', p.principal)}${field('interest', 'Of which interest', p.interest)}</div>
+     <p class="hint" data-r="hint">${l.rate ? 'The interest is worked out from the rate and the days since the last payment; change it to match your statement and the principal follows.' : 'No rate on this loan: all of it is principal unless you enter interest.'}</p>
+-    ${payId ? (tx ? '<p class="hint">Made from an account: this changes that transaction too.</p>' : '') : `<label class="f"><span>Paid from (optional)</span><select name="account_id"><option value="">Not from an account here</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>`}
++    ${payId ? (tx ? '<p class="hint">Made from an account: this changes that transaction too.</p>' : '') : `<label class="f"><span>Paid from (${esc(c)} accounts, optional)</span><select name="account_id"><option value="">Not from an account here</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>`}
+     ${field('note', 'Note (optional)', p.note, 'autocomplete="off"')}
+     <div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>
+     ${payId ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>' : `<div class="btns"><button class="btn light" data-f="all">Pay off all of it</button></div>`}`, box => {

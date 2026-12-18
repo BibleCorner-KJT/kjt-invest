@@ -1,0 +1,363 @@
+--- app.js-3.26
++++ app.js-3.27
+@@ -1,9 +1,9 @@
+-/* KJT Finance 3.25 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
++/* KJT Finance 3.27 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+    All data stays in one SQLite file on the device. The only network calls are the
+    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
+ 'use strict';
+ 
+-const APP_VERSION = '3.26'; // financial repair candidate; do not publish until acceptance tests pass
++const APP_VERSION = '3.27'; // financial repair candidate; do not publish until acceptance tests pass
+ const SCHEMA = 11;
+ const OZT_G = 31.1034768;
+ const METALS = [
+@@ -167,7 +167,7 @@
+ }
+ function getSetting(k, d) { const r = q('SELECT value FROM settings WHERE key=?', [k]); return r.length ? r[0].value : d; }
+ function setSetting(k, v) { run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [k, String(v)]); }
+-function prepareDb() { BALC = {}; DBGEN++;
++function prepareDb() { BALC = {}; clearHist(); DBGEN++;
+   run('PRAGMA foreign_keys = ON');
+   db.exec(SCHEMA_SQL);
+   if (!getSetting('app')) { setSetting('app', 'investment-tracker'); setSetting('schema', SCHEMA); setSetting('home_currency', 'CAD'); setSetting('auto_prices', '1'); }
+@@ -405,7 +405,7 @@
+   F.close(); T.close(); return { done, kept };
+ }
+ async function afterUndo() {
+-  BALC = {}; clearCats(); loadFx();
++  BALC = {}; clearHist(); clearCats(); loadFx();
+   for (const [k, t] of [['propertyId', 'properties'], ['accountId', 'accounts'], ['assetId', 'other_assets'], ['loanId', 'loans'], ['invId', 'investments']]) if (state[k] && !q(`SELECT 1 FROM ${t} WHERE id=?`, [state[k]]).length) state[k] = null;
+   if (state.sel) state.sel = null; closeSheet(); await saveNow(true); const st = view().scrollTop; render(); view().scrollTop = st;
+ }
+@@ -1161,20 +1161,7 @@
+       const rows = r && r.status === 200 && r.body ? umicoreRows(r.body).map(([d, v]) => [m.sym, d, v, 'Umicore']) : [];
+       if (rows.length) bulk('INSERT OR IGNORE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', rows);
+       (rows.length ? done : fail).push(m.name); }
+-    const curs = new Set(['USD', 'CAD', home(), mcur()]);
+-    q('SELECT DISTINCT currency FROM metal_holdings UNION SELECT DISTINCT currency FROM properties').forEach(r => r.currency && curs.add(r.currency));
+-    curs.delete('EUR');
+-    const fr = await native('httpGet', { url: 'https://api.frankfurter.dev/v1/1999-01-04..?symbols=' + Array.from(curs).join(',') });
+-    try {
+-      const d = JSON.parse(fr.body || '');
+-      const rows = []; let lastWeek = '';
+-      for (const date of Object.keys(d.rates || {}).sort()) {   /* one rate a week is plenty for history */
+-        const wk = Math.floor(new Date(date + 'T00:00:00Z') / (7 * 864e5)); if (String(wk) === lastWeek) continue; lastWeek = String(wk);
+-        for (const [c, v] of Object.entries(d.rates[date])) if (v > 0) rows.push([c, date, v]);
+-      }
+-      if (rows.length) bulk('INSERT OR IGNORE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)', rows);
+-      if (!Object.keys(d.rates || {}).length) fail.push('exchange rates');
+-    } catch (e) { fail.push('exchange rates'); }
++    const fxr=await loadFxHistory(); if(fxr.got.length)done.push('exchange rates'); for(const c of fxr.missing)fail.push('exchange rate '+c);
+     if (done.length) { setSetting('history_loaded', new Date().toISOString()); save('auto'); }
+     if (!quiet || fail.length) toast(done.length ? (fail.length ? 'Price history loaded, except ' + fail.join(', ') : 'Price history loaded') : 'No connection: price history not loaded');
+   } finally { loadingHist = false; clearHist(); render(); }
+@@ -1201,7 +1188,7 @@
+   return v > 0 && Number.isFinite(v) ? v : null;
+ }
+ function convOn(amount, from, to, date) {
+-  if (amount == null || from === to) return amount;
++  if (amount == null || from === to || amount === 0) return amount;
+   const a = fxOn(from, date), b = fxOn(to, date); return a && b ? amount / a * b : null;
+ }
+ function priceOn(sym, date, cur) {   /* USD price of a troy ounce on a date, in cur */
+@@ -2986,8 +2973,8 @@
+ let AUTOCOPY_BUSY = false;
+ async function autoCopy() {
+   if (AUTOCOPY_BUSY || !db || !APP_READY || DBCUR) return; AUTOCOPY_BUSY = true;
+-  try { const name = 'auto-' + today() + '.sqlite', ls = ((await native('fileList', { prefix: 'auto-' })) || {}).files || [];
+-    if (!ls.some(f => f.name === name)) { if (saveTimer) await saveNow(); const r = await native('fileWrite', { name, b64: bytesToB64(await fileBytes()) }); if (r && r.ok) ls.push({ name }); }
++  try { const name = 'auto-' + today() + '.sqlite', list = await native('fileList', {prefix:'auto-'}); if(!list || list.error || !Array.isArray(list.files))return; const ls=list.files;
++    if (!ls.some(f => f.name === name)) { if (saveTimer) await saveNow(); const r = await native('fileWrite', { name, b64: bytesToB64(await fileBytes()) }); if (!r || !r.ok) {toast('Daily safety copy not saved. Keep an independent export.');return;} ls.push({ name }); }
+     const days = ls.map(f => f.name.slice(5, 15)).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)).sort().reverse(), keep = new Set(days.slice(0, 7)), mo = {};
+     for (const d of [...days].sort()) if (!mo[d.slice(0, 7)]) mo[d.slice(0, 7)] = d;
+     Object.keys(mo).sort().reverse().slice(0, 4).forEach(m => keep.add(mo[m]));
+@@ -3175,6 +3162,7 @@
+     case 'bd-view': { state.bdView = d.v; const st = view().scrollTop; render(); view().scrollTop = st; break; }
+     case 'bd-measure': { state.bdMeasure = d.v; const st = view().scrollTop; render(); view().scrollTop = st; break; }
+     case 'why-month': monthSheet(); break;
++    case 'fx-missing': missingFxSheet(d.d1,d.d2); break;
+     case 'match-buys': matchPurchases(); break;
+     case 'find-repeat': findRepeatSheet(); break;
+     case 'p-similar': similarPayeesSheet(); break;
+@@ -3665,6 +3653,7 @@
+     if (t.link === 'split') { const sp = splitParts(t), used = sp.reduce((x, y) => x + (+y.a), 0), k = used > +t.amount + 0.0005 ? +t.amount / used : 1;
+       parts = sp.map(x => x.l.startsWith('cat:') ? { l: null, c: +x.l.slice(4), a: +x.a * k } : { l: x.l, a: +x.a * k }); if (+t.amount - used > 0.0005) parts.push({ l: null, a: +t.amount - used }); }
+     for (const pt of parts) { const top = pt.c != null ? C.top(pt.c) : top0;   /* 3.24: a part of a split may be a category of its own */
++      if(top&&(top.id===corr||top.id===XC0)&&!String(pt.l||'').startsWith('property:'))continue;
+       const raw = fx(pt.a * sh, cur, t.date, t.payee || C.label(t.category_id), t); if (raw == null) continue;
+       const E = { t, date: t.date, ym: t.date.slice(0, 7), cash: true, inflow: t.kind === 'in', amt: raw, part: parts.length > 1 ? pt.a : null };
+       const l = pt.l || '', propLine = (pid, kind) => {
+@@ -3690,9 +3679,11 @@
+         const PS = BALC.__ps || (BALC.__ps = {}), st = PS[p.id] || (PS[p.id] = propertyStats(p, { plan: true })), yr = st.rows.find(r => r.year === +fy.slice(0, 4)), f = yr && yr.months[+fy.slice(5, 7) - 1];
+         const base = { t: E.t, date: E.date, ym: E.ym, cash: false, inflow: E.inflow, prop: p.id, payout: true };
+         let left = sgn * raw;
+-        if (fp[key] === E.t.id && f && f.owned) { const cv = v => convOn(v * k, pc, H, E.date) ?? conv(v * k, pc, H);
+-          const rent = cv(f.rentActual ? f.rent : f.rent) || 0; if (Math.abs(rent) > 0.005) { ev.push(Object.assign({}, base, { cls: 'inc', group: 'Rent: ' + nm, rent: p.id, v: rent, label: 'Your share of the rent (paid by ' + who + ')' })); left -= rent; }
+-          for (const [kk, v] of Object.entries(f.byKind || {})) { if (!PITEMS[kk] || Math.abs(v) < 0.005) continue; const x = cv(v) || 0;
++        if (fp[key] === E.t.id && f && f.owned) { const cv = v => fx(v * k, pc, E.date, 'Property payout allocation · ' + nm, E.t);
++          const rent = cv(f.rent), costs = Object.entries(f.byKind || {}).filter(([kk,v]) => PITEMS[kk] && Math.abs(v) >= 0.005).map(([kk,v]) => [kk,cv(v)]);
++          if (rent == null || costs.some(([,v]) => v == null)) return; // Cash receipt is known; allocation is not.
++           if (Math.abs(rent) > 0.005) { ev.push(Object.assign({}, base, { cls: 'inc', group: 'Rent: ' + nm, rent: p.id, v: rent, label: 'Your share of the rent (paid by ' + who + ')' })); left -= rent; }
++          for (const [kk, x] of costs) {
+             if (PITEMS[kk][1] === 'income') { ev.push(Object.assign({}, base, { cls: 'inc', group: 'Other property income', v: x, label: PITEMS[kk][0] + ': your share' })); left -= x; }
+             else { ev.push(Object.assign({}, base, { cls: 'spend', group: PITEMS[kk][0] + ' (' + nm + ')', pkind: kk, v: x, label: PITEMS[kk][0] + ': your share (paid by ' + who + ')' })); left += x; } } }
+         if (Math.abs(left) > 0.005) ev.push(Object.assign({}, base, { cls: 'inc', group: 'Other property income', v: left, label: 'Difference in what ' + who + ' paid you' })); };
+@@ -3821,8 +3812,8 @@
+     t.rentMiss += x.rentMiss || 0; t.rentLike += x.rentLike || 0; t.missing = (t.missing || 0) + (x.missing || 0);
+     t.rent += x.rent; t.rentExp += x.rentExp || 0; t.other += x.other; t.interest += x.interest; t.hin += x.hin || 0; t.div += x.div || 0; t.costs += x.costs;
+     for (const [kk, v] of Object.entries(x.byKind)) t.byKind[kk] = (t.byKind[kk] || 0) + v;
+-    t.months.push({ key, inc: ieInc(x), out: x.costs, current: key === ym }); }
+-  t.income = ieInc(t); t.net = t.income == null ? null : t.income - t.costs;
++    t.months.push({ key, inc: ieInc(x), out: x.missing ? null : x.costs, current: key === ym }); }
++  t.income = ieInc(t); t.knownCosts = t.costs; if (t.missing) t.costs = null; t.net = t.income == null || t.costs == null ? null : t.income - t.costs;
+   return t;
+ }
+ /* 3.5: the income lines, the same on every page: each category of money in, then the rent of each property (received; or as set
+@@ -3860,7 +3851,7 @@
+     <div class="ie3"><div class="stat"><div class="k">Income</div><div class="v up">${whole(t.income, H)}</div></div>
+       <div class="stat"><div class="k">Expenses</div><div class="v down">${whole(t.costs, H)}</div></div>
+       <div class="stat"><div class="k">Net</div><div class="v ${signCls(t.net)}">${whole(t.net, H)}</div></div></div>
+-    <p class="sub" style="margin:8px 0">${t.income == null ? '<span class="down">⚠ Some amounts have no exchange rate yet: totals not known.</span> ' : ''}${whole(t.income == null ? null : t.income / n, H)} in and ${whole(t.costs / n, H)} out a month on average${t.income ? ` · you keep <b class="${signCls(t.net)}">${Math.round(t.net / t.income * 100)}%</b> of your income` : ''}.</p>
++    <p class="sub" style="margin:8px 0">${t.income == null ? '<span class="down">⚠ Some amounts have no exchange rate yet: totals not known.</span> ' : ''}${whole(t.income == null ? null : t.income / n, H)} in and ${whole(t.costs == null ? null : t.costs / n, H)} out a month on average${t.income ? ` · you keep <b class="${signCls(t.net)}">${Math.round(t.net / t.income * 100)}%</b> of your income` : ''}.</p>
+     ${bars}
+     <h3 class="ieh">Income</h3><div class="alloc">${rows(inc, t.income)}</div>${incomeRows(t).miss.length ? `<p class="sub" style="margin:4px 0 0">⚠ Rent not received (not counted as income): ${incomeRows(t).miss.map(([nm, v]) => esc(nm) + ' ' + whole(v, H)).join(', ')}. If it did arrive, link the deposit to the property.</p>` : ''}
+     <h3 class="ieh">Expenses</h3><div class="alloc">${rows(exp, t.costs)}</div>
+@@ -5272,14 +5263,14 @@
+     const n = Math.min(120, Math.max(2, (+cm.slice(0, 4) - +first.slice(0, 4)) * 12 + (+cm.slice(5, 7) - +first.slice(5, 7)) + 1)), L = lastMonths(Math.min(n, o.all ? 120 : 36));
+     const rows = L.map(ym => { const d = ym === cm ? now : ymEnd(ym), w = worthAt(d, items); w.c += w.t || 0; const tot = w.missing ? null : w.c + w.m + w.p + w.l + w.o + w.i; return { ym, w, tot }; });   /* accounts include money in transit */
+     const tnow = totals(), last = rows[rows.length - 1];   /* today: the same parts as the totals everywhere, adding up to the net worth */
+-    last.w = { c: tnow.cash + (tnow.transit || 0), p: tnow.re, m: tnow.metals, i: tnow.inv, l: tnow.loans, o: tnow.other }; last.tot = tnow.missing ? null : tnow.total;
++    last.w = { c: tnow.cash == null ? null : tnow.cash + (tnow.transit || 0), p: tnow.re, m: tnow.metals, i: tnow.inv, l: tnow.loans == null || tnow.borrowed == null ? null : tnow.loans-tnow.borrowed, o: tnow.other }; last.tot = tnow.total;
+     const ch = (a, b) => a == null || b == null ? null : b - a, y12 = rows.length > 12 ? rows[rows.length - 13] : rows[0];
+     R.title = 'Net worth over time'; R.sub = `${ymName(L[0], 1)} – today · ${H}, your share`;
+-    R.html = `<div class="ie3"><div class="stat"><div class="k">Today</div><div class="v">${M(tnow.total)}</div></div><div class="stat"><div class="k">In 12 months</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total), H)}</div></div><div class="stat"><div class="k">A month, on average</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total) / Math.max(1, Math.min(12, rows.length - 1)), H)}</div></div></div>
++    R.html = `<div class="ie3"><div class="stat"><div class="k">Today</div><div class="v">${M(tnow.total)}</div></div><div class="stat"><div class="k">In 12 months</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total), H)}</div></div><div class="stat"><div class="k">A month, on average</div><div class="v ${signCls(ch(y12.tot, tnow.total))}">${sgnW(ch(y12.tot, tnow.total) == null ? null : ch(y12.tot, tnow.total) / Math.max(1, Math.min(12, rows.length - 1)), H)}</div></div></div>
+       ${rBars(rows.map(r => ({ l: ymName(r.ym), v: r.tot })), { label: 'Net worth', fmt: v => M(v) })}
+-      <div class="alloc">${rRow('Cash and accounts (less cards and lines of credit)', M(tnow.cash))}${rRow('Property', M(tnow.re))}${rRow('Precious metals', M(tnow.metals))}${rRow('Investments', M(tnow.inv))}${rRow('Owed to you (loans you made)', M(tnow.loans))}${rRow('Other assets', M(tnow.other))}${tnow.transit ? rRow('In transit between your accounts', M(tnow.transit)) : ''}${rRow('<b>Net worth</b>', M(tnow.total))}</div>
++      <div class="alloc">${rRow('Cash and accounts (less cards and lines of credit)', M(tnow.cash))}${rRow('Property', M(tnow.re))}${rRow('Precious metals', M(tnow.metals))}${rRow('Investments', M(tnow.inv))}${rRow('Owed to you (loans you made)', M(tnow.loans))}${rRow('Loans you owe', M(tnow.borrowed==null?null:-tnow.borrowed))}${rRow('Other assets', M(tnow.other))}${tnow.transit ? rRow('In transit between your accounts', M(tnow.transit)) : ''}${rRow('<b>Net worth</b>', M(tnow.total))}</div>
+       ${tnow.missing ? '<p class="sub">⚠ Some values have no price or exchange rate yet: press ↻ when online.</p>' : ''}<p class="sub">Past months use the prices and exchange rates of each month's end where known; values entered for a later day are not counted before it.</p>`;
+-    R.tables.push({ h: 'Month by month', cols: ['Month', 'Accounts (incl. in transit)', 'Property', 'Metals', 'Investments', 'Owed to you', 'Other', 'Net worth', 'Change'], num: [1, 2, 3, 4, 5, 6, 7, 8],
++    R.tables.push({ h: 'Month by month', cols: ['Month', 'Accounts (incl. in transit)', 'Property', 'Metals', 'Investments', 'Loans (net of loans owed)', 'Other', 'Net worth', 'Change'], num: [1, 2, 3, 4, 5, 6, 7, 8],
+       rows: rows.slice().reverse().map((r, i, A) => [ymName(r.ym, 1), T(r.w.c), T(r.w.p), T(r.w.m), T(r.w.i), T(r.w.l), T(r.w.o), T(r.tot), T(A[i + 1] && r.tot != null && A[i + 1].tot != null ? r.tot - A[i + 1].tot : null)]) });
+   }
+ 
+@@ -5517,11 +5508,11 @@
+        value; a holding sold or cashed out keeps what it earned; a holding with no price is "not known", never 0 */
+     for (const iv of q('SELECT * FROM investments')) { const s = invStats(iv), c = s.c || iv.currency || H, fixed = iv.kind === 'gic' || iv.kind === 'bond';
+       if (s.qty <= 0 && !s.realized && !s.div && !(fixed && iv.closed)) continue;
+-      const flows = [], cv = (v, d) => convOn(v, c, H, d) ?? conv(v, c, H);
+-      if (fixed) { if (iv.start_date && iv.start_date <= now) flows.push([iv.start_date, -cv(iv.principal || 0, iv.start_date)]); for (const [day, amt] of Object.entries(fixedIncome(iv, '0000-01-01', now, true))) flows.push([day, cv(amt, day)]);
++      const flows = [], cv = (v, d) => convOn(v, c, H, d), neg = v => v == null ? null : -v;
++      if (fixed) { if (iv.start_date && iv.start_date <= now) flows.push([iv.start_date, neg(cv(iv.principal || 0, iv.start_date))]); for (const [day, amt] of Object.entries(fixedIncome(iv, '0000-01-01', now, true))) flows.push([day, cv(amt, day)]);
+         if (iv.closed && iv.price_date) flows.push([iv.price_date, cv(iv.principal || 0, iv.price_date)]); }
+       else for (const t of q('SELECT * FROM inv_trades WHERE inv_id=? AND date<=? ORDER BY date, id', [iv.id, now])) {
+-        if (t.kind === 'buy') flows.push([t.date, -cv(t.qty * t.price + (t.fees || 0), t.date)]); else if (t.kind === 'sell') flows.push([t.date, cv(t.qty * t.price - (t.fees || 0), t.date)]); else if (t.kind === 'div') flows.push([t.date, cv(t.amount, t.date)]); }
++        if (t.kind === 'buy') flows.push([t.date, neg(cv(t.qty * t.price + (t.fees || 0), t.date))]); else if (t.kind === 'sell') flows.push([t.date, cv(t.qty * t.price - (t.fees || 0), t.date)]); else if (t.kind === 'div') flows.push([t.date, cv(t.amount, t.date)]); }
+       const open = s.qty > 0, valH = open ? s.valueH : 0, first = flows.length ? flows[0][0] : (iv.start_date || null);
+       const costH = open ? conv(s.cost || 0, c, H) : 0, divH = conv(s.div || 0, c, H) || 0, realH = conv(s.realized || 0, c, H) || 0;
+       const tot = valH == null ? null : fixed ? (open ? valH - (costH || 0) : 0) + divH : valH + divH + realH - (costH || 0);
+@@ -5653,13 +5644,13 @@
+   /* smart notes */
+   const notes = [];
+   const sorted = Object.entries(cur.out).sort((x, y) => y[1] - x[1]);
+-  if (sorted.length) notes.push(`Most of your spending went to <b>${esc(sorted[0][0])}</b>: ${whole(sorted[0][1], H)} (${Math.round(sorted[0][1] / (cur.total || 1) * 100)}%).`);
++  if (sorted.length && cur.total!=null) notes.push(`Most of your spending went to <b>${esc(sorted[0][0])}</b>: ${whole(sorted[0][1], H)} (${Math.round(sorted[0][1] / (cur.total || 1) * 100)}%).`);
+   if (prev.total > 0 && cur.total > 0) { const ch = cur.total / prev.total - 1; notes.push(`You spent <b class="${ch > 0 ? 'down' : 'up'}">${Math.abs(Math.round(ch * 100))}% ${ch > 0 ? 'more' : 'less'}</b> than in the period before (${whole(prev.total, H)}).`); }
+   let bigChange = null;
+   for (const [k, v] of Object.entries(cur.out)) { const pv = prev.out[k] || 0, d = v - pv; if (Math.abs(d) > 20 && (!bigChange || Math.abs(d) > Math.abs(bigChange[1]))) bigChange = [k, d, pv]; }
+   if (bigChange && prev.total > 0) notes.push(`Biggest change: <b>${esc(bigChange[0])}</b> ${bigChange[1] > 0 ? 'up' : 'down'} ${whole(Math.abs(bigChange[1]), H)}.`);
+   if (cur.totalIn > 0) notes.push(`You kept <b class="${signCls(knownDiff(cur.totalIn,cur.total))}">${Math.round((knownDiff(cur.totalIn,cur.total)) / cur.totalIn * 100)}%</b> of your income (household only).`);
+-  if (cur.count) notes.push(`On average ${whole(cur.total / len, H)} a day, ${whole(cur.total / months, H)} a month.`);
++  if (cur.count && cur.total!=null) notes.push(`On average ${whole(cur.total / len, H)} a day, ${whole(cur.total / months, H)} a month.`);
+   const unsorted = q("SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND date>=? AND date<=?", [a, b])[0].n;
+   if (unsorted) notes.push(`<b>${unsorted}</b> transaction${unsorted > 1 ? 's have' : ' has'} no category yet: tap one under Transactions to choose; the others from the same payee follow, and future imports remember it.`);
+   if (cur.big.length) { const [v, t] = cur.big[0]; notes.push(`Largest expense: ${whole(v, H)}${t.payee ? ' to ' + esc(t.payee) : ''} on ${fmtDate(t.date)}.`); }
+@@ -5678,15 +5669,15 @@
+   h += breakdownHtml(a, b);
+   if (sorted.length) h += `<h2 class="sect" data-ftot="${esc(whole(cur.total, H))}">Where the money goes</h2><div class="card"><div class="catbars">${sorted.map(([k, v]) => { const pv = prev.out[k] || 0, ch = pv ? v / pv - 1 : null;
+     const cid = (cats().rows.find(c => !c.parent_id && c.name === k) || {}).id;
+-    return `<div class="cb tap"${D('out:' + k, k)}${cid ? ` style="--c1:${catColor(cid)}"` : ''}><div class="cbt"><span>${cid ? catIco(cid) : ''}${esc(k)}</span><span><b>${whole(v, H)}</b> <small class="sub">${Math.round(v / (cur.total || 1) * 100)}%${ch != null ? ` · <span class="${ch > 0 ? 'down' : 'up'}">${ch > 0 ? '+' : ''}${Math.round(ch * 100)}%</span>` : ''}</small></span></div><div class="cbb"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>
++    return `<div class="cb tap"${D('out:' + k, k)}${cid ? ` style="--c1:${catColor(cid)}"` : ''}><div class="cbt"><span>${cid ? catIco(cid) : ''}${esc(k)}</span><span><b>${whole(v, H)}</b> <small class="sub">${cur.total==null?'partial':Math.round(v / (cur.total || 1) * 100)+'%'}${ch != null && cur.total!=null && prev.total!=null ? ` · <span class="${ch > 0 ? 'down' : 'up'}">${ch > 0 ? '+' : ''}${Math.round(ch * 100)}%</span>` : ''}</small></span></div><div class="cbb"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>
+     <p class="sub" style="margin:8px 0 0">The % after each one compares with the period before.</p></div>`;
+   const inc = Object.entries(cur.inc).sort((x, y) => y[1] - x[1]);
+-  if (inc.length) h += `<h2 class="sect" data-ftot="${esc(whole(inc.reduce((t, x) => t + x[1], 0), H))}">Where the money comes from</h2><div class="card"><div class="alloc">${inc.map(([k, v]) => `<div class="arow ie tap"${D('in:' + k, k)}><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap">${Math.round(v / (cur.totalIn || 1) * 100)}%</span></div>`).join('')}</div></div>`;
++  if (inc.length) h += `<h2 class="sect" data-ftot="${esc(whole(inc.reduce((t, x) => t + x[1], 0), H))}">Where the money comes from</h2><div class="card"><div class="alloc">${inc.map(([k, v]) => `<div class="arow ie tap"${D('in:' + k, k)}><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap">${cur.totalIn==null?'partial':Math.round(v / (cur.totalIn || 1) * 100)+'%'}</span></div>`).join('')}</div></div>`;
+   /* 3.6: what is expected (not happened yet) and rent that never arrived: shown apart, never in the figures above */
+   if (cur.expected.length) { const L = cur.expected.slice().sort((x, y) => x.date < y.date ? -1 : 1);
+     h += `<h2 class="sect" data-ftot="${esc('+' + whole(cur.expIn, H) + ' / −' + whole(cur.expOut, H))}">Expected <span class="sub">not happened yet: not counted above</span></h2><div class="card"><div class="alloc">${L.slice(0, 40).map(e => `<div class="arow ie"><span class="al">${esc(e.label)}<span class="sub"><br>${fmtDate(e.date)}</span></span><span class="av ${e.inflow ? 'up' : 'down'}">${e.inflow ? '+' : '−'}${whole(e.v, H)}</span><span class="ap"></span></div>`).join('')}</div>${L.length > 40 ? `<p class="sub">And ${L.length - 40} more.</p>` : ''}</div>`; }
+   if (cur.notReceived.length) h += `<div class="card"><p class="sub" style="margin:0">⚠ Rent not received (set on the property, no money arrived; not income): ${cur.notReceived.slice(0, 12).map(e => esc(e.label.replace(/^Rent: /, '')) + ' ' + e.ym + ' ' + whole(e.v, H)).join(' · ')}${cur.notReceived.length > 12 ? ' …' : ''}. If it did arrive, link the deposit to the property.</p></div>`;
+-  if (cur.missing.length) h += `<div class="card warnbox"><p style="margin:0"><b>⚠ Totals not known:</b> ${cur.missing.length} amount${cur.missing.length > 1 ? 's have' : ' has'} no exchange rate for ${cur.missing.length > 1 ? 'their days' : 'its day'} (${cur.missing.slice(0, 4).map(x => esc(moneyTxt(x.amt, x.c) + ' ' + x.c + ' on ' + x.day)).join(', ')}${cur.missing.length > 4 ? '…' : ''}). Press ↻ when online to load exchange rates.${cur.known ? ` Without them: income ${whole(cur.known.totalIn, H)}, spending ${whole(cur.known.total, H)}.` : ''}</p></div>`;
++  if (cur.missing.length) h += `<div class="card warnbox"><p style="margin:0"><b>⚠ Totals not known:</b> ${cur.missing.length} amount${cur.missing.length > 1 ? 's have' : ' has'} no exchange rate for ${cur.missing.length > 1 ? 'their days' : 'its day'} (${cur.missing.slice(0, 4).map(x => esc(moneyTxt(x.amt, x.c) + ' ' + x.c + ' on ' + x.day)).join(', ')}${cur.missing.length > 4 ? '…' : ''}). Press ↻ when online to load exchange rates.${cur.known ? ` Known partial amounts: income ${whole(cur.known.totalIn, H)}, spending ${whole(cur.known.total, H)}.` : ''}</p><button class="btn light" data-act="fx-missing" data-d1="${a}" data-d2="${b}">See affected entries / enter rates</button></div>`;
+   const pay = Object.entries(cur.payees).sort((x, y) => y[1] - x[1]).slice(0, 6);
+   if (pay.length) h += `<h2 class="sect">Paid to most</h2><div class="card"><div class="alloc">${pay.map(([k, v]) => `<div class="arow ie tap"${D('PAY:' + k, k)}><span class="al">${esc(k)}</span><span class="av">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div></div>`;
+   h += reportsGrid();
+@@ -5939,7 +5930,7 @@
+       <table><thead><tr><th>Expenses</th><th class="n"></th><th class="n">%</th></tr></thead><tbody>` +
+       exp.map(([l, v]) => `<tr><td>${esc(l)}</td>${td(m(v))}${td(Math.round(v / (r.costs || 1) * 100) + '%')}</tr>`).join('') + `<tr class="tot"><td>Total</td>${td(m(r.costs))}<td></td></tr></tbody></table></div>
+       <table><tbody><tr class="tot"><td>Net (income less expenses)</td>${td(m(r.net), sgn(r.net))}</tr>
+-      <tr><td>A month on average</td>${td(m(r.income / (r.months.length || 1)) + ' in · ' + m(r.costs / (r.months.length || 1)) + ' out')}</tr>
++      <tr><td>A month on average</td>${td(m(r.income == null ? null : r.income / (r.months.length || 1)) + ' in · ' + m(r.costs == null ? null : r.costs / (r.months.length || 1)) + ' out')}</tr>
+       ${r.income ? `<tr><td>Share of income kept</td>${td(Math.round(r.net / r.income * 100) + '%', sgn(r.net))}</tr>` : ''}</tbody></table>`;
+     /* month by month */
+     h += `<table class="pmonths"><thead><tr><th>Month</th>${r.months.map(x => `<th class="n">${MONTHS[+x.key.slice(5, 7) - 1]}</th>`).join('')}</tr></thead><tbody>
+@@ -7468,10 +7459,12 @@
+ }
+ /* 2.0: corrections one at a time, earliest first, working it out again after each: a missing payment seen by
+    several bank comparisons is corrected once, not once per comparison. */
+-function fixPeriods(a) { const c = a.currency || home(); let n = 0;
+-  for (let k = 0; k < 2000; k++) { BALC = {}; const p = reconPeriods(a).find(x => !x.unknown && Math.abs(x.diff || 0) >= 0.5 / minorOf(c)); if (!p || roundCur(Math.abs(p.diff), c) === 0) break;   /* 2.4: never a loop of zero corrections */
+-    addCorrection(a.id, p.check.date, p.diff, `Reconcile: the ${a.type === 'cash' ? 'count' : 'bank'} showed ${money(Math.abs(p.bank), c)} on ${fmtDate(p.check.date)}`, (p.check.created || 0) - 1); n++; }
+-  BALC = {}; return n; }
++function fixPeriods(a) { const c = a.currency || home();
++  return financeAtomic('bulk_reconcile',()=>{let n=0;const ps=reconPeriods(a).filter(p=>p.check.date<=today()&&pOff(p));
++    if(ps.some(p=>p.noStart||p.unknown||!p.compare)|| (ps.length&&a.sealed))throw Error('Resolve unknown amounts, opening balances, non-comparison anchors and sealed accounts before bulk reconciliation.');
++    for(const p of ps){BALC={};const live=reconPeriods(a).find(x=>x.check.id===p.check.id);if(live&&roundCur(live.gap,c)!==0){bankApply(p.check.id,[]);n++;}}
++    BALC={};if(reconPeriods(a).some(p=>p.check.date<=today()&&p.compare&&pOff(p)))throw Error('Some comparisons still disagree. No bulk corrections saved.');return n;});
++}
+ /* what today's balances would become, worked out and then taken back */
+ function dryRun(fn, ids) { const before = ids.map(i => (acctBalance(i) || {}).balance ?? null); db.exec('SAVEPOINT dry'); let after, r;
+   try { r = fn(); BALC = {}; after = ids.map(i => (acctBalance(i) || {}).balance ?? null); } finally { db.exec('ROLLBACK TO dry'); db.exec('RELEASE dry'); BALC = {}; clearCats(); }
+@@ -7483,6 +7476,7 @@
+ function openingPlan(aid, target, day) {
+   const a = q('SELECT * FROM accounts WHERE id=?', [aid])[0]; if (!a) return { err: 'No such account.' };
+   const c = a.currency || home(), sc = minorOf(c), cr = a.type === 'credit';
++  if(a.sealed||!Number.isFinite(target)||!day||toIso(day,false)!==day||day>today()||Math.abs(target-roundCurrency(target,c))>1e-9)return {err:'Opening balance requires an unsealed account, valid past or current date, and correct currency precision.'};
+   const T = q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=?', [aid, aid]).filter(t => !t.nobal);
+   const days = T.map(t => txDay(t, aid)).sort(), first = days[0] || day, openDay = days.length ? dstr(dnum(first) - 1) : day;
+   if (day < openDay) return { err: `Your first transaction is on ${fmtDate(first)}: choose a date on or after it.` };
+@@ -7558,8 +7552,8 @@
+   });
+ }
+ async function correctEveryAccount() {
+-  const todo = q('SELECT * FROM accounts').filter(a => reconPeriods(a).some(pOff)); if (!todo.length) return toast('Every account already agrees with the bank ✓');
+-  const ids = todo.map(a => a.id), D = dryRun(() => todo.reduce((n, a) => n + fixPeriods(a), 0), ids), ch = balChanges(ids, D);
++  const todo = q('SELECT * FROM accounts').filter(a => reconPeriods(a).some(p=>p.check.date<=today()&&pOff(p))); if (!todo.length) return toast('Every account already agrees with the bank ✓');
++  const ids = todo.map(a => a.id); let D;try{D=dryRun(() => todo.reduce((n, a) => n + fixPeriods(a), 0), ids);}catch(e){return bad(e.message);}const ch=balChanges(ids,D);
+   if (!await ask(`Add ${D.r} correction${D.r > 1 ? 's' : ''} in ${todo.length} account${todo.length > 1 ? 's' : ''}, under "Balance corrections", so every balance agrees with the bank? ${ch.length ? 'Today\'s balance changes: ' + ch.join('; ') + '.' : 'Today\'s balances stay as they are.'} You can delete any of them later.`, 'Correct all')) return;
+   db.exec('BEGIN'); let n = 0; try { for (const a of todo) n += fixPeriods(a); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); return bad('Could not add: ' + e.message); }
+   save(); toast(n + ' correction' + (n > 1 ? 's' : '') + ' added'); render();
+@@ -7688,7 +7682,7 @@
+ async function correctAll(id) {
+   const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
+   if (!reconPeriods(a).some(pOff)) return;
+-  const D = dryRun(() => fixPeriods(a), [id]), ch = balChanges([id], D);
++  let D;try{D=dryRun(() => fixPeriods(a), [id]);}catch(e){return bad(e.message);}const ch=balChanges([id],D);
+   if (!await ask(`Add ${D.r} correction${D.r > 1 ? 's' : ''}, under "Balance corrections", so every month matches the bank? ${ch.length ? 'Today\'s balance changes: ' + ch.join('; ') + '.' : 'Today\'s balance stays as it is.'} You can delete any of them later.`, 'Correct all')) return;
+   db.exec('BEGIN'); let n = 0; try { n = fixPeriods(a); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); return bad('Could not add: ' + e.message); }
+   save(); toast(n + ' correction' + (n > 1 ? 's' : '') + ' added'); render();
+@@ -8137,7 +8131,7 @@
+     }
+     db.exec('COMMIT');
+   } catch (e) { db.exec('ROLLBACK'); run('DELETE FROM sync_busy'); throw e; }
+-  run('DELETE FROM sync_busy'); clearCats();
++  run('DELETE FROM sync_busy'); clearHist(); clearCats(); loadFx();
+   return st;
+ }
+ /* opens a copy of the data (maybe encrypted) as a database, ready to merge */
+@@ -9594,6 +9588,42 @@
+ /* 3.13: what "This month" is made of. Everything from the one calculation behind Income and Expenses (actual money only, your share
+    of shared accounts, each day's exchange rate), so the money in and out of your accounts and the income and expenses add up to the
+    cent, line by line; each line opens to the entries behind it. Expected entries are listed apart, one by one. */
++function missingFxHtml(missing) {
++  if (!missing.length) return '';
++  return `<div class="note-box"><b>⚠ Totals unknown: missing historical exchange rates</b><p class="sub">Known entries are shown below as partial figures only. Enter verified units per EUR for the date, or refresh historical rates online. No current-rate substitution.</p><button class="btn light" data-f="history-refresh">Load historical exchange rates online</button>${missing.map(x => `<div class="row"><span>${esc(x.day + ' · ' + (x.what || 'Amount') + ' · ' + moneyTxt(x.amt, x.c) + ' ' + x.c)}${x.t && x.t.id ? ' · transaction #' + esc(String(x.t.id)) : ''}</span></div><div class="btns">${[...new Set([x.c,home()])].filter(c => c !== 'EUR' && fxOn(c,x.day)==null).map(c => `<button class="btn light small" data-f="history-fx" data-c="${esc(c)}" data-d="${esc(x.day)}">Enter ${esc(c)}/EUR rate</button>`).join('')}</div>`).join('')}</div>`;
++}
++function missingFxSheet(a,b) {
++  const missing=moneyEvents(a,b).missing;
++  openSheet(`<h2>Missing historical exchange rates</h2>${missingFxHtml(missing)||'<p>All rates needed for these entries are available.</p>'}<div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`,box=>{box.onclick=e=>{const f=e.target.dataset.f;if(f==='cancel')closeSheet();if(f==='history-fx')historicalFxForm(e.target.dataset.c,e.target.dataset.d,()=>missingFxSheet(a,b));if(f==='history-refresh')refreshHistoricalFx(()=>missingFxSheet(a,b));};});
++}
++function setHistoricalFx(cur, day, rate) {
++  if (!/^[A-Z]{3}$/.test(cur) || cur==='EUR' || !day || toIso(day,false)!==day || day>today() || !Number.isFinite(rate) || !(rate>0)) throw Error('Enter a valid currency, date and positive rate.');
++  financeAtomic('historical_rate',()=>{run('INSERT OR REPLACE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)',[cur,day,rate]); if(day===today())run('INSERT OR REPLACE INTO fx(currency,per_eur,updated,source) VALUES(?,?,?,?)',[cur,rate,new Date().toISOString(),'entered by you']);}); clearHist(); loadFx(); BALC={};
++}
++function historicalFxForm(cur, day, back) {
++  openSheet(`<h2>Historical exchange rate</h2><p class="sub">${esc(day)} · enter a verified rate for that day (not today’s rate).</p>${field('rate','1 EUR = how many '+cur+'?',null)}<div class="btns"><button class="btn" data-f="save">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {box.onclick=e=>{const f=e.target.dataset.f; if(f==='cancel'){closeSheet();return back();} if(f!=='save')return; try{setHistoricalFx(cur,day,num(formData(box).rate));}catch(err){return bad(err.message);} save();closeSheet();render();back();};});
++}
++function historyCurrencies() {
++  const curs=new Set(['USD','CAD',home(),mcur()]);
++  q('SELECT currency FROM accounts UNION SELECT currency FROM metal_holdings UNION SELECT currency FROM properties UNION SELECT currency FROM loans UNION SELECT currency FROM investments UNION SELECT currency FROM other_assets').forEach(r=>{if(r.currency && /^[A-Z]{3}$/.test(r.currency))curs.add(r.currency);});
++  curs.delete('EUR');return [...curs];
++}
++// Download historical currency data independently of metal prices. Existing (including manually entered) observations are preserved.
++async function loadFxHistory() {
++  const curs=historyCurrencies(),target=db;
++  const fetchRates=async cs=>{
++    try{const fr=await native('httpGet',{url:'https://api.frankfurter.dev/v1/1999-01-04..?symbols='+cs.join(',')});
++      if(!fr||fr.status!==200||db!==target)return new Set();
++      const d=JSON.parse(fr.body||'');const rows=[],got=new Set();
++      for(const day of Object.keys(d.rates||{}))if(toIso(day,false)===day&&day<=today())for(const [c,v] of Object.entries(d.rates[day]||{}))if(cs.includes(c)&&Number.isFinite(v)&&v>0){rows.push([c,day,v]);got.add(c);}
++      if(rows.length)bulk('INSERT OR IGNORE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)',rows);return got;
++    }catch(e){return new Set();}
++  };
++  const got=await fetchRates(curs);for(const c of curs)if(db===target&&!got.has(c)){const one=await fetchRates([c]);if(one.has(c))got.add(c);}
++  clearHist();BALC={};if(got.size&&db===target)save('auto');return {got:[...got],missing:curs.filter(c=>!got.has(c))};
++}
++let historyFxBusy=false;
++async function refreshHistoricalFx(back){if(historyFxBusy)return;historyFxBusy=true;try{toast('Loading historical exchange rates…');const r=await loadFxHistory();toast(r.missing.length?'Historical rates unavailable for: '+r.missing.join(', '):'Historical exchange rates loaded');closeSheet();render();back();}finally{historyFxBusy=false;}}
+ function monthParts(ym) {
+   const H = home(), b = ym === today().slice(0, 7) ? today() : ymEnd(ym), { ev, missing } = moneyEvents(ym + '-01', b), E = ev.filter(e => e.ym === ym);
+   const cashOf = e => e.cls === 'inc' ? e.v : e.cls === 'spend' ? -e.v : (e.inflow ? e.v : -e.v);
+@@ -9608,7 +9638,8 @@
+     else { if (e.cls === 'inc') add('incNoCash', e.group, e, e.v); else if (e.cls === 'spend') add('expNoCash', e.group, e, e.v); }
+     if (e.cls === 'inc') add('inc', e.rent ? 'Rent: ' + (q('SELECT name FROM properties WHERE id=?', [e.rent])[0] || {}).name : e.inv ? 'Dividends & interest (investments)' : e.group, e, e.v);
+     if (e.cls === 'spend') add('exp', e.group, e, e.v); }
+-  return { H, E, G, cin, cout, inc, exp, missing: missing.filter(x => x.ym === ym) };
++  const miss = missing.filter(x => x.ym === ym), known = {cin,cout,inc,exp};
++  return { H, E, G, cin: miss.length ? null : cin, cout: miss.length ? null : cout, inc: miss.length ? null : inc, exp: miss.length ? null : exp, known, missing: miss };
+ }
+ function monthSheet(ym0) {
+   const ym = ym0 || today().slice(0, 7), M = monthParts(ym), { H, G } = M, A = Object.fromEntries(q('SELECT id, name FROM accounts').map(a => [a.id, a.name]));
+@@ -9620,19 +9651,19 @@
+   const row = (l, v, cls, sub) => `<div class="arow ie"><span class="al">${l}${sub ? `<span class="sub"><br>${sub}</span>` : ''}</span><span class="av ${cls || ''}">${v == null ? '?' : whole(v, H)}</span><span class="ap"></span></div>`;
+   const NOTE = { 'Other property income': 'money in linked to a property that is not its rent (or a difference in a payment from the other owner): open it to see each one' };
+   const incL = sec('inc'), expL = sec('exp'), inNot = sec('inNot'), outNot = sec('outNot'), inRef = sec('inRefund'), outPb = sec('outPayback'), incNC = sec('incNoCash'), expNC = sec('expNoCash');
+-  const incCalc = M.cin - sum('inNot') - sum('inRefund') + sum('incNoCash') - sum('outPayback'), expCalc = M.cout - sum('outNot') - sum('outPayback') + sum('expNoCash') - sum('inRefund');
++  const incCalc = M.missing.length ? null : M.cin - sum('inNot') - sum('inRefund') + sum('incNoCash') - sum('outPayback'), expCalc = M.missing.length ? null : M.cout - sum('outNot') - sum('outPayback') + sum('expNoCash') - sum('inRefund');
+   const X0 = expectedEvents(ym + '-01', ymEnd(ym), M.E), X = X0.out.filter(e => e.ym === ym), XL = (X0.out.paidLoose || []).filter(z => z.e.ym === ym);
+   const RLm = Object.entries(rentLikeTx()).filter(([id]) => { const d = (q('SELECT date FROM transactions WHERE id=?', [+id])[0] || {}).date; return d >= ym + '-01' && d <= ym + '-31'; });
+   openSheet(`<h2>${new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}: what makes up the numbers</h2>
+     <p class="sub">Tap a line to see the entries behind it. Only money that really moved is counted (your share of shared accounts); entries that are expected or pending are listed apart at the end.</p>
+-    ${M.missing.length ? `<p class="warn-t">⚠ ${M.missing.length} amount${M.missing.length > 1 ? 's have' : ' has'} no exchange rate for ${M.missing.length > 1 ? 'their' : 'its'} day: not counted until the rate is known.</p>` : ''}
++    ${missingFxHtml(M.missing)}
+     <h3 class="ieh">Income</h3><div class="alloc">
+       ${incL.map(g => line(g, '', 'up', NOTE[g.grp] || (g.ev.some(([e]) => e.payout) ? 'your share, as paid to you by the other owner' : ''))).join('') || '<p class="sub">No income this month yet.</p>'}
+       ${row('<b>Income</b>', M.inc, 'up')}</div>
+     <h3 class="ieh">Expenses</h3><div class="alloc">
+       ${expL.map(g => line(g, '', 'down', '')).join('') || '<p class="sub">No expenses this month yet.</p>'}
+       ${row('<b>Expenses</b>', M.exp, 'down')}</div>
+-    ${row('<b>Difference</b>', M.inc - M.exp, signCls(M.inc - M.exp))}
++    ${row('<b>Difference</b>', M.missing.length ? null : M.inc - M.exp, signCls(M.missing.length ? null : M.inc - M.exp))}
+     <h3 class="ieh">How it adds up with the money in your accounts</h3><div class="alloc">
+       ${row('Money in (into your accounts)', M.cin, 'up', 'money in and refunds; not transfers between your own accounts')}
+       ${inNot.map(g => line(g, '−', '', 'your own money coming back or your share from others: not income')).join('')}
+@@ -9646,25 +9677,25 @@
+       ${expNC.map(g => line(g, '+', '', 'spending not paid from your accounts (taken from a payment to you)')).join('')}
+       ${inRef.map(g => line(g, '−', '', 'a refund you got back (in the money in above)')).join('')}
+       ${row('= Expenses', expCalc, 'down')}
+-      ${Math.abs(incCalc - M.inc) > 0.01 || Math.abs(expCalc - M.exp) > 0.01 ? `<p class="warn-t">⚠ These do not add up (${whole(incCalc - M.inc, H)} / ${whole(expCalc - M.exp, H)}): please send me a backup.</p>` : '<p class="sub up">✓ Adds up to the cent.</p>'}</div>
++      ${M.missing.length ? '<p class="warn-t">Totals incomplete: cannot verify that all amounts add up.</p>' : Math.abs(incCalc - M.inc) > 0.01 || Math.abs(expCalc - M.exp) > 0.01 ? `<p class="warn-t">⚠ These do not add up (${whole(incCalc - M.inc, H)} / ${whole(expCalc - M.exp, H)}): please send me a backup.</p>` : '<p class="sub up">✓ Adds up to the cent.</p>'}</div>
+     ${XL.length ? `<h3 class="ieh">Property costs paid, not linked to the property</h3><div class="alloc">${XL.map(z => row(`<span class="txday">${fmtDate(z.e.date)}</span> ${esc(z.e.t ? z.e.t.payee || '' : '')} = ${esc(z.label)}`, -z.e.v, 'down', 'counted once, in your expenses; not expected again. Link it to the property (edit it: "Linked to") so the property page counts it too')).join('')}</div>` : ''}
+     ${X.length ? `<h3 class="ieh">Expected, not counted above</h3><div class="alloc">${X.sort((p, q2) => p.date < q2.date ? -1 : 1).map(e => row(`<span class="txday">${fmtDate(e.date)}</span> ${esc(e.label)}`, e.inflow ? e.v : -e.v, e.inflow ? 'up' : 'down', e.t ? (e.t.clr === 'p' ? 'pending in your account' : 'added by the app on its day: confirm it when it is paid, or link the payment you made') : 'from the property or schedule: not in your accounts yet')).join('')}</div>
+       <p class="sub">An expected cost already paid from your account without being linked to the property stays listed here: link that payment to the property (edit it: "Linked to"), and it goes.</p>` : ''}
+     ${RLm.length ? `<div class="note-box"><b>${RLm.length} deposit${RLm.length > 1 ? 's look' : ' looks'} like rent</b> but ${RLm.length > 1 ? 'are' : 'is'} not linked to a property: counted as rent above (not twice). <button class="btn light small" data-f="linkrent">Link ${RLm.length > 1 ? 'them' : 'it'} to the property</button></div>` : ''}
+     <div class="btns"><button class="btn light" data-f="cf">Open Cash flow</button><button class="btn light" data-f="cancel">Close</button></div>`, box => {
+     box.onclick = e => { const o = e.target.closest('[data-open]'); if (o) { const d = box.querySelector('#' + o.dataset.open); if (d) d.hidden = !d.hidden; return; }
+-      const f = e.target.dataset.f; if (f === 'cancel') closeSheet(); if (f === 'cf') { closeSheet(); navRoot(); state.tab = 'money'; state.msec = 'tx'; render(); }
++      const f = e.target.dataset.f; if (f === 'history-fx') return historicalFxForm(e.target.dataset.c, e.target.dataset.d, () => monthSheet(ym)); if(f==='history-refresh')return refreshHistoricalFx(()=>monthSheet(ym)); if (f === 'cancel') closeSheet(); if (f === 'cf') { closeSheet(); navRoot(); state.tab = 'money'; state.msec = 'tx'; render(); }
+       if (f === 'linkrent') { for (const [id, pid] of RLm) run('UPDATE transactions SET link=? WHERE id=? AND (link IS NULL OR link=\'\')', ['property:' + pid + ':rent', +id]);
+         BALC = {}; save(); render(); closeSheet(); toast(`Linked ${RLm.length} rent deposit${RLm.length > 1 ? 's' : ''} to ${RLm.length > 1 ? 'their' : 'its'} property · Undo brings ${RLm.length > 1 ? 'them' : 'it'} back`); } };
+   });
+ }
+ function monthCard() {
+   const ym = today().slice(0, 7), x = ieModel()[ym] || { rent: 0, other: 0, interest: 0, hin: 0, costs: 0 }, H = home();
+-  const inc = ieInc(x), out = x.costs, mx = Math.max(inc || 0, out, 1), net = inc == null ? null : inc - out;
++  const inc = ieInc(x), out = x.missing ? null : x.costs, mx = Math.max(inc || 0, out, 1), net = inc == null ? null : inc - out;
+   return `<h2 class="sect" data-ftot="${esc(net == null ? '—' : (net >= 0 ? '+' : '') + whole(net, H))}">This month <span class="sub">${new Date(ym + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long' })}</span></h2><div class="card tap" data-act="why-month">
+     <div class="mrow"><span class="k up">Income</span><span class="v up">${whole(inc, H)}</span><span class="mb"><i class="mbi" style="width:${(inc / mx * 100).toFixed(1)}%"></i></span></div>
+     <div class="mrow"><span class="k down">Expenses</span><span class="v down">${whole(out, H)}</span><span class="mb"><i class="mbo" style="width:${(out / mx * 100).toFixed(1)}%"></i></span></div>
+-    <div class="mrow tot"><span class="k">Difference</span><span class="v ${signCls(net)}">${net == null ? '—' : (net >= 0 ? '+' : '') + whole(net, H)}</span><span></span></div>${x.missing ? `<div class="sub down" style="margin-top:4px">⚠ An amount has no exchange rate yet: income not known. Press ↻ when online.</div>` : ''}${(x.rentExp || 0) + (x.costsExp || 0) > 0.5 ? `<div class="sub" style="margin-top:4px">Still expected this month: ${x.rentExp > 0.5 ? '+' + whole(x.rentExp, H) + ' rent' : ''}${x.rentExp > 0.5 && x.costsExp > 0.5 ? ' · ' : ''}${x.costsExp > 0.5 ? '−' + whole(x.costsExp, H) + ' property costs' : ''} (not counted until it happens)</div>` : ''}<div class="sub" style="margin-top:6px">Tap to see what makes up these numbers ›</div></div>${net < -0.005 ? moodVerse('short') : ''}`;
++    <div class="mrow tot"><span class="k">Difference</span><span class="v ${signCls(net)}">${net == null ? '—' : (net >= 0 ? '+' : '') + whole(net, H)}</span><span></span></div>${x.missing ? `<div class="sub down" style="margin-top:4px">⚠ Some exchange rates are missing: income and expenses are unknown. Tap for details.</div>` : ''}${(x.rentExp || 0) + (x.costsExp || 0) > 0.5 ? `<div class="sub" style="margin-top:4px">Still expected this month: ${x.rentExp > 0.5 ? '+' + whole(x.rentExp, H) + ' rent' : ''}${x.rentExp > 0.5 && x.costsExp > 0.5 ? ' · ' : ''}${x.costsExp > 0.5 ? '−' + whole(x.costsExp, H) + ' property costs' : ''} (not counted until it happens)</div>` : ''}<div class="sub" style="margin-top:6px">Tap to see what makes up these numbers ›</div></div>${net < -0.005 ? moodVerse('short') : ''}`;
+ }
+ 
+ /* ---------------- updates ----------------

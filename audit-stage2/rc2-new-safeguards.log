@@ -1,0 +1,28 @@
+{"name":"Sync preserves property link suffix","actual":"property:8:rent","expected":"property:8:rent","pass":true}
+{"name":"Sync remaps split link IDs and keeps suffixes","actual":[{"l":"property:8:condo","a":100},{"l":"loan:9:int","a":200}],"expected":[{"l":"property:8:condo","a":100},{"l":"loan:9:int","a":200}],"pass":true}
+{"name":"Sync preserves exact linked loan payment","actual":[{"l":"loan:9","a":100},{"l":"loan:9:int","a":20}],"expected":[{"l":"loan:9","a":100},{"l":"loan:9:int","a":20}],"pass":true}
+{"name":"Repeated identical sync is idempotent","actual":true,"expected":true,"pass":true}
+{"name":"Import rolls back all writes if batch log fails","actual":[true,0,0,0],"expected":[true,0,0,0],"pass":true}
+{"name":"Retry and repeat after rollback does not duplicate transaction","actual":1,"expected":1,"pass":true}
+{"name":"Recurring write rolls back when schedule update fails","actual":[true,0,"2026-12-01"],"expected":[true,0,"2026-12-01"],"pass":true}
+{"name":"Recurring amount retains three decimals","actual":[12.345,"2027-01-01"],"expected":[12.345,"2027-01-01"],"pass":true}
+{"name":"Recurring replay does not duplicate","actual":[1,"2027-01-01"],"expected":[1,"2027-01-01"],"pass":true}
+{"name":"Sealed recurring account is not silently advanced","actual":[null,0,"2026-12-01"],"expected":[null,0,"2026-12-01"],"pass":true}
+{"name":"Unreadable sync source is not overwritten or marked read","actual":[false,"",true],"expected":[false,"",true],"pass":true}
+{"name":"Backup reopen preserves three-decimal ledger","actual":[true,98.889],"expected":[true,98.889],"pass":true}
+{"name":"Reject mismatched loan form total","actual":[0,0],"expected":[0,0],"pass":true}
+{"name":"Import preserves book balance and separates bank-date cleared estimate","actual":[850,900,-50,-30,890],"expected":[850,900,-50,-30,890],"pass":true}
+{"name":"Bank choice preview is non-mutating and includes pending and later entries","actual":[840,-50,true],"expected":[840,-50,true],"pass":true}
+{"name":"Dialog defaults to defer, not bank; no transaction deletion controls","actual":[true,true,true],"expected":[true,true,true],"pass":true}
+{"name":"App is right leaves book and bank evidence unchanged","actual":[890,-50,true],"expected":[890,-50,true],"pass":true}
+{"name":"Bank is right records only explicit correction","actual":[-50,840,4],"expected":[-50,840,4],"pass":true}
+{"name":"Repeated bank reconciliation is idempotent","actual":[0,4],"expected":[0,4],"pass":true}
+{"name":"Reimport does not duplicate transactions or corrections","actual":[840,4,2],"expected":[840,4,2],"pass":true}
+{"name":"Failed correction retains bank evidence and original balance","actual":[true,900,true,1],"expected":[true,900,true,1],"pass":true}
+{"name":"Reconcile cannot delete user transactions","actual":[true,2],"expected":[true,2],"pass":true}
+{"name":"Missing FX receipt blocks reconciliation rather than hiding unknown balance","actual":[true,null,2],"expected":[true,null,2],"pass":true}
+{"name":"No opening balance requires explicit setup","actual":[true,1],"expected":[true,1],"pass":true}
+{"name":"KWD one fils discrepancy is corrected exactly","actual":[-0.001,8.765],"expected":[-0.001,8.765],"pass":true}
+{"name":"Future bank statement not offered as present reconciliation","actual":[0,900],"expected":[0,900],"pass":true}
+{"name":"Unreadable statement transaction cannot be hidden behind a closing balance","actual":[true,0,1],"expected":[true,0,1],"pass":true}
+{"name":"Credit sign preview is calculated and leaves bank evidence unchanged","actual":[0,-1100,-1100],"expected":[0,-1100,-1100],"pass":true}

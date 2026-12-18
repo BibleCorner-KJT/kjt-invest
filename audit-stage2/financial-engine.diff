@@ -1,0 +1,1153 @@
+--- original-3.25/app.js
++++ candidate-3.26/app.js
+@@ -3,7 +3,7 @@
+    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
+ 'use strict';
+ 
+-const APP_VERSION = '3.25';
++const APP_VERSION = '3.26'; // financial repair candidate; do not publish until acceptance tests pass
+ const SCHEMA = 11;
+ const OZT_G = 31.1034768;
+ const METALS = [
+@@ -343,7 +343,8 @@
+     loadFx(); const AC = Object.fromEntries(q('SELECT id, currency FROM accounts').map(r => [r.id, r.currency || home()]));
+     for (const t of q("SELECT id, account_id, to_account_id, amount FROM transactions WHERE kind='transfer' AND to_account_id IS NOT NULL AND (to_amount IS NULL OR to_amount<=0)")) {
+       const fc = AC[t.account_id], tc = AC[t.to_account_id]; if (!fc || !tc || fc === tc) continue;
+-      const v = conv(t.amount, fc, tc); run('UPDATE transactions SET to_amount=? WHERE id=?', [Math.round((v || t.amount) * 100) / 100, t.id]); }
++      // Historic settlement is unverified. Do not invent a bank amount during migration.
++      run('UPDATE transactions SET to_amount=NULL, to_est=1 WHERE id=?', [t.id]); }
+   }
+   if (!q('PRAGMA table_info(accounts)').some(r => r.name === 'no_total')) run('ALTER TABLE accounts ADD COLUMN no_total INTEGER');   /* 1.64: left out of the totals (not closed) */
+   for (const [col, ty] of [['color', 'TEXT'], ['principal', 'REAL'], ['rate', 'REAL'], ['start_date', 'TEXT'], ['maturity', 'TEXT'], ['comp', 'TEXT'], ['closed', 'INTEGER'], ['logo', 'TEXT']])   /* 1.40: GICs and bonds */
+@@ -539,11 +540,15 @@
+ const mcur = () => getSetting('metal_currency', 'USD');   // the currency metals are shown in
+ let FX = {};
+ function loadFx() { FX = { EUR: 1 }; for (const r of q('SELECT currency, per_eur FROM fx')) FX[r.currency] = r.per_eur; }
++const knownDiff = (a,b) => a == null || b == null ? null : a-b;
++const knownAdd = (a,b) => a == null || b == null ? null : a+b;
++const knownDiv = (a,b) => a == null || !b ? null : a/b;
++const roundCurrency = (v,c) => Math.round(v * minorOf(c)) / minorOf(c);
+ function conv(amount, from, to) {
+-  if (amount == null || isNaN(amount)) return null;
++  if (amount == null || !Number.isFinite(amount)) return null;
+   from = from || home(); to = to || home();
+   if (from === to) return amount;
+-  if (!FX[from] || !FX[to]) return null;
++  if (!(FX[from] > 0) || !(FX[to] > 0) || !Number.isFinite(FX[from]) || !Number.isFinite(FX[to])) return null;
+   return amount / FX[from] * FX[to];
+ }
+ function spot(sym) { const r = q('SELECT price, currency, updated FROM prices WHERE symbol=?', [sym]); return r.length ? r[0] : null; }
+@@ -551,7 +556,7 @@
+ const fmtCache = {};
+ function money(v, cur, opts) {
+   cur = cur || home();
+-  if (v == null || isNaN(v)) return '—';
++  if (v == null || !Number.isFinite(v)) return '—';
+   if (opts && opts.dec === 0 && !opts.round) opts = Object.assign({}, opts, { dec: decOf(cur) });   /* 1.51: no rounding (cents shown) unless a place asks for round:true */
+   if ((!opts || opts.dec == null) && decOf(cur) !== 2) opts = Object.assign({}, opts || {}, { dec: decOf(cur) });   /* 2.4: 3 decimals for dinars, none for yen */
+   const key = cur + (opts && opts.dec);
+@@ -604,12 +609,12 @@
+   const priceIn = spotIn(h.metal, h.currency || home());
+   const value = priceIn == null ? null : oz * priceIn;            // in the holding's own currency
+   const fees = (h.commission || 0) + (h.shipping || 0) + (h.other_fees || 0);
+-  const cost = h.cost == null && !fees ? null : (h.cost || 0) + fees;   // what it really cost, fees included
++  const cost = h.cost == null ? null : h.cost + fees;   // what it really cost, fees included
+   const gain = value == null || cost == null ? null : value - cost;
+   const k = shareOf(h), sk = v => v == null ? null : v * k;   /* 1.51: your share, in every total */
+   return { oz, ozMine: oz * k, value, fees, cost, gain, gainPct: gain == null || !cost ? null : gain / cost, share: k,
+-    valueHome: conv(sk(value), h.currency, home()), costHome: conv(sk(cost), h.currency, home()),
+-    valueM: conv(sk(value), h.currency, mcur()), costM: conv(sk(cost), h.currency, mcur()) };
++    valueHome: (()=>{const p=spotIn(h.metal,home());return p==null?null:oz*k*p;})(), costHome: conv(sk(cost), h.currency, home()),
++    valueM: (()=>{const p=spotIn(h.metal,mcur());return p==null?null:oz*k*p;})(), costM: conv(sk(cost), h.currency, mcur()) };
+ }
+ /* dates as 'YYYY-MM-DD' strings; day numbers for counting */
+ const dnum = s => Math.floor(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5);
+@@ -667,8 +672,8 @@
+ }
+ /* 1.35: rented or not today, and the tenant's rent */
+ function rentNow(p, periods) { const t = today(); periods = periods || q('SELECT * FROM rent_periods WHERE property_id=?', [p.id]);
+-  const now = periods.find(r => r.start_date <= t && (!r.end_date || r.end_date >= t));
+-  if (now) return { on: true, r: now, ends: now.end_date };
++  const now = periods.filter(r => r.start_date <= t).sort((a,b)=>b.start_date.localeCompare(a.start_date)||(b.id||0)-(a.id||0))[0];
++  if (now && (!now.end_date || now.end_date >= t)) return { on: true, r: now, ends: now.end_date };
+   const next = periods.filter(r => r.start_date > t).sort((a, b) => a.start_date < b.start_date ? -1 : 1)[0];
+   return { on: false, next }; }
+ function rentBadge(p, periods) { if (p.main_home) return '<span class="rbadge home">Main home</span>'; const r = rentNow(p, periods);
+@@ -838,12 +843,12 @@
+   return [s, s >= 100 ? 1 : Math.max(2, Math.round(100 / s)), (d.co_owners || '').trim()];
+ }
+ function totals() {
+-  const H = home(); let metals = 0, metalsCost = 0, metalsM = 0, metalsCostM = 0, metalsPaidM = 0, missing = false;
++  const H = home(); let metals = 0, metalsCost = 0, metalsM = 0, metalsCostM = 0, metalsPaidM = 0, metalsPaidHome = 0, missing = false, homeMissing = false, metalHomeMissing = false, metalDisplayMissing = false, cashMissing = false;
+   for (const h of q('SELECT * FROM metal_holdings')) {
++    if (h.purchase_date && h.purchase_date > today()) continue;
+     const s = holdingStats(h);
+-    if (s.valueHome == null || s.valueM == null) { missing = true; continue; }
+-    metals += s.valueHome; if (s.costHome != null) metalsCost += s.costHome;
+-    metalsM += s.valueM; if (s.costM != null) { metalsCostM += s.costM; metalsPaidM += s.valueM; }   /* 1.51: gain only over holdings with a price paid */
++    if (s.valueHome == null) { missing = homeMissing = metalHomeMissing = true; } else { metals += s.valueHome; if (s.costHome != null) { metalsCost += s.costHome; metalsPaidHome += s.valueHome; } }
++    if (s.valueM == null) { missing = metalDisplayMissing = true; } else { metalsM += s.valueM; if (s.costM != null) { metalsCostM += s.costM; metalsPaidM += s.valueM; } }   /* 1.51: gain only over holdings with a price paid */
+   }
+   let re = 0, reInvested = 0, reIncome = 0, reLastNet = 0, reLastYear = null;
+   for (const p of q('SELECT * FROM properties')) {
+@@ -851,7 +856,7 @@
+     const s = propertyStats(p);
+     const k = s.share;   /* your share when the property has several owners */
+     const v = conv(s.value * k, p.currency, H), inv = conv(s.invested * k, p.currency, H), inc = conv(s.sumNet * k, p.currency, H);
+-    if (v == null) { missing = true; continue; }
++    if (v == null) { missing = homeMissing = true; continue; }
+     re += v; reInvested += inv; if (inc == null) missing = true; else reIncome += inc;   /* 3.9: an unknown property net is not a zero */
+     if (s.last) { const ly = s.last.year; const n = conv(s.last.net * k, p.currency, H);
+       if (reLastYear == null || ly > reLastYear) { reLastYear = ly; reLastNet = n; } else if (ly === reLastYear) reLastNet += n; }
+@@ -859,25 +864,27 @@
+   let cash = 0, debt = 0;
+   for (const a of q('SELECT * FROM accounts WHERE no_total IS NULL OR no_total=0')) {
+     const b = acctBalance(a.id); if (!b) continue;
+-    const v = conv(b.balance * shareOf(a), a.currency || H, H);
+-    if (v == null) { missing = true; continue; } cash += v; if (v < 0) debt -= v;
++    const v = b.balance == null ? null : conv(b.balance * shareOf(a), a.currency || H, H);
++    if (v == null) { missing = homeMissing = cashMissing = true; continue; } cash += v; if (v < 0) debt -= v;
+   }
+   const lt = loansTotal(), bt = loansTotal(true);
++  const loanFxIssues=q("SELECT p.id FROM loan_payments p JOIN loans l ON l.id=p.loan_id JOIN accounts a ON a.id=p.account_id WHERE p.date<=? AND COALESCE(l.currency,?)<>COALESCE(a.currency,?)",[today(),H,H]);
++  if(loanFxIssues.length) missing=homeMissing=true;
+   let other = 0, otherCost = 0;
+   for (const a of q('SELECT * FROM other_assets')) {
+     if (a.purchase_date && a.purchase_date > today()) continue;   /* 3.8: not bought yet */
+-    const v = assetValue(a.id), val = v ? v.value : a.purchase_price; if (val == null) continue; const k = shareOf(a);   /* 1.22: no value entered yet = what you paid */
+-    const hv = conv(val * k, a.currency || H, H); if (hv == null) { missing = true; continue; }
++    const v = assetValue(a.id), val = v ? v.value : a.purchase_price; if (val == null) {missing=homeMissing=true;continue;} const k = shareOf(a);   /* 1.22: no value entered yet = what you paid */
++    const hv = conv(val * k, a.currency || H, H); if (hv == null) { missing = homeMissing = true; continue; }
+     other += hv; otherCost += conv((a.purchase_price != null ? a.purchase_price : val) * k, a.currency || H, H) || 0;
+   }
+-  const IT = invTotals(); if (IT.missing) missing = true;   /* 1.38 */
+-  /* 3.6: money between two of your accounts that one bank does not show yet: still yours (not available cash) */
+-  let transit = 0; const AA = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
+-  for (const t of q("SELECT * FROM transactions WHERE kind='transfer' AND transit IN (1,2) AND (nobal IS NULL OR nobal=0) AND date<=?", [today()])) {   /* 3.8: a transfer dated later has not left yet */
+-    const a1 = AA[t.account_id], a2 = AA[t.to_account_id]; if (!a1 || !a2) continue; const inc = x => !(x.no_total);
+-    if (t.transit === 1 && inc(a1)) { const v = conv(t.amount * shareOf(a1), a1.currency || H, H); if (v == null) missing = true; else transit += v; }
+-    if (t.transit === 2 && inc(a2)) { const amt = t.to_amount > 0 ? t.to_amount : (a1.currency === a2.currency ? t.amount : null); const v = amt == null ? null : conv(amt * shareOf(a2), a2.currency || H, H); if (v == null) missing = true; else transit -= v; } }
+-  return { inv: IT.value, invCost: IT.cost, other, otherCost, cash, metals, metalsCost, metalsM, metalsCostM, metalsPaidM, re, reInvested, reIncome, reLastNet, reLastYear, debt, loans: lt.total, borrowed: bt.total, transit, total: metals + re + cash + other + lt.total - bt.total + IT.value + transit, missing: missing || bt.missing || lt.missing };
++  const IT = invTotals(); if (IT.missing) missing = homeMissing = true;   /* 1.38 */
++  // Same transit valuation as the historical engine, including separate receipt dates.
++  let transit = 0;
++  for (const it of worthModel().filter(it => it.kind === 't' && it.from <= today())) {
++    const v = it.at(today()); if (v == null) missing = homeMissing = true; else transit += v;
++  }
++  const knownTotal = metals + re + cash + other + lt.total - bt.total + IT.value + transit;
++  return { inv: IT.missing ? null : IT.value, invCost: IT.costMissing ? null : IT.cost, other, otherCost, cash: cashMissing ? null : cash, metals: metalHomeMissing ? null : metals, metalsCost, metalsPaidHome, metalsGain: metalHomeMissing ? null : metalsPaidHome-metalsCost, metalsM: metalDisplayMissing ? null : metalsM, metalsCostM, metalsPaidM, re, reInvested, reIncome, reLastNet, reLastYear, debt, loans: lt.total, borrowed: bt.total, transit, knownTotal, loanFxIssues: loanFxIssues.length, total: homeMissing || lt.missing || bt.missing ? null : knownTotal, missing: missing || bt.missing || lt.missing };
+ }
+ 
+ /* ---------------- price updates ---------------- */
+@@ -966,8 +973,8 @@
+ function srcOff() { try { return new Set(JSON.parse(getSetting('src_off', '[]')) || []); } catch (e) { return new Set(); } }
+ function srcUse(cat, byS, pick) {   /* the value used from the sources' quotes: the chosen one, else the middle of the ticked ones */
+   const off = srcOff(), ok = Object.fromEntries(Object.entries(byS).filter(([k, v]) => v > 0 && !off.has(cat + ':' + k)));
+-  if (pick && pick !== 'auto' && ok[pick] > 0) return ok[pick];
+-  const vals = Object.values(ok); return vals.length ? median(vals) : median(Object.values(byS).filter(v => v > 0));
++  if (pick && pick !== 'auto') return ok[pick] > 0 ? ok[pick] : null;
++  const vals = Object.values(ok); return vals.length ? median(vals) : null;
+ }
+ function renderSources() {
+   setTitle('Price sources', true);
+@@ -1189,13 +1196,9 @@
+ }
+ function fxOn(cur, date) {
+   if (cur === 'EUR') return 1;
+-  const a = fxSeries(cur);
+-  if (!a.length) return FX[cur] || null;
+-  let lo = 0, hi = a.length - 1, i = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (a[m][0] <= date) { i = m; lo = m + 1; } else hi = m - 1; }
+-  /* 1.24: the stored rate must be from within 10 days of that date; otherwise (gaps, a currency added lately) today's rate */
+-  if (i >= 0 && dnum(date) - dnum(a[i][0]) <= 10) return a[i][1];
+-  if (FX[cur] && (i < 0 ? dnum(a[0][0]) - dnum(date) > 10 : true) && dnum(today()) - dnum(date) <= 400) return FX[cur];
+-  return i >= 0 ? a[i][1] : a[0][1];
++  if (date >= today()) return FX[cur] > 0 ? FX[cur] : null;
++  const v = lastOnOrBefore(fxSeries(cur), date);
++  return v > 0 && Number.isFinite(v) ? v : null;
+ }
+ function convOn(amount, from, to, date) {
+   if (amount == null || from === to) return amount;
+@@ -1360,7 +1363,7 @@
+   if (q(`SELECT COUNT(*) n FROM loans WHERE ${LENT}`)[0].n) cards.loans = `<div class="card tap ocard${cardFolded('loans') ? ' folded' : ''}" data-go="loans"><div class="phead"><span class="pbadge">${loanIcon()}</span><h2 style="margin:0">Loans you made</h2>${foldBits('loans', whole(t.loans, H))}</div>
+     <div class="row strong"><span class="k">Owed to you</span><span class="v">${whole(t.loans, H)}</span></div></div>`;
+   /* in the same order as the Assets menu */
+-  h += `<h2 class="sect" data-ftot="${esc(money(t.total + t.debt + (t.borrowed || 0), H))}">What you own</h2>` + ['accounts', 'property', 'metals', 'loans', 'assets'].map(k => cards[k] || '').join('');
++  h += `<h2 class="sect" data-ftot="${esc(money(knownAdd(t.total,t.debt + (t.borrowed || 0)), H))}">What you own</h2>` + ['accounts', 'property', 'metals', 'loans', 'assets'].map(k => cards[k] || '').join('');
+   h += oweHtml(t);
+   if (BALC.__ie) { const ie12 = ieRange(ieModel(), 'L12');
+     h += `<h2 class="sect" data-ftot="${esc(ie12.net == null ? '—' : (ie12.net >= 0 ? '+' : '') + whole(ie12.net, H))} net, 12 months">Income & expenses</h2>` + ieCard(); }
+@@ -1372,13 +1375,13 @@
+ /* 1.51: what you owe, next to what you own: every account below zero (cards, overdrafts, lines of credit) */
+ function oweHtml(t) {
+   const H = home(), rows = [];
+-  for (const a of q('SELECT * FROM accounts WHERE no_total IS NULL OR no_total=0 ORDER BY abc(name)')) { const b = acctBalance(a.id); if (!b) continue; const mine = b.balance * shareOf(a); if (mine > -0.005) continue;
++  for (const a of q('SELECT * FROM accounts WHERE no_total IS NULL OR no_total=0 ORDER BY abc(name)')) { const b = acctBalance(a.id); if (!b || b.balance==null) continue; const mine = b.balance * shareOf(a); if (mine > -0.005) continue;
+     const c = a.currency || H, hv = conv(-mine, c, H), bi = borrowInfo(a, b), lim = a.type === 'credit' ? a.credit_limit : bi && bi.lim;
+     const mo = a.interest_rate ? -mine * a.interest_rate / 100 / 12 : null;
+     rows.push({ a, c, owed: -mine, hv, lim, mo }); }
+   for (const l of q("SELECT * FROM loans WHERE dir='owe' AND closed=0")) { const s = loanStats(l), c = l.currency || H, mine = s.owed * shareOf(l); if (mine < 0.005) continue;
+     const pm = payoffMonths(s.owed, l.rate, l.payment); rows.push({ loan: l, c, owed: mine, hv: conv(mine, c, H), mo: l.rate ? mine * l.rate / 100 / 12 : null, pm }); }
+-  const own = t.total + t.debt + (t.borrowed || 0), owe = t.debt + (t.borrowed || 0), net = t.total, pOwn = own > 0 ? Math.min(100, owe / own * 100) : 0;
++  const own = knownAdd(t.total,t.debt + (t.borrowed || 0)), owe = t.debt + (t.borrowed || 0), net = t.total, pOwn = own > 0 ? Math.min(100, owe / own * 100) : 0;
+   let h = `<h2 class="sect" data-ftot="${esc(owe > 0.005 ? '−' + money(owe, H) : money(0, H))}">What you owe</h2><div class="card owec">
+     <div class="ie3"><div class="stat"><div class="k">You own</div><div class="v">${money(own, H)}</div></div><div class="stat"><div class="k">You owe</div><div class="v ${owe > 0.005 ? 'down' : ''}">${owe > 0.005 ? '−' : ''}${money(owe, H)}</div></div><div class="stat"><div class="k">Net worth</div><div class="v ${signCls(net)}">${money(net, H)}</div></div></div>
+     <div class="owebar" title="What you owe, against what you own"><i style="width:${pOwn.toFixed(1)}%"></i></div><p class="sub" style="margin:4px 0 8px">${own > 0 ? `You owe ${pOwn < 0.1 && owe > 0 ? 'less than 0.1' : pOwn.toFixed(1)}% of what you own.` : ''}</p>`;
+@@ -1444,7 +1447,7 @@
+   const byT = {}; for (const a of as) { const v = assetValue(a.id), c = a.currency || H, k = shareOf(a), hv = conv(v ? v.value * k : null, c, H); if (hv == null) continue; const t = byT[a.type || 'other'] = byT[a.type || 'other'] || { v: 0, c: 0, n: 0 }; t.v += hv; t.c += conv(a.purchase_price != null ? a.purchase_price * k : null, c, H) || 0; t.n++; }
+   let h = as.length ? secSummary({ label: `Other assets (${H})`, big: whole(total, H), sub: [`${as.length} asset${as.length === 1 ? '' : 's'}`],
+     stats: [['Paid', whole(paid, H)], ['Up or down', sgnW(total - paid, H), signCls(total - paid)], ['Change', paid ? pct(total / paid - 1) : '—', signCls(total - paid)]],
+-    rows: Object.entries(byT).sort((a, b) => b[1].v - a[1].v).map(([t, x]) => [`${(ASSET_TYPES[t] || ASSET_TYPES.other)[0]} <small class="sub">${x.n}</small>`, whole(x.v, H), '', x.c ? `paid ${whole(x.c, H)} · <span class="${signCls(x.v - x.c)}">${pct(x.v / x.c - 1)}</span>` : '']),
++    rows: Object.entries(byT).sort((a, b) => b[1].v - a[1].v).map(([t, x]) => [`${(ASSET_TYPES[t] || ASSET_TYPES.other)[0]} <small class="sub">${x.n}</small>`, whole(x.v, H), '', x.c ? `paid ${whole(x.c, H)} · <span class="${signCls(x.paidV - x.c)}">${pct(x.paidV / x.c - 1)}</span>` : '']),
+     foot: ['Values you have not updated count at what you paid. Open an asset to add today\'s value.'] }) : '';
+   h += `<h2 class="sect"${as.length ? ` data-ftot="${esc(whole(total, H))}"` : ''}>Your assets</h2>`;
+   h += as.length ? `<div class="card"><div class="txns" style="margin-top:0">${body}</div></div>` : `<div class="card empty">No other assets yet: cars, boats, trailers, jewellery, art, collections, equipment…</div>`;
+@@ -1546,23 +1549,21 @@
+   for (const a of q('SELECT * FROM accounts WHERE no_total IS NULL OR no_total=0')) { const k = shareOf(a), c = a.currency || H;
+     const f1 = q('SELECT MIN(date) d FROM account_balances WHERE account_id=?', [a.id])[0].d, f2 = q('SELECT MIN(date) d FROM transactions WHERE account_id=? OR to_account_id=?', [a.id, a.id])[0].d;
+     const from = [f1, f2].filter(Boolean).sort()[0]; if (!from) continue;
+-    const bf = balanceFn(a); items.push({ kind: 'c', from, at: d => { const b = bf(d); return b == null ? 0 : (c === H ? b * k : convOn(b * k, c, H, d)); }, paid: null }); }
++    const bf = balanceFn(a); items.push({ kind: 'c', from, at: d => { const b = bf(d); return b == null ? null : (c === H ? b * k : convOn(b * k, c, H, d)); }, paid: null }); }
+   for (const iv of q('SELECT * FROM investments')) { const c = iv.currency || H, tr = q('SELECT date FROM inv_trades WHERE inv_id=? ORDER BY date LIMIT 1', [iv.id])[0] || (iv.start_date ? { date: iv.start_date } : null); if (!tr) continue;
+     if (iv.kind === 'gic' || iv.kind === 'bond') { items.push({ kind: 'i', from: iv.start_date || tr.date, at: d => convOn(fixedValue(iv, d), c, H, d), paid: d => convOn(iv.principal || 0, c, H, d) }); continue; }
+-    const pnow = () => { const pr = invPrice(iv); return pr ? pr.price : null; };
+-    items.push({ kind: 'i', from: tr.date, at: d => { const qn = invPos(iv, d).qty; if (!qn) return 0; const p = d >= now ? pnow() : (iv.symbol ? lastOnOrBefore(series('S:' + iv.symbol), d) : null) ?? pnow(); return p == null ? null : convOn(qn * p, c, H, d); },
+-      fallback: () => { const p = pnow(); return p == null ? null : conv(invPos(iv).qty * p, c, H); }, paid: d => convOn(invPos(iv, d).cost, c, H, d) }); }
++    items.push({ kind: 'i', from: tr.date, at: d => { const pos = invPos(iv,d); if (pos.invalid) return null; if (!pos.qty) return 0; const pr = invPrice(iv); if (d >= now) return pr ? conv(pos.qty * pr.price, pr.cur || c, H) : null; if (iv.price > 0 && iv.price_date && iv.price_date <= d && (!pr || pr.src === 'your price')) return convOn(pos.qty * iv.price,c,H,d); const p = iv.symbol ? lastOnOrBefore(series('S:' + iv.symbol), d) : null; const feed = iv.symbol ? q('SELECT currency FROM prices WHERE symbol=?',['S:'+iv.symbol])[0] : null; return p == null || !feed || !feed.currency ? null : convOn(pos.qty * p,feed.currency,H,d); }, paid: d => { const pos=invPos(iv,d); return pos.invalid ? null : convOn(pos.cost,c,H,d); } }); }
+   for (const l of q('SELECT * FROM loans')) { const c = l.currency || H;
+     const k = shareOf(l) * (owes(l) ? -1 : 1); items.push({ kind: 'l', from: l.date, at: d => convOn(loanStats(l, d).owed * k, c, H, d), paid: d => convOn(loanStats(l, d).owed * k, c, H, d) }); }   /* 3.11: what you owe counts against you */   /* 3.6: your share, as in the totals */
+   /* 3.8: money between two of your accounts that one bank does not show yet: part of your worth from the day it left */
+   { const AA = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a]));
+     for (const t of q("SELECT * FROM transactions WHERE kind='transfer' AND transit IN (1,2) AND (nobal IS NULL OR nobal=0)")) { const a1 = AA[t.account_id], a2 = AA[t.to_account_id]; if (!a1 || !a2) continue;
+-      if (t.transit === 1 && !a1.no_total) { const c = a1.currency || H, v = t.amount * shareOf(a1); items.push({ kind: 't', from: t.date, at: d => convOn(v, c, H, d) ?? conv(v, c, H) }); }
+-      if (t.transit === 2 && !a2.no_total) { const c = a2.currency || H, amt = t.to_amount > 0 ? t.to_amount : (a1.currency === a2.currency ? t.amount : null); if (amt == null) continue; const v = -amt * shareOf(a2); items.push({ kind: 't', from: t.date, at: d => convOn(v, c, H, d) ?? conv(v, c, H) }); } }
++      if (t.transit === 1 && !a1.no_total) { const c = a1.currency || H, v = t.amount * shareOf(a1); items.push({ kind: 't', from: t.date, at: d => convOn(v, c, H, d) }); }
++      if (t.transit === 2 && !a2.no_total) { const c = a2.currency || H, amt = t.to_amount > 0 ? t.to_amount : (a1.currency === a2.currency ? t.amount : null); if (amt == null) continue; const v = -amt * shareOf(a2); items.push({ kind: 't', from: t.date, at: d => convOn(v, c, H, d) }); } }
+     /* 3.9: a transfer that has arrived, but days after it left: on the days between, the money was on its way (still yours) */
+     for (const t of q("SELECT * FROM transactions WHERE kind='transfer' AND to_date IS NOT NULL AND to_date>date AND (transit IS NULL OR transit NOT IN (1,2)) AND (nobal IS NULL OR nobal=0)")) {
+       const a1 = AA[t.account_id], a2 = AA[t.to_account_id]; if (!a1 || !a2 || a1.no_total) continue; const c = a1.currency || H, v = t.amount * shareOf(a1), end = t.to_date;
+-      items.push({ kind: 't', from: t.date, at: d => d >= end ? 0 : (convOn(v, c, H, d) ?? conv(v, c, H)) }); } }
++      items.push({ kind: 't', from: t.date, at: d => d >= end ? 0 : (convOn(v, c, H, d)) }); } }
+   for (const a of q('SELECT * FROM other_assets')) { const k = shareOf(a), c = a.currency || H;
+     const an = q('SELECT date, value FROM asset_values WHERE asset_id=? AND date<=? ORDER BY date, id', [a.id, now]).map(r => [r.date, r.value]);
+     if (a.purchase_date && a.purchase_price != null && (!an.length || an[0][0] > a.purchase_date)) an.unshift([a.purchase_date, a.purchase_price]);
+@@ -1577,7 +1578,7 @@
+   let flow = 0, jump = 0, fx = 0;
+   for (const a of q('SELECT * FROM accounts WHERE no_total IS NULL OR no_total=0')) {
+     const c = a.currency || H, k = shareOf(a), bf = balanceFn(a), b1 = bf(d1), b0 = bf(d0); if (b1 == null && b0 == null) continue;
+-    const txs = q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND date>? AND date<=?', [a.id, a.id, d1, d0]);
++    const txs = q('SELECT * FROM transactions WHERE account_id=? OR to_account_id=?', [a.id,a.id]).filter(t => { const day=t.kind==='transfer' && t.to_account_id===a.id ? (t.to_date||t.date) : t.date; return day>d1 && day<=d0; });
+     const cc = (cats().rows.find(x => !x.parent_id && x.name === 'Balance corrections') || {}).id;
+     let f = 0; for (const t of txs) if (!(cc && t.category_id === cc)) f += txEffect(t, a.id, c) || 0;   /* corrections are balance updates, not money */
+     const j = ((b0 || 0) - (b1 || 0)) - f;
+@@ -1590,7 +1591,8 @@
+   const items = worthModel(), by = k => items.filter(it => it.kind === k);
+   const part = k => { let v1 = 0, v0 = 0, bought = 0; for (const it of by(k)) { const x0 = it.at(d0) ?? (it.fallback ? it.fallback() : null) ?? 0;
+       if (it.from > d1) { bought += x0; v0 += x0; continue; } let x1 = it.at(d1); if (x1 == null && it.fallback) x1 = it.fallback(); v1 += x1 || 0; v0 += x0; } return { v1, v0, bought }; };
+-  const m = part('m'), p = part('p'), l = part('l'), o = part('o'), iv = part('i');
++  const m = part('m'), p = part('p'), l = part('l'), o = part('o'), iv = part('i'), tr = part('t');
++  rows.push(['Money in transit',tr.v0-tr.v1,'Transfers sent but not yet received']);
+   rows.push(['Money in and out of your accounts', flow, 'cash flow: what you received and paid (transfers between your accounts cancel out)']);
+   rows.push(['Bank balance updates', jump, 'a balance from the bank (or a cash count) replaced the running total: the difference was already there before; see Reconcile']);
+   rows.push(['Exchange rates (accounts)', fx, 'the same money in another currency, worth more or less in ' + H]);
+@@ -1602,11 +1604,12 @@
+   rows.push(['Investments: price changes and trades', iv.v0 - iv.v1 - iv.bought, 'prices, and buying more or selling']);
+   rows.push(['Other assets', o.v0 - o.v1, 'new ones and new values']);
+   rows.push(['Loans you made', l.v0 - l.v1, 'lent or repaid']);
+-  const total = rows.reduce((x, r) => x + r[1], 0);
++  const w1=worthAt(d1,items), w0=worthAt(d0,items);
++  const total = w1.missing || w0.missing ? null : rows.reduce((x,r)=>x+r[1],0);
+   return { d1, d0, rows: rows.filter(r => Math.abs(r[1]) >= 0.5), total, acct: acct.filter(x => Math.abs(x.fH) + Math.abs(x.jH) + Math.abs(x.xH) >= 0.5).sort((x, y) => Math.abs(y.jH) - Math.abs(x.jH)) };
+ }
+ function changeSheet() {
+-  const H = home(), A = changeAudit(dstr(dnum(today()) - 30)), sg = v => (v >= 0 ? '+' : '−') + whole(Math.abs(v), H);
++  const H = home(), A = changeAudit(dstr(dnum(today()) - 30)), sg = v => v == null ? '—' : (v >= 0 ? '+' : '−') + whole(Math.abs(v), H);
+   openSheet(`<h2>How the change since ${fmtDate(A.d1)} is worked out</h2>
+     <div class="alloc">${A.rows.map(([l, v, why]) => `<div class="arow ie"><span class="al">${esc(l)}${why ? `<span class="sub"><br>${esc(why)}</span>` : ''}</span><span class="av ${signCls(v)}">${sg(v)}</span><span class="ap"></span></div>`).join('')}
+       <div class="arow ie tot"><span class="al"><b>Total</b></span><span class="av ${signCls(A.total)}"><b>${sg(A.total)}</b></span><span class="ap"></span></div></div>
+@@ -1622,7 +1625,8 @@
+ /* 1.22: what everything was worth on one day, by kind, valued the same way as today (a missing old price uses today's) */
+ function worthAt(d, items) {
+   const by = { c: 0, m: 0, p: 0, l: 0, o: 0, i: 0, t: 0 };
+-  let miss = 0; for (const it of items || worthModel()) { if (it.from > d) continue; let x = it.at(d); if (x == null && it.fallback) x = it.fallback(); if (x != null && !Number.isNaN(x)) by[it.kind] += x; else miss++; }
++  let miss = 0; for (const it of items || worthModel()) { if (it.from > d) continue; let x = it.at(d); if (x == null && it.fallback && d === today()) x = it.fallback(); if (x != null && Number.isFinite(x)) by[it.kind] += x; else miss++; }
++  if (d === today()) { const t=totals(); if(t.total==null) miss=Math.max(miss,1); else if(Math.abs(Object.values(by).reduce((a,b)=>a+b,0)-t.total)>0.5/minorOf(home())) miss=Math.max(miss,1); }
+   Object.defineProperty(by, 'missing', { value: miss, enumerable: false });   /* 3.9: something without a price or rate that day: the total is not known */
+   return by;
+ }
+@@ -1673,8 +1677,8 @@
+ const CF_TABS = [[1, '1 month'], [3, '3'], [6, '6'], [9, '9'], [12, '12']];
+ function cfPeriod(n) { const t = today(), y = +t.slice(0, 4), m = +t.slice(5, 7) - (n - 1), yy = y + Math.floor((m - 1) / 12), mm = ((m - 1) % 12 + 12) % 12 + 1; return [`${yy}-${String(mm).padStart(2, '0')}-01`, t]; }
+ function summaryHtml(t) {
+-  const H = home(), gross = t.cash + t.debt;
+-  const parts = [['accounts', 'Cash & bank accounts', gross, 'cat-c'], ['invest', 'Investments', t.inv || 0, 'cat-i'], ['property', 'Property', t.re, 'cat-p'], ['metals', 'Precious metals', t.metals, 'cat-m'], ['loans', 'Loans you made', t.loans || 0, 'cat-l'], ['assets', 'Other assets', t.other, 'cat-o']].filter(x => Math.abs(x[2]) >= 0.5);
++  const H = home(), gross = knownAdd(t.cash,t.debt);
++  const parts = [['accounts', 'Cash & bank accounts', gross, 'cat-c'], ['accounts','Money in transit',t.transit,'cat-c'], ['invest', 'Investments', t.inv || 0, 'cat-i'], ['property', 'Property', t.re, 'cat-p'], ['metals', 'Precious metals', t.metals, 'cat-m'], ['loans', 'Loans you made', t.loans || 0, 'cat-l'], ['assets', 'Other assets', t.other, 'cat-o']].filter(x => Math.abs(x[2]) >= 0.5);
+   const own = parts.reduce((a, x) => a + Math.max(0, x[2]), 0) || 1;
+   /* 1.26: each property, and each metal, under its line */
+   const subRows = { property: [], metals: [] };
+@@ -1682,17 +1686,18 @@
+   if (props.length > 1) for (const p of props) { const st = propertyStats(p), v = conv(st.value * st.share, p.currency || H, H); if (v == null) continue;
+     const inv = conv(st.invested * st.share, p.currency || H, H), ch = inv ? v / inv - 1 : null;
+     subRows.property.push({ name: p.name, v, attr: `data-prop="${p.id}"`, note: ch != null ? `<span class="${signCls(ch)}">${pct(ch)}</span>` : '' }); }
+-  const byMetal = {}; for (const h of q('SELECT * FROM metal_holdings')) { const st = holdingStats(h); if (st.valueHome == null) continue; const m = byMetal[h.metal] = byMetal[h.metal] || { v: 0, cost: 0, oz: 0 }; m.v += st.valueHome; m.cost += st.costHome || 0; m.oz += st.ozMine; }
+-  const mk = Object.keys(byMetal); if (mk.length > 1 || (mk.length === 1 && props.length)) for (const k of mk.sort((x, y) => byMetal[y].v - byMetal[x].v)) { const m = byMetal[k], ch = m.cost ? m.v / m.cost - 1 : null;
++  const byMetal = {}; for (const h of q('SELECT * FROM metal_holdings')) { if(h.purchase_date && h.purchase_date>today()) continue; const st = holdingStats(h); if (st.valueHome == null) continue; const m = byMetal[h.metal] = byMetal[h.metal] || { v: 0, cost: 0, oz: 0 }; m.v += st.valueHome; if (st.costHome != null) { m.cost += st.costHome; m.paid=(m.paid||0)+st.valueHome; } m.oz += st.ozMine; }
++  const mk = Object.keys(byMetal); if (mk.length > 1 || (mk.length === 1 && props.length)) for (const k of mk.sort((x, y) => byMetal[y].v - byMetal[x].v)) { const m = byMetal[k], ch = m.cost ? m.paid / m.cost - 1 : null;
+     subRows.metals.push({ name: (METAL[k] || { name: k }).name, v: m.v, attr: 'data-go="metals"', note: `${m.oz.toFixed(m.oz < 10 ? 3 : 1)} oz${ch != null ? ` · <span class="${signCls(ch)}">${pct(ch)}</span>` : ''}` }); }
+   const n = state.cfN || 1, [a, b] = cfPeriod(n), S = spendBy(a, b);
+   const mlist = []; for (let k = n - 1; k >= 0; k--) { const [ma] = cfPeriod(k + 1); const y = +ma.slice(0, 4), m = +ma.slice(5, 7), end = dstr(dnum(m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`) - 1); const x = spendBy(ma, end > today() ? today() : end); mlist.push({ ym: ma.slice(0, 7), inn: x.moneyIn, out: x.moneyOut }); }
+-  const mx = Math.max(1, ...mlist.map(x => Math.max(x.inn, x.out))), net = S.moneyIn - S.moneyOut, gain = (t.metals - t.metalsCost) + (t.re - t.reInvested) + (t.other - t.otherCost) + ((t.inv || 0) - (t.invCost || 0)), paid = (t.invCost || 0) + t.metalsCost + t.reInvested + t.otherCost;
++  const mx = Math.max(1, ...mlist.map(x => Math.max(x.inn, x.out))), net = knownDiff(S.moneyIn,S.moneyOut), gain = (t.metalsGain ?? 0) + (t.re - t.reInvested) + (t.other - t.otherCost) + ((t.inv || 0) - (t.invCost || 0)), paid = (t.invCost || 0) + t.metalsCost + t.reInvested + t.otherCost;
+   return `<div class="card hero sumc">
+     <div class="label">Net worth (${H})</div><div class="big">${whole(t.total, H)}</div>
+-    ${t.debt + (t.borrowed || 0) > 0.5 ? `<div class="sub">You own ${whole(t.total + t.debt + (t.borrowed || 0), H)} · you owe ${whole(t.debt + (t.borrowed || 0), H)}${t.borrowed > 0.5 ? (t.debt > 0.5 ? ' on cards and loans' : ' on loans') : ' on credit cards'}</div>` : ''}
+-    ${paid ? `<div class="sub">Gain on what you bought: <span class="${signCls(gain)}">${whole(gain, H)} (${pct(gain / paid)})</span></div>` : ''}
+-    ${t.missing ? '<div class="sub warn-t">Some items are not counted: an exchange rate or price is missing.</div>' : ''}
++    ${t.debt + (t.borrowed || 0) > 0.5 ? `<div class="sub">You own ${whole(knownAdd(t.total,t.debt + (t.borrowed || 0)), H)} · you owe ${whole(t.debt + (t.borrowed || 0), H)}${t.borrowed > 0.5 ? (t.debt > 0.5 ? ' on cards and loans' : ' on loans') : ' on credit cards'}</div>` : ''}
++    ${paid && !t.missing && t.invCost!=null ? `<div class="sub">Gain on holdings with known cost: <span class="${signCls(gain)}">${whole(gain, H)} (${pct(gain / paid)})</span></div>` : ''}
++    ${t.loanFxIssues ? '<div class="sub warn-t">Existing cross-currency loan payments require bank reconciliation. No automatic changes made.</div>' : ''}
++    ${t.missing ? '<div class="sub warn-t">Some amounts are unknown or unpriced. Do not treat partial amounts as complete totals.</div>' : ''}
+     <div class="stack" style="margin-top:12px">${parts.filter(x => x[2] > 0).map(x => `<i class="${x[3]}" style="width:${(x[2] / own * 100).toFixed(2)}%"></i>`).join('')}</div>
+     <div class="alloc">${parts.map(x => `<div class="arow tap" data-go="${x[0]}"><span class="sw ${x[3]}"></span><span class="al">${x[1]}</span><span class="ap">${x[2] > 0 ? (x[2] / own * 100).toFixed(1) + '%' : ''}</span><span class="av">${whole(x[2], H)}</span><span class="go">›</span></div>` + (subRows[x[0]] || []).map(r => `<div class="arow subrow tap" ${r.attr}><span class="sw"></span><span class="al">${esc(r.name)}${r.note ? ` <small class="sub">${r.note}</small>` : ''}</span><span class="ap">${r.v > 0 ? (r.v / own * 100).toFixed(1) + '%' : ''}</span><span class="av">${whole(r.v, H)}</span><span class="go">›</span></div>`).join('')).join('')}
+       ${t.debt > 0.5 ? `<div class="arow tap" data-go="accounts"><span class="sw" style="background:var(--down)"></span><span class="al">Owed (cards, overdrafts, credit lines)</span><span class="ap"></span><span class="av down">−${whole(t.debt, H)}</span><span class="go">›</span></div>` : ''}
+@@ -1700,8 +1705,8 @@
+       <div class="arow tot"><span class="sw"></span><span class="al"><b>Net worth</b></span><span class="ap"></span><span class="av"><b>${whole(t.total, H)}</b></span><span class="go"></span></div></div>
+     <div class="sumcf"><div class="row" style="padding:0"><b>Cash flow, last ${n === 1 ? 'month (this month so far)' : n + ' months'}</b><span class="sub">${fmtDate(a)} – ${fmtDate(b)}</span></div>
+       <div class="segs" style="margin:8px 0">${CF_TABS.map(([k]) => `<button class="seg${n === k ? ' on' : ''}" data-act="cf-n" data-v="${k}">${k} mo</button>`).join('')}</div>
+-      <div class="ie3"><div class="stat tap" data-drill="MIN" data-d1="${a}" data-d2="${b}" data-dt="Money in"><div class="k">Money in</div><div class="v up">${whole(S.moneyIn, H)}</div></div><div class="stat tap" data-drill="MOUT" data-d1="${a}" data-d2="${b}" data-dt="Money out"><div class="k">Money out</div><div class="v down">${whole(S.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(net)}">${(net >= 0 ? '+' : '−') + whole(Math.abs(net), H)}</div></div></div>
+-      ${n > 1 ? `<div class="sub" style="margin-top:6px">${whole(S.moneyIn / n, H)} in and ${whole(S.moneyOut / n, H)} out a month on average</div>
++      <div class="ie3"><div class="stat tap" data-drill="MIN" data-d1="${a}" data-d2="${b}" data-dt="Money in"><div class="k">Money in</div><div class="v up">${whole(S.moneyIn, H)}</div></div><div class="stat tap" data-drill="MOUT" data-d1="${a}" data-d2="${b}" data-dt="Money out"><div class="k">Money out</div><div class="v down">${whole(S.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(net)}">${sgnW(net,H)}</div></div></div>
++      ${n > 1 ? `<div class="sub" style="margin-top:6px">${whole(knownDiv(S.moneyIn,n), H)} in and ${whole(knownDiv(S.moneyOut,n), H)} out a month on average</div>
+         <div class="iebars" style="grid-template-columns:repeat(${n},1fr)">${mlist.map(x => `<div class="ieb" title="${x.ym}: in ${whole(x.inn, H)}, out ${whole(x.out, H)}"><div class="iebp"><i class="in" style="height:${(x.inn / mx * 100).toFixed(1)}%"></i><i class="out" style="height:${(x.out / mx * 100).toFixed(1)}%"></i></div><span>${MONTHS[+x.ym.slice(5, 7) - 1][0]}</span></div>`).join('')}</div>
+         <div class="legend"><span><i class="lin"></i>Money in</span><span><i class="lout"></i>Money out</span></div>` : ''}
+       <p class="sub" style="margin:6px 0 0">Every deposit and payment in your accounts, plus rent and costs set on your properties; moves between your own accounts left out. The same as Cash flow › Reports. <span class="tap" data-go="money" style="text-decoration:underline">Open Cash flow ›</span></p></div></div>`;
+@@ -1715,7 +1720,7 @@
+     ${o.rows && o.rows.length ? `${o.rowsTitle ? `<div class="sumh">${o.rowsTitle}</div>` : ''}<div class="alloc">${o.rows.map(([n, v, c, note, attr]) => `<div class="arow ie${attr ? ' tap' : ''}"${attr ? ' ' + attr : ''}><span class="al">${n}${note ? `<span class="sub note">${note}</span>` : ''}</span><span class="av ${c || ''}">${v}</span><span class="ap"></span></div>`).join('')}</div>` : ''}
+     ${(o.foot || []).filter(Boolean).map(x => `<div class="sub" style="margin-top:6px">${x}</div>`).join('')}</div>`;
+ }
+-const sgnW = (v, c) => (v >= 0 ? '+' : '−') + whole(Math.abs(v), c);
++const sgnW = (v, c) => v == null ? '—' : (v >= 0 ? '+' : '−') + whole(Math.abs(v), c);
+ /* a swipe box is as tall as the page shown, not as tall as its tallest page */
+ function fitSwipe(s, i) {
+   const pg = s.children[i]; if (!pg) return;
+@@ -1788,28 +1793,28 @@
+ function renderMetals() {
+   setTitle('Precious metals');
+   const H = mcur(), hs = q("SELECT * FROM metal_holdings ORDER BY metal, COALESCE(purchase_date,'') DESC, abc(description)");
+-  let tv = 0, tc = 0, tvp = 0; for (const x of hs) { const st = holdingStats(x); if (st.valueM != null) { tv += st.valueM; if (st.costM != null) { tc += st.costM; tvp += st.valueM; } } }
++  let tv = 0, tc = 0, tvp = 0, missingValue=false; for (const x of hs) { if(x.purchase_date&&x.purchase_date>today()) continue; const st = holdingStats(x); if(st.valueM==null) missingValue=true; if (st.valueM != null) { tv += st.valueM; if (st.costM != null) { tc += st.costM; tvp += st.valueM; } } }
+   /* 1.30: summary: per metal, ounces, value, what you paid, the price per ounce against your average cost, and today's move */
+   const per = {}, yd = dstr(dnum(today()) - 1);
+-  for (const x of hs) { const st = holdingStats(x), m = per[x.metal] = per[x.metal] || { oz: 0, v: 0, c: 0, n: 0 }; m.oz += st.ozMine; m.n++; if (st.valueM != null) { m.v += st.valueM; m.c += st.costM || 0; } }
++  for (const x of hs) { if(x.purchase_date&&x.purchase_date>today()) continue; const st = holdingStats(x), m = per[x.metal] = per[x.metal] || { oz: 0, v: 0, c: 0, n: 0 }; m.oz += st.ozMine; m.n++; if (st.valueM != null) { m.v += st.valueM; if(st.costM!=null){m.c+=st.costM;m.paidV=(m.paidV||0)+st.valueM;m.paidOz=(m.paidOz||0)+st.ozMine;} } }
+   let day = 0; const mrows = METALS.filter(m => per[m.sym]).map(m => { const x = per[m.sym], spot = spotIn(m.sym, H), p0 = priceOn(m.sym, yd, H); if (spot != null && p0) day += (spot - p0) * x.oz;
+-    return [`${m.name} <small class="sub">${x.n} holding${x.n > 1 ? 's' : ''}</small>`, whole(x.v, H), '', `${x.oz.toFixed(x.oz < 10 ? 3 : 1)} oz · paid ${whole(x.c, H)}${x.c ? ` · <span class="${signCls(x.v - x.c)}">${pct(x.v / x.c - 1)}</span>` : ''}${x.oz && spot != null ? ` · your average ${money(x.c / x.oz, H, { dec: 0 })}/oz, now ${money(spot, H, { dec: 0 })}` : ''}`]; });
+-  let h = missingWarn() + (hs.length ? secSummary({ label: `Precious metals (${H})`, big: whole(tv, H), sub: [`${hs.length} holding${hs.length === 1 ? '' : 's'}`, day ? `<span class="${signCls(day)}">${sgnW(day, H)}</span> since yesterday's prices` : ''],
++    return [`${m.name} <small class="sub">${x.n} holding${x.n > 1 ? 's' : ''}</small>`, whole(x.v, H), '', `${x.oz.toFixed(x.oz < 10 ? 3 : 1)} oz · paid ${whole(x.c, H)}${x.c ? ` · <span class="${signCls(x.v - x.c)}">${pct(x.v / x.c - 1)}</span>` : ''}${x.paidOz && spot != null ? ` · known-cost average ${money(x.c / x.paidOz, H, { dec: 0 })}/oz, now ${money(spot, H, { dec: 0 })}` : ''}`]; });
++  let h = missingWarn() + (hs.length ? secSummary({ label: `Precious metals (${H})`, big: whole(missingValue?null:tv, H), sub: [`${hs.length} holding${hs.length === 1 ? '' : 's'}`, day ? `<span class="${signCls(day)}">${sgnW(day, H)}</span> since yesterday's prices` : ''],
+       stats: [['Paid (fees included)', whole(tc, H)], ['Up or down', sgnW(tvp - tc, H), signCls(tvp - tc)], ['Change', tc ? pct(tvp / tc - 1) : '—', signCls(tvp - tc)]], rows: mrows,
+       foot: ['<a href="#" data-go="markets">Prices, sources and the price chart are under Prices ›</a>'] }) : `<h2 class="sect">Summary</h2><div class="card empty">No metals yet.</div>`)
+     + `<h2 class="sect"${hs.length ? ` data-ftot="${esc(whole(tv, H))}"` : ''}>Your holdings</h2>`;
+   if (!hs.length) h += `<div class="card empty">No metals yet.</div>`;
+   for (const m of METALS) {
+     const mine = hs.filter(x => x.metal === m.sym); if (!mine.length) continue;
+-    let oz = 0, val = 0, cost = 0;
+-    const items = mine.map(x => { const s = holdingStats(x); oz += s.ozMine; if (s.valueM != null) { val += s.valueM; cost += s.costM || 0; }
++    let oz=0,val=0,cost=0,paidValue=0,unknown=false;
++    const items=mine.map(x=>{const s=holdingStats(x); if(!x.purchase_date||x.purchase_date<=today()){oz+=s.ozMine;if(s.valueM==null) unknown=true; else {val+=s.valueM;if(s.costM!=null){cost+=s.costM;paidValue+=s.valueM;}}}
+       return `<div class="txn" data-metal="${x.id}">
+         <div class="txn-top"><span class="ticon">${metalIcon(x.metal, x.form, 24)}</span><span class="txn-date">${x.purchase_date ? fmtDate(x.purchase_date) : 'No date'}</span><span class="txn-desc">${esc(x.description || m.name)}</span></div>
+         <div class="txn-body"><div class="sub">${FORMS[x.form] || 'Coin'} · ${fmtNum(x.quantity)} × ${fmtNum(x.weight)} ${x.unit === 'ozt' ? 'oz' : x.unit} · ${s.oz.toFixed(3)} oz pure<br>
+           paid ${(x.currency || H) !== H && s.costM != null ? money(s.costM / (s.share || 1), H) + ' (' + money(s.cost, x.currency) + ')' : money(s.cost, x.currency)}${s.fees ? ' · fees ' + money(s.fees, x.currency) : ''}${s.share < 0.9999 ? ` · your share ${+(s.share * 100).toFixed(2)}%` : ''}</div>
+         <div class="r"><div class="strongv">${s.valueM != null ? money(s.valueM, H) : money(s.value, x.currency)}</div>${(x.currency || H) !== H || s.share < 0.9999 ? `<div class="sub">${money(s.value, x.currency)}${s.share < 0.9999 ? ' whole' : ''}</div>` : ''}<div class="sub ${signCls(s.gain)}">${pct(s.gainPct)}</div></div></div></div>`; }).join('');   /* 1.56: in the same currency (and share) as the totals above it, so the rows add up */
+-    h += `<div class="card"><div class="phead"><span class="pbadge">${metalIcon(m.sym, 'coin', 30)}</span><div style="flex:1"><div class="row strong" style="padding:0"><span class="k">${m.name}</span><span class="v">${whole(val, H)}</span></div>
+-      <div class="sub">${oz.toFixed(3)} troy oz pure · paid ${whole(cost, H)} · <span class="${signCls(val - cost)}">${pct(cost ? (val - cost) / cost : null)}</span></div></div></div>
++    h += `<div class="card"><div class="phead"><span class="pbadge">${metalIcon(m.sym, 'coin', 30)}</span><div style="flex:1"><div class="row strong" style="padding:0"><span class="k">${m.name}</span><span class="v">${whole(unknown?null:val, H)}</span></div>
++      <div class="sub">${oz.toFixed(3)} troy oz pure · paid ${whole(cost, H)} · <span class="${signCls(paidValue - cost)}">${pct(cost ? (paidValue - cost) / cost : null)}</span></div></div></div>
+       <div class="txns">${items}</div></div>`;
+   }
+   h += `<button class="btn wide" data-act="add-metal">+ Add precious metal</button><button class="btn wide light" data-act="match-buys">Find these purchases in your accounts</button>`;
+@@ -2055,7 +2060,7 @@
+     const list = groups[type]; if (!list) continue; if (type === '_off') { offBody = body; body = ''; seenOff = true; }
+     let gsum = 0; const rowsH = list.map(a => {
+       const b = acctBalance(a.id), c = a.currency || H, share = shareOf(a), cr = a.type === 'credit';
+-      const mine = b ? b.balance * share : null, hv = conv(mine, c, H); if (hv != null && !a.no_total) { total += hv; gsum += hv; if (hv < 0) owed -= hv; }   /* 1.51: every account below zero, as on Overview */
++      const mine = b && b.balance != null ? b.balance * share : null, hv = conv(mine, c, H); if (hv != null && !a.no_total) { total += hv; gsum += hv; if (hv < 0) owed -= hv; }   /* 1.51: every account below zero, as on Overview */
+       if (mine != null && a.interest_rate && !cr && !a.no_total) yearly += conv(mine * a.interest_rate / 100, c, H) || 0;
+       const used = cr && a.credit_limit > 0 && b ? -b.balance / a.credit_limit : null;
+       const ex = cardExpiry(a), sub = [b ? (cr ? 'owed, ' : '') + fmtDate(b.date) : 'no balance yet', ex ? (ex.gone ? 'expired ' : 'expires ') + ex.label : '', a.institution, a.interest_rate && !cr ? a.interest_rate + '%' : '', shareOf(a) < 1 ? 'your share ' + shareLbl(a) : ''].filter(Boolean).map(esc).join(' · ');
+@@ -2077,12 +2082,12 @@
+     const off = open.filter(a => reconPeriods(a).some(pOff)), waits = open.reduce((n, a) => { const pf = pendFrom(a.id); return n + (pf ? q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND date>=?', [a.id, a.id, pf]).filter(t => isWaiting(t, a.id)).length : 0); }, 0);
+     const exp = typeof expiringCards === 'function' ? expiringCards() : [];
+     h = h.replace(/<h2 class="sect">Total<\/h2><div class="card hero">[\s\S]*$/, '') + secSummary({
+-      label: `Cash & bank (${H})`, big: whole(total, H),
++      label: `Cash & bank (${H})`, big: whole(totals().cash, H),
+       sub: [`${open.length} account${open.length === 1 ? '' : 's'}: ${[nB && nB + ' bank', nC && nC + ' credit card' + (nC > 1 ? 's' : ''), nK && nK + ' cash'].filter(Boolean).join(', ')}`],
+-      stats: [['In accounts', whole(total + owed, H)], ['Owed',  owed > 0.005 ? '−' + whole(owed, H) : whole(0, H), owed > 0.005 ? 'down' : ''], limit ? ['Credit left', whole(Math.max(0, limit - used), H) + ` <small>(${Math.round(used / limit * 100)}% used)</small>`, used / limit > 0.7 ? 'down' : ''] : ['Interest a year', yearly ? '≈ ' + whole(yearly, H) : '—']],
++      stats: [['In accounts', whole(knownAdd(totals().cash,owed), H)], ['Owed',  owed > 0.005 ? '−' + whole(owed, H) : whole(0, H), owed > 0.005 ? 'down' : ''], limit ? ['Credit left', whole(Math.max(0, limit - used), H) + ` <small>(${Math.round(used / limit * 100)}% used)</small>`, used / limit > 0.7 ? 'down' : ''] : ['Interest a year', yearly ? '≈ ' + whole(yearly, H) : '—']],
+       rowsTitle: 'Money in and out',
+-      rows: [['This month', sgnW(S.moneyIn - S.moneyOut, H), signCls(S.moneyIn - S.moneyOut), `in ${whole(S.moneyIn, H)} · out ${whole(S.moneyOut, H)}`, 'data-go="money"'],
+-             ['3-month average', sgnW((S3.moneyIn - S3.moneyOut) / 3, H), signCls(S3.moneyIn - S3.moneyOut), `in ${whole(S3.moneyIn / 3, H)} · out ${whole(S3.moneyOut / 3, H)}`, 'data-go="money"']],
++      rows: [['This month', sgnW(knownDiff(S.moneyIn,S.moneyOut), H), signCls(knownDiff(S.moneyIn,S.moneyOut)), `in ${whole(S.moneyIn, H)} · out ${whole(S.moneyOut, H)}`, 'data-go="money"'],
++             ['3-month average', sgnW(knownDiv(knownDiff(S3.moneyIn,S3.moneyOut),3), H), signCls(knownDiff(S3.moneyIn,S3.moneyOut)), `in ${whole(knownDiv(S3.moneyIn,3), H)} · out ${whole(knownDiv(S3.moneyOut,3), H)}`, 'data-go="money"']],
+       foot: [limit && yearly ? `About ${whole(yearly, H)} interest a year on savings` : '',
+              off.length ? `<span class="tap warn-t" data-act="recon" data-id="">⚠ ${off.length} account${off.length > 1 ? 's do' : ' does'} not match the bank: Reconcile ›</span>` : (open.length ? '<span class="up">✓ Every account matches the bank</span>' : ''),
+              waits ? `${waits} entr${waits === 1 ? 'y' : 'ies'} not in a bank file yet` : '',
+@@ -3119,7 +3124,7 @@
+   else if (d.addsub) catForm(null, +d.addsub);
+   else if (d.addcat) catForm(null, null, d.addcat);
+   else if (d.rp) { state.rp = d.rp; const st = view().scrollTop; render(); view().scrollTop = st; }
+-  else if (d.remdo) { const r = q('SELECT * FROM recurring WHERE id=?', [+d.remdo])[0]; if (r) { addFromRecurring(r, r.next_date); advance(r); save(); toast('Added'); render(); } }
++  else if (d.remdo) { const r = q('SELECT * FROM recurring WHERE id=?', [+d.remdo])[0]; if (r) { try { if(postRecurring(r,r.next_date)==null) return bad('Account is sealed; nothing added.'); } catch(e) {return bad(e.message);} save(); toast('Added'); render(); } }
+   else if (d.remskip) { const r = q('SELECT * FROM recurring WHERE id=?', [+d.remskip])[0]; if (r) { advance(r); save(); toast('Skipped this time'); render(); } }
+   else if (d.ie) { state.ieRange = d.ie; const st = view().scrollTop; render(); view().scrollTop = st; }
+   else if (d.unfav) { setFavs(favs().filter(c => c !== d.unfav)); const st = view().scrollTop; render(); view().scrollTop = st; }
+@@ -3693,7 +3698,7 @@
+         if (Math.abs(left) > 0.005) ev.push(Object.assign({}, base, { cls: 'inc', group: 'Other property income', v: left, label: 'Difference in what ' + who + ' paid you' })); };
+       if (l.startsWith('property:')) { const [, pid, kind] = l.split(':'); propLine(pid, kind); continue; }
+       if (top && (top.id === corr || top.id === XC0)) continue;
+-      if (l.startsWith('loan:') && l.endsWith(':int')) { ev.push(Object.assign(E, { cls: 'spend', group: 'Interest on loans you owe', v: -sgn * raw })); continue; }   /* 3.11 */
++      if (l.startsWith('loan:') && l.endsWith(':int')) { ev.push(Object.assign(E, { cls: owes(LO[+l.split(':')[1]])?'spend':'inc', group: owes(LO[+l.split(':')[1]])?'Interest on loans you owe':'Interest on loans you made', v: owes(LO[+l.split(':')[1]])?-sgn*raw:sgn*raw })); continue; }   /* 3.11 */
+       if (l.startsWith('loan:') && owes(LO[+l.split(':')[1]])) { ev.push(Object.assign(E, { cls: 'cap', group: t.kind === 'in' ? 'Loans you took' : 'Loans you owe (principal paid)', v: raw })); continue; }
+       if (l.startsWith('loan:') && (!top || top.kind === 'save')) { const lo = LO[+l.split(':')[1]]; if (lo && lo.written_off && t.date > lo.written_off && t.kind === 'in') ev.push(Object.assign(E, { cls: 'inc', group: 'Recovered from loans written off', v: raw })); else ev.push(Object.assign(E, { cls: 'cap', group: 'Loans (principal)', v: raw })); continue; }
+       if (top && top.kind === 'save') { ev.push(Object.assign(E, { cls: 'cap', group: C.label(t.category_id), v: raw })); continue; }
+@@ -4010,6 +4015,7 @@
+   const c2 = a2.currency || home(), U2 = v => Math.round(v * minorOf(c2)), k2 = ckKey(t.to_date || t.date, t.created), out = U1(t.amount);
+   const P = [[t.transit === 2 ? 'T' : 'A:' + t.account_id, c1, -out, k1]];
+   const toAcc = t.transit === 1 ? 'T' : 'A:' + t.to_account_id;
++  if (c1 === c2 && t.to_est) { P.push(['X',c1,out,k1]); if (t.transit !== 1) P.push([toAcc,c2,null,k2]); return P; }
+   if (c1 === c2 && !(t.to_amount > 0)) { P.push([toAcc, c2, out, k2]); return P; }
+   if (c1 === c2) { const got = U2(t.to_amount); P.push([toAcc, c2, got, k2]); if (got !== out) P.push(['D', c1, out - got, k1]); return P; }
+   P.push(['X', c1, out, k1]);
+@@ -4031,7 +4037,7 @@
+   }
+ }
+ function journalSync(full) {
+-  const A = Object.fromEntries(q('SELECT id, currency, type FROM accounts').map(a => [a.id, a])), ah = JSON.stringify(Object.values(A).map(a => [a.id, a.currency || '', a.type]));
++  const A = Object.fromEntries(q('SELECT id, currency, type FROM accounts').map(a => [a.id, a])), ah = 'repair1:' + JSON.stringify(Object.values(A).map(a => [a.id, a.currency || '', a.type]));
+   let began = false;
+   try { db.exec('BEGIN'); began = true; } catch (e) { began = false; }   /* inside an outer transaction already: part of it */
+   try {
+@@ -4490,10 +4496,26 @@
+   const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+   return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
+ }
++// Nested savepoints also work inside an import or other outer transaction.
++function financeAtomic(name, fn) {
++  db.exec('SAVEPOINT '+name);
++  try { const v=fn(); db.exec('RELEASE '+name); return v; }
++  catch(e) { db.exec('ROLLBACK TO '+name); db.exec('RELEASE '+name); BALC={}; clearCats(); throw e; }
++}
+ function addFromRecurring(r, date) {
+-  if (q('SELECT 1 FROM accounts WHERE sealed=1 AND id IN (?, ?)', [r.account_id, r.to_account_id || 0]).length) return;   /* 3.23: a sealed account takes nothing new */
++  if (q('SELECT 1 FROM accounts WHERE sealed=1 AND id IN (?, ?)', [r.account_id, r.to_account_id || 0]).length) return null;   /* 3.23: a sealed account takes nothing new */
+   run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+     [r.account_id, date, r.kind, r.amount, r.category_id, r.payee, r.note, r.to_account_id, r.link, r.id, Date.now()]);
++  return q('SELECT last_insert_rowid() id')[0].id;
++}
++function postRecurring(r,date) {
++  return financeAtomic('finance_recurring',()=>{
++    const old=q('SELECT id FROM transactions WHERE recurring_id=? AND date=?',[r.id,date]);
++    if(old.length>1) throw Error('Duplicate recurring entries need reconciliation.');
++    const id=old.length?old[0].id:addFromRecurring(r,date);
++    if(id==null) return null;
++    advance(r); return id;
++  });
+ }
+ function advance(r) {
+   if (!r.day && FREQ_MONTHS[r.freq]) { r.day = +r.next_date.slice(8, 10); run('UPDATE recurring SET day=? WHERE id=?', [r.day, r.id]); }
+@@ -4505,7 +4527,9 @@
+   let added = 0;
+   for (let guard = 0; guard < 400; guard++) {
+     const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date<=? ORDER BY next_date LIMIT 1", [today()])[0];
+-    if (!r) break; addFromRecurring(r, r.next_date); advance(r); added++;
++    if (!r) break;
++    try { if(postRecurring(r,r.next_date)==null) { toast('Recurring payment not posted: account is sealed.'); break; } added++; }
++    catch(e) { toast('Recurring payment not posted: '+e.message); break; }
+   }
+   if (added) { save('auto'); toast(added + ' recurring transaction' + (added > 1 ? 's' : '') + ' added'); }
+   try { if (pinDivLinks()) save('auto'); } catch (e) { console.log('divlinks', e); }
+@@ -4849,7 +4873,7 @@
+     const fxNums = () => { const g = num(fxEl('amount').value), r = num(fxEl('xrate').value), rc = num(fxEl('to_amount').value), f = num(fxEl('fee').value) || 0, side = fxEl('fee_side').value;
+       return { g, r, rc, f: f > 0 ? f : 0, side, fc: fxCur(fxEl('account_id').value), tc: fxCur((fxEl('to_account_id') || {}).value) }; };
+     var fxCalc = function (from) {
+-      const xw = box.querySelector('#fx-wrap'); if (!xw || xw.style.display === 'none') return; const X = fxNums(), dec = 6, show = (n, v) => { fxEl(n).value = v == null || !isFinite(v) ? '' : fmtNum(+v.toFixed(n === 'xrate' ? dec : 2)); };
++      const xw = box.querySelector('#fx-wrap'); if (!xw || xw.style.display === 'none') return; const X = fxNums(), dec = 6, show = (n, v) => { fxEl(n).value = v == null || !isFinite(v) ? '' : fmtNum(n==='xrate'?+v.toFixed(dec):roundCurrency(v,X.tc)); };
+       box.querySelector('[data-r=xrl]').textContent = `Rate: 1 ${X.fc} = ? ${X.tc}`;
+       box.querySelector('[data-r=fsf]').textContent = `paid on top, in ${X.fc} (the currency you give)`; box.querySelector('[data-r=fst]').textContent = `taken from the ${X.tc} you receive`;
+       const fTo = X.side === 'to' ? X.f : 0;
+@@ -4862,7 +4886,7 @@
+         info.push(`Market rate that day: 1 ${Y.fc} = ${fmtNum(+m.toFixed(6))} ${Y.tc}. ` + (Math.abs(pct) < 0.05 ? 'The same as the market.' : `The rate you got is ${fmtNum(+Math.abs(pct).toFixed(2))}% ${pct < 0 ? 'lower' : 'higher'}${lost != null ? ` (about ${money(Math.abs(lost), Y.fc)} ${pct < 0 ? 'less' : 'more'} than at the market rate)` : ''}: for information only.`)); }
+       if (Y.f > 0) info.push(`Fee ${money(Y.f, Y.side === 'to' ? Y.tc : Y.fc)}: counted as spending (Currency exchange fees).${Y.side === 'from' && Y.g > 0 ? ` ${money(Y.g + Y.f, Y.fc)} leaves ${esc((accts.find(a => String(a.id) === String(fxEl('account_id').value)) || {}).name || 'the account')}.` : ''}`);
+       box.querySelector('[data-r=xinfo]').innerHTML = info.join('<br>'); };
+-    if (t.fee > 0 && t.fee_side !== 'to' && t.kind === 'transfer') fxEl('amount').value = fmtNum(+(t.amount - t.fee).toFixed(2));   /* the form shows the amount exchanged; the fee is beside it */
++    if (t.fee > 0 && t.fee_side !== 'to' && t.kind === 'transfer') fxEl('amount').value = fmtNum(roundCurrency(t.amount-t.fee,fxCur(fxEl('account_id').value)));   /* the form shows the amount exchanged; the fee is beside it */
+     for (const [n, k] of [['xrate', 'rate'], ['to_amount', 'recv'], ['amount', 'amount'], ['fee', 'fee'], ['fee_side', 'fee']]) { const el = fxEl(n); if (!el) continue;
+       el.addEventListener('input', () => { if (k === 'rate' || k === 'recv') fxLast = k; fxCalc(k === 'fee' ? (fxLast === 'rate' ? 'rate' : 'fee') : k); }); el.addEventListener('change', () => fxCalc()); }
+     fxEl('date').addEventListener('change', () => fxCalc());
+@@ -4872,15 +4896,16 @@
+     const lopts = linkOptions('').replace('<option value="">Not linked</option>', '<option value="">Choose…</option>') + catSplitOptions();
+     const spRow = (l, a) => { const d0 = document.createElement('div'); d0.className = 'splrow'; d0.innerHTML = `<select>${lopts}</select><input class="spa" inputmode="decimal" placeholder="Amount" value="${a ? fmtNum(a) : ''}"><button type="button" class="iconbtn" data-sp="del" aria-label="Remove">✕</button>`; d0.querySelector('select').value = l || ''; srows.append(d0); };
+     const spRead = () => [...srows.querySelectorAll('.splrow')].map(r => ({ l: r.querySelector('select').value, a: num(r.querySelector('.spa').value) }));
+-    const spLeft = () => { const tot = num(box.querySelector('[name=amount]').value) || 0, used = spRead().reduce((x, r) => x + (r.a || 0), 0), left = Math.round((tot - used) * 100) / 100;
+-      sbox.querySelector('.splleft').innerHTML = Math.abs(left) < 0.005 ? '<span class="up">✓ The parts add up to the full amount</span>' : `<span class="warn-t">${left > 0 ? 'Still to divide' : 'Too much by'}: ${fmtNum(Math.abs(left))}</span>`; return left; };
++    const spCurrency=()=>fxCur(fxEl('account_id').value);
++    const spLeft = () => { const tot = num(box.querySelector('[name=amount]').value) || 0, used = spRead().reduce((x, r) => x + (r.a || 0), 0), left = roundCurrency(tot-used,spCurrency());
++      sbox.querySelector('.splleft').innerHTML = left === 0 ? '<span class="up">✓ The parts add up to the full amount</span>' : `<span class="warn-t">${left > 0 ? 'Still to divide' : 'Too much by'}: ${fmtNum(Math.abs(left))}</span>`; return left; };
+     const spShow = () => { sbox.hidden = lsel.value !== 'split'; if (!sbox.hidden && !srows.children.length) { const P = splitParts(t); if (P.length) P.forEach(x => spRow(x.l, x.a)); else { spRow('', 0); spRow('', 0); } } if (!sbox.hidden) spLeft(); };
+     lsel.addEventListener('change', spShow); lsel.addEventListener('change', () => { const w = box.querySelector('#formonth-wrap'); if (w) { w.hidden = !/:(payout|rent)$/.test(lsel.value); if (!w.hidden && !w.querySelector('input').value) w.querySelector('input').value = (box.querySelector('[name=date]').value || today()).slice(0, 7); } }); sbox.addEventListener('input', spLeft); box.querySelector('[name=amount]').addEventListener('input', () => { if (!sbox.hidden) spLeft(); });
+     sbox.addEventListener('click', e => { const b = e.target.closest('[data-sp]'); if (!b) return; const k = b.dataset.sp;
+       if (k === 'add') { const left = spLeft(); spRow('', left > 0 ? left : 0); }
+       if (k === 'del') { b.closest('.splrow').remove(); }
+-      if (k === 'even') { const R = [...srows.querySelectorAll('.splrow')], tot = num(box.querySelector('[name=amount]').value) || 0; if (!R.length) return; const each = Math.floor(tot / R.length * 100) / 100;
+-        R.forEach((r, i) => r.querySelector('.spa').value = fmtNum(i === R.length - 1 ? Math.round((tot - each * (R.length - 1)) * 100) / 100 : each)); }
++      if (k === 'even') { const R = [...srows.querySelectorAll('.splrow')], tot = num(box.querySelector('[name=amount]').value) || 0; if (!R.length) return; const u=minorOf(spCurrency()), each = Math.floor(tot / R.length * u) / u;
++        R.forEach((r, i) => r.querySelector('.spa').value = fmtNum(i === R.length - 1 ? roundCurrency(tot-each*(R.length-1),spCurrency()) : each)); }
+       spLeft(); });
+     spShow();
+     box.querySelectorAll('[name=kind]').forEach(r => r.onchange = sync); ['account_id', 'to_account_id'].forEach(n => { const e2 = box.querySelector(`[name=${n}]`); if (e2) e2.addEventListener('change', sync); }); const fr = box.querySelector('[name=freq]'); if (fr) fr.onchange = sync; sync();
+@@ -4921,8 +4946,9 @@
+         if (lk) { const st0 = d.clr == null ? t0.clr : d.clr; if (st0 !== 'r' && t0.clr === 'r' && st0 !== 'c') return bad('Unlock it first (the link under the form).');
+           run('UPDATE transactions SET category_id=?, payee=?, note=? WHERE id=?', [t0.kind === 'transfer' ? null : (+d.category_id || null), t0.kind === 'transfer' ? t0.payee : (d.payee || '').trim(), (d.note || '').trim(), id]);
+           markUser(); save(); closeSheet(); render(); return toast('Saved (the amount, date and account stay locked)'); } }
+-      if (!(amt > 0)) return bad('Enter the amount.');
+-      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
++      if (!(amt > 0) || !Number.isFinite(amt)) return bad('Enter the amount.');
++      const scur=fxCur(d.account_id); if(Math.abs(amt-roundCurrency(amt,scur))>1e-9) return bad('Use the correct decimal precision for '+scur+'.');
++      if (!d.date || toIso(d.date,false)!==d.date) return bad('Enter a valid date.');
+       if (kind === 'transfer' && d.to_account_id === d.account_id) return bad('Choose two different accounts.');
+       { const [lk0, lid] = String(d.link || '').split(':'), tb = { property: 'properties', asset: 'other_assets', metal: 'metal_holdings' }[lk0];   /* 1.56: not before it was bought */
+         const pd = tb && lid ? (q(`SELECT purchase_date d FROM ${tb} WHERE id=?`, [+lid])[0] || {}).d : null;
+@@ -4935,20 +4961,24 @@
+       if (kind === 'transfer' && d.to_account_id === 'new') return bad('Create the new account first (or choose an account).');
+       const isFx = kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7]), fee0 = isFx ? num(d.fee || '') : null;   /* 3.12 */
+       if (isFx && (Number.isNaN(fee0) || fee0 < 0)) return bad('Check the fee.');
+-      const feeV = isFx && fee0 > 0 ? Math.round(fee0 * 100) / 100 : null, feeSide = feeV ? (d.fee_side === 'to' ? 'to' : 'from') : null;
+-      if (feeV && feeSide === 'from') vals[3] = Math.round((vals[3] + feeV) * 100) / 100;   /* what leaves the account: the amount exchanged and the fee */
++      const fc=cuOf(vals[0]),tc=cuOf(vals[7]), feeCur=d.fee_side==='to'?tc:fc;
++      if(isFx && fee0>0 && Math.abs(fee0-roundCurrency(fee0,feeCur))>1e-9) return bad('Use the correct fee precision for '+feeCur+'.');
++      if(isFx && (Number.isNaN(ta0)||ta0<0||ta0>0&&Math.abs(ta0-roundCurrency(ta0,tc))>1e-9)) return bad('Check the received amount and currency precision.');
++      const feeV = isFx && fee0 > 0 ? roundCurrency(fee0,feeCur) : null, feeSide = feeV ? (d.fee_side === 'to' ? 'to' : 'from') : null;
++      if (feeV && feeSide === 'from') vals[3] = roundCurrency(vals[3]+feeV,fc);   /* what leaves the account: the amount exchanged and the fee */
+       /* 2.0: the amount received is always kept, so a rate change later never moves either balance */
+       let toAmount = null, toEst = null; if (kind === 'transfer' && cuOf(vals[0]) !== cuOf(vals[7])) { if (ta0 > 0) { toAmount = ta0; if (t.to_est && t.to_amount > 0 && Math.abs(ta0 - t.to_amount) < 0.0005 && !box.querySelector('[name=to_confirm]')?.checked) toEst = 1; } else { const cv = conv(vals[3] - (feeSide === 'from' ? feeV : 0), cuOf(vals[0]), cuOf(vals[7]));
+         if (cv == null) return bad(`There is no ${cuOf(vals[0])} to ${cuOf(vals[7])} rate yet: enter what arrived in the other account (see your statement).`);
+         if (!await ask(`What arrived in the other account is not entered. Save it with ${money(cv, cuOf(vals[7]))} (today's rate) as an ESTIMATE? An estimate is not counted: the other account shows — until a bank file or you give the real amount (To check reminds you).`, 'Save with the estimate')) return;
+-        toAmount = Math.round(cv * 100) / 100; toEst = 1; } }
++        toAmount = roundCurrency(cv,tc); toEst = 1; } }
+       const nbw0 = box.querySelector('#nobal-wrap'), nb0 = isExpRent(t) ? 1 : nbw0 && !nbw0.hidden && d.nobal === '1' ? 1 : null;
+       let spl = null; if (d.link === 'split') { const P = spRead().filter(x => x.l || x.a);
+         if (P.length < 2 || P.some(x => !x.l || !(x.a > 0))) return bad('Choose a place and an amount for each part (at least two), or choose a single link.');
+-        if (Math.abs(spLeft()) >= 0.005) return bad('The parts must add up to the full amount.');
++        if(P.some(x=>Math.abs(x.a-roundCurrency(x.a,scur))>1e-9)) return bad('Use the correct decimal precision for each part.');
++        if (spLeft()!==0) return bad('The parts must add up to the full amount.');
+         for (const x of P) { if (x.l.startsWith('cat:')) continue; const pd = (x.l.startsWith('property:') ? q('SELECT purchase_date d FROM properties WHERE id=?', [+x.l.split(':')[1]])[0] : null) || {}; if (pd.d && d.date < pd.d) return bad(`${linkLabel(x.l).split(' › ')[0]} was bought on ${fmtDate(pd.d)}, after this payment.`); }
+         if (d.freq) return bad('A repeating payment cannot be split yet: save it without repeating, or link it to one place.');
+-        spl = JSON.stringify(P.map(x => ({ l: x.l, a: Math.round(x.a * 100) / 100 }))); }
++        spl = JSON.stringify(P.map(x => ({ l: x.l, a: roundCurrency(x.a,scur) }))); }
+       if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, to_est=?, nobal=?, link_split=?, fee=?, fee_side=? WHERE id=?', [toAmount, toEst, nb0, spl, feeV, feeSide, id]);
+         const sc = box.querySelector('[name=clr]'); if (sc) { const v = sc.value, was = t.clr;   /* 3.23: the status */
+           if (v === 'v') run("UPDATE transactions SET clr='v', nobal=1 WHERE id=?", [id]);
+@@ -5628,7 +5658,7 @@
+   let bigChange = null;
+   for (const [k, v] of Object.entries(cur.out)) { const pv = prev.out[k] || 0, d = v - pv; if (Math.abs(d) > 20 && (!bigChange || Math.abs(d) > Math.abs(bigChange[1]))) bigChange = [k, d, pv]; }
+   if (bigChange && prev.total > 0) notes.push(`Biggest change: <b>${esc(bigChange[0])}</b> ${bigChange[1] > 0 ? 'up' : 'down'} ${whole(Math.abs(bigChange[1]), H)}.`);
+-  if (cur.totalIn > 0) notes.push(`You kept <b class="${signCls(cur.totalIn - cur.total)}">${Math.round((cur.totalIn - cur.total) / cur.totalIn * 100)}%</b> of your income (household only).`);
++  if (cur.totalIn > 0) notes.push(`You kept <b class="${signCls(knownDiff(cur.totalIn,cur.total))}">${Math.round((knownDiff(cur.totalIn,cur.total)) / cur.totalIn * 100)}%</b> of your income (household only).`);
+   if (cur.count) notes.push(`On average ${whole(cur.total / len, H)} a day, ${whole(cur.total / months, H)} a month.`);
+   const unsorted = q("SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND date>=? AND date<=?", [a, b])[0].n;
+   if (unsorted) notes.push(`<b>${unsorted}</b> transaction${unsorted > 1 ? 's have' : ' has'} no category yet: tap one under Transactions to choose; the others from the same payee follow, and future imports remember it.`);
+@@ -5639,10 +5669,10 @@
+   for (const l of q(`SELECT * FROM loans WHERE closed=0 AND ${LENT} AND due_date<?`, [today()])) { const s = loanStats(l); if (s.owed > 0.005) notes.push(`<span class="down">${esc(l.person)} is late repaying ${money(s.owed, l.currency || H)} (due ${fmtDate(l.due_date)}).</span>`); }
+   for (const c of q("SELECT * FROM accounts WHERE type='credit' AND credit_limit>0")) { const bl = acctBalance(c.id); if (bl && -bl.balance / c.credit_limit > 0.7) notes.push(`<span class="down">${esc(c.name)} is at ${Math.round(-bl.balance / c.credit_limit * 100)}% of its limit.</span>`); }
+   const max = sorted.length ? sorted[0][1] : 1;
+-  let h = `<h2 class="sect" data-ftot="${esc(sgnW(cur.totalIn - cur.total, H))} left">Reports</h2><div class="btns" style="margin:0 0 8px"><button class="btn light" data-act="rep-out" data-d1="${a}" data-d2="${b}">🖨 Print, PDF or copy</button><button class="btn light" data-act="rep-check">✓ Check my reports${(() => { const n = BALC.__rcn ?? (BALC.__rcn = reportsCheck().filter(x => x.k !== 'unc').length); return n ? ` <span class="odbadge">${n}</span>` : ''; })()}</button><button class="btn light" data-act="asset-report">📊 Properties and assets: money report</button></div><div class="card"><div class="segs">${segs}</div>
+-    <div class="ie3"><div class="stat tap"${D('IN', 'Income')}><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat tap"${D('OUT', 'Spending')}><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over <small class="sub">(actual money only)</small></div><div class="v ${signCls(cur.totalIn - cur.total)}">${whole(cur.totalIn - cur.total, H)}</div></div></div>
++  let h = `<h2 class="sect" data-ftot="${esc(sgnW(knownDiff(cur.totalIn,cur.total), H))} left">Reports</h2><div class="btns" style="margin:0 0 8px"><button class="btn light" data-act="rep-out" data-d1="${a}" data-d2="${b}">🖨 Print, PDF or copy</button><button class="btn light" data-act="rep-check">✓ Check my reports${(() => { const n = BALC.__rcn ?? (BALC.__rcn = reportsCheck().filter(x => x.k !== 'unc').length); return n ? ` <span class="odbadge">${n}</span>` : ''; })()}</button><button class="btn light" data-act="asset-report">📊 Properties and assets: money report</button></div><div class="card"><div class="segs">${segs}</div>
++    <div class="ie3"><div class="stat tap"${D('IN', 'Income')}><div class="k">Income</div><div class="v up">${whole(cur.totalIn, H)}</div></div><div class="stat tap"${D('OUT', 'Spending')}><div class="k">Spending</div><div class="v down">${whole(cur.total, H)}</div></div><div class="stat"><div class="k">Left over <small class="sub">(actual money only)</small></div><div class="v ${signCls(knownDiff(cur.totalIn,cur.total))}">${whole(knownDiff(cur.totalIn,cur.total), H)}</div></div></div>
+     <div class="flowbox"><div class="flowh">Money in and out <small class="sub">every deposit and payment, except moves between your own accounts</small></div>
+-      <div class="ie3"><div class="stat tap"${D('MIN', 'Money in')}><div class="k">Money in</div><div class="v up">${whole(cur.moneyIn, H)}</div></div><div class="stat tap"${D('MOUT', 'Money out')}><div class="k">Money out</div><div class="v down">${whole(cur.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(cur.moneyIn - cur.moneyOut)}">${whole(cur.moneyIn - cur.moneyOut, H)}</div></div></div>
++      <div class="ie3"><div class="stat tap"${D('MIN', 'Money in')}><div class="k">Money in</div><div class="v up">${whole(cur.moneyIn, H)}</div></div><div class="stat tap"${D('MOUT', 'Money out')}><div class="k">Money out</div><div class="v down">${whole(cur.moneyOut, H)}</div></div><div class="stat"><div class="k">Net</div><div class="v ${signCls(knownDiff(cur.moneyIn,cur.moneyOut))}">${whole(knownDiff(cur.moneyIn,cur.moneyOut), H)}</div></div></div>
+       ${Object.keys(cur.flowIn).length || Object.keys(cur.flowOut).length ? `<div class="alloc">${Object.entries(cur.flowIn).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie tap"${D('fin:' + k, 'In: ' + k)}><span class="al">In: ${esc(k)}</span><span class="av up">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}${Object.entries(cur.flowOut).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div class="arow ie tap"${D('fout:' + k, 'Out: ' + k)}><span class="al">Out: ${esc(k)}</span><span class="av down">${whole(v, H)}</span><span class="ap"></span></div>`).join('')}</div><p class="sub" style="margin:6px 0 0">These lines are money in and out, but not income or spending: savings, loans repaid or lent, and moves to accounts not in the app.</p>` : ''}</div>
+     ${notes.length ? `<ul class="notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : '<p class="sub">Add transactions to see your reports.</p>'}</div>`;
+   h += breakdownHtml(a, b);
+@@ -5700,16 +5730,16 @@
+ function standTable(t, H, out) {
+   const m = v => v == null ? '—' : whole(v, H), td = (v, cls) => `<td class="n${cls ? ' ' + cls : ''}">${v}</td>`, sgn = v => v == null ? '' : v >= 0 ? 'up' : 'down';
+   { const pr = []; let pv = 0, pp = 0; let mv = 0, mc = 0, mvAll = 0;
+-    for (const x of q('SELECT * FROM metal_holdings')) { const s2 = holdingStats(x); if (s2.valueHome == null) continue; mvAll += s2.valueHome; if (s2.costHome != null) { mv += s2.valueHome; mc += s2.costHome; } }
+-    let lv = 0, ll = 0; for (const l of q(`SELECT * FROM loans WHERE (closed=0 OR closed IS NULL) AND ${LENT}`)) { const s2 = loanStats(l), c = l.currency || H; lv += conv(s2.owed, c, H) || 0; ll += conv(l.amount, c, H) || 0; }
++    for (const x of q('SELECT * FROM metal_holdings')) { if(x.purchase_date && x.purchase_date>today()) continue; const s2 = holdingStats(x); if (s2.valueHome == null) continue; mvAll += s2.valueHome; if (s2.costHome != null) { mv += s2.valueHome; mc += s2.costHome; } }
++    let lv = 0, ll = 0; for (const l of q(`SELECT * FROM loans WHERE (closed=0 OR closed IS NULL) AND ${LENT}`)) { const s2 = loanStats(l), c = l.currency || H; lv += conv(s2.owed*shareOf(l), c, H) || 0; ll += conv(l.amount*shareOf(l), c, H) || 0; }
+     let pnet = 0; for (const p of q('SELECT * FROM properties')) { const s2 = propertyStats(p); pnet += conv((s2.sumNet || 0) * s2.share, p.currency || H, H) || 0; }
+     const row = (l, v, paid, note, noCh) => { const ch = !noCh && paid != null && v != null ? v - paid : null; if (ch != null) { pv += v; pp += paid; } pr.push(`<tr><td>${l}${note ? `<div class="psub">${note}</div>` : ''}</td>${td(v < 0 ? '−' + m(-v) : m(v), v < 0 ? 'down' : '')}${td(paid != null ? m(paid) : '')}${td(ch != null ? (ch >= 0 ? '+' : '−') + m(Math.abs(ch)) : '', sgn(ch))}${td(ch != null && paid ? pct(ch / paid) : '', sgn(ch))}</tr>`); };
+-    row('Bank accounts & cash', t.cash + (t.debt || 0));
++    row('Bank accounts & cash', knownAdd(t.cash,t.debt)); if(t.transit) row('Money in transit',t.transit);
+     if (t.inv) row('Investments', t.inv, t.invCost, 'value and book cost of what you hold now; dividends and sales are in Investments');
+     if (t.debt > 0.005) row('Owed (cards, overdrafts, credit lines)', -t.debt);
+     if (t.borrowed > 0.005) row('Loans you owe (mortgage, car loan…)', -t.borrowed);
+     if (t.re) row('Real estate', t.re, t.reInvested, `value change only; rent less costs since bought: ${pnet >= 0 ? '+' : '−'}${m(Math.abs(pnet))}`);
+-    if (mvAll) row('Precious metals', mvAll, mc || null, mvAll - mv > 0.5 ? `change counted on holdings with a price paid (${m(mv)} of ${m(mvAll)})` : '');
++    if (mvAll || t.metals==null) { row('Precious metals',t.metals,null,'total value',true); if(mc || mv) row('Metals with known acquisition cost',mv,mc,'subset of precious metals; not an additional asset'); }
+     if (t.loans) row('Loans you made, still owed', lv, ll, 'still owed, and what you lent, on open loans', true);
+     if (t.other) row('Other assets', t.other, t.otherCost || null);
+     if (out) { out.pv = pv; out.pp = pp; }
+@@ -5947,10 +5977,14 @@
+    (simple interest by days: an estimate; the lender's statement is what counts, and the split can be changed on each payment) */
+ function oweInterest(l, day, exceptId) {
+   if (!l || !l.rate || day < l.date) return 0;
+-  let bal = +l.amount, last = l.date;
+-  for (const p of q('SELECT * FROM loan_payments WHERE loan_id=? AND date<=? ORDER BY date, id', [l.id, day])) { if (p.id === exceptId) continue; bal -= p.principal || 0; last = p.date; }
+-  if (bal <= 0.005) return 0;
+-  return Math.round(bal * l.rate / 100 * Math.max(0, dnum(day) - dnum(last)) / 365 * 100) / 100;
++  let bal=+l.amount,last=l.date,accrued=0;
++  for (const p of q('SELECT * FROM loan_payments WHERE loan_id=? AND date<=? ORDER BY date,id',[l.id,day])) {
++    if (p.id===exceptId || p.date<last) continue;
++    accrued += Math.max(0,bal)*l.rate/100*(dnum(p.date)-dnum(last))/365;
++    accrued = Math.max(0,accrued-(p.interest||0)); bal -= p.principal||0; last=p.date;
++  }
++  accrued += Math.max(0,bal)*l.rate/100*Math.max(0,dnum(day)-dnum(last))/365;
++  return roundCurrency(accrued,l.currency||home());
+ }
+ /* 3.11: months until a loan you owe is paid off, at its payment and rate (null: the payment does not cover the interest, or none set) */
+ function payoffMonths(bal, ratePct, pay) {
+@@ -5964,15 +5998,19 @@
+ function oweLinkFix() {
+   const O = q("SELECT * FROM loans WHERE dir='owe'"); if (!O.length) return 0; let n = 0;
+   for (const l of O) for (const t of q("SELECT * FROM transactions WHERE link=? AND kind='out'", ['loan:' + l.id])) {
+-    const amt = +t.amount, it = Math.min(amt, oweInterest(l, t.date)), pr = Math.round((amt - it) * 100) / 100, parts = [{ l: 'loan:' + l.id, a: pr }];
+-    if (it > 0.005) parts.push({ l: 'loan:' + l.id + ':int', a: it });
++    const c=l.currency||home(), ac=q('SELECT currency FROM accounts WHERE id=?',[t.account_id])[0]; if(!ac||(ac.currency||home())!==c) continue;
++    const amt=+t.amount,it=Math.min(amt,oweInterest(l,t.date)),pr=roundCurrency(amt-it,c),parts=[{l:'loan:'+l.id,a:pr}];
++    if (it > 0) parts.push({ l: 'loan:' + l.id + ':int', a: it });
+     run('INSERT INTO loan_payments(loan_id,date,principal,interest,account_id,note,tx_uid) VALUES(?,?,?,?,?,?,?)', [l.id, t.date, pr, it, t.account_id, '', t.uid]);
+     run("UPDATE transactions SET link='split', link_split=? WHERE id=?", [JSON.stringify(parts), t.id]); n++; }
+   for (const p of q('SELECT * FROM loan_payments WHERE tx_uid IS NOT NULL')) { const t = q('SELECT * FROM transactions WHERE uid=?', [p.tx_uid])[0];
++    const l=q('SELECT * FROM loans WHERE id=?',[p.loan_id])[0], ac=t?q('SELECT currency FROM accounts WHERE id=?',[t.account_id])[0]:null, c=l?(l.currency||home()):home();
++    if(!l || (t && (!ac||(ac.currency||home())!==c))) continue;
+     const P = t ? (t.link === 'loan:' + p.loan_id ? [{ l: t.link, a: +t.amount }] : splitParts(t)).filter(x => x.l === 'loan:' + p.loan_id || x.l === 'loan:' + p.loan_id + ':int') : [];
+     if (!P.length) { run('DELETE FROM loan_payments WHERE id=?', [p.id]); n++; continue; }
+-    const pr = Math.round(P.filter(x => !x.l.endsWith(':int')).reduce((a, x) => a + +x.a, 0) * 100) / 100, it = Math.round(P.filter(x => x.l.endsWith(':int')).reduce((a, x) => a + +x.a, 0) * 100) / 100;
+-    if (Math.abs(pr - (p.principal || 0)) > 0.004 || Math.abs(it - (p.interest || 0)) > 0.004 || p.date !== t.date || p.account_id !== t.account_id) { run('UPDATE loan_payments SET principal=?, interest=?, date=?, account_id=? WHERE id=?', [pr, it, t.date, t.account_id, p.id]); n++; } }
++    const pr=roundCurrency(P.filter(x=>!x.l.endsWith(':int')).reduce((a,x)=>a+ +x.a,0),c),it=roundCurrency(P.filter(x=>x.l.endsWith(':int')).reduce((a,x)=>a+ +x.a,0),c);
++    if(roundCurrency(pr+it,c)>roundCurrency(t.amount,c)) continue;
++    if (Math.abs(pr - (p.principal || 0)) >= 0.5/minorOf(c) || Math.abs(it - (p.interest || 0)) >= 0.5/minorOf(c) || p.date !== t.date || p.account_id !== t.account_id) { run('UPDATE loan_payments SET principal=?, interest=?, date=?, account_id=? WHERE id=?', [pr, it, t.date, t.account_id, p.id]); n++; } }
+   if (n) BALC = {};
+   return n;
+ }
+@@ -6001,13 +6039,13 @@
+   setTitle('Assets');
+   const H = home(), all = q('SELECT * FROM loans ORDER BY closed, COALESCE(due_date, "9999"), person'), ls = all.filter(l => !owes(l)), lo = all.filter(owes);
+   let h = missingWarn(), open = 0, n = 0;
+-  const rows = ls.map(l => { const s = loanStats(l), c = l.currency || H; if (!l.closed) { open += conv(s.owed, c, H) || 0; n++; }
++  const rows = ls.map(l => { const s = loanStats(l), c = l.currency || H; if (!l.closed) { open += conv(s.owed * shareOf(l), c, H) || 0; n++; }
+     return `<div class="txn${l.closed ? ' off' : s.overdue ? ' cost od' : ' inc'}${l.color ? ' icol' : ''}" data-loan="${l.id}"${l.color ? ` style="--ic:${l.color}"` : ''}><div class="txn-top"><span class="txn-date${s.overdue ? ' warn-t' : ''}">${l.written_off ? 'written off ' + fmtDate(l.written_off) : l.closed ? 'repaid' : l.due_date ? (s.overdue ? 'overdue since ' : 'due ') + fmtDate(l.due_date) : 'lent ' + fmtDate(l.date)}</span><span class="txn-desc">${esc(l.person)}</span></div>
+       <div class="txn-body"><div class="sub">lent ${money(l.amount, c, { dec: 0 })}${l.rate ? ' · ' + l.rate + '% a year' : ''}${l.profit ? ' · profit ' + money(l.profit, c) : ''}${s.repaid ? ' · repaid ' + money(s.repaid, c, { dec: 0 }) : ''}</div>
+       <div class="r">${s.off ? `<div class="strongv down">−${money(s.lost, c)}</div><div class="sub">written off</div>` : `<div class="strongv">${homeVal(s.owed * shareOf(l), c)}</div><div class="sub">still owed${shareOf(l) < 0.9999 ? ' (your share)' : ''}</div>`}</div></div>${limitBar(s.paidPct).replace('limitbar', 'limitbar paid')}</div>`; });
+   { /* 1.30: summary */
+     let lent = 0, repaid = 0, interest = 0, lost = 0, over = 0, overN = 0, soon = 0, soonN = 0; const in30 = dstr(dnum(today()) + 30);
+-    for (const l of ls) { const s2 = loanStats(l), c = l.currency || H, cv = v => conv(v, c, H) || 0;
++    for (const l of ls) { const s2 = loanStats(l), c = l.currency || H, cv = v => conv(v * shareOf(l), c, H) || 0;
+       lent += cv(l.amount); repaid += cv(s2.repaid); interest += cv(s2.interest || 0); if (s2.off) lost += cv(s2.lost);
+       if (!l.closed && s2.overdue) { over += cv(s2.owed); overN++; } else if (!l.closed && l.due_date && l.due_date <= in30) { soon += cv(s2.owed); soonN++; } }
+     h += ls.length ? secSummary({ label: `Owed to you (${H})`, big: whole(open, H), sub: [`${n} open loan${n === 1 ? '' : 's'} · ${ls.length - n} closed`],
+@@ -6117,6 +6155,62 @@
+       save(); closeSheet(); render(); };
+   });
+ }
++// Repair preview: validate all payment mutations before doing a single atomic write.
++function loanPaymentTx(l,p) {
++  if (!p || !p.id || !p.account_id) return [];
++  if (p.tx_uid) {
++    const t=q('SELECT * FROM transactions WHERE uid=?',[p.tx_uid])[0];
++    if (!t || t.account_id!==p.account_id || t.kind!==(owes(l)?'out':'in')) throw Error('Linked transaction missing or inconsistent; reconcile before changing this payment.');
++    const parts=splitParts(t);
++    if (t.link!=='loan:'+l.id && (t.link!=='split' || !parts.length || parts.some(x=>x.l!=='loan:'+l.id && x.l!=='loan:'+l.id+':int'))) throw Error('Transaction contains unrelated entries; reconcile before editing.');
++    const c=l.currency||home(), u=minorOf(c), pr=t.link==='split'?parts.filter(x=>!x.l.endsWith(':int')).reduce((a,x)=>a+ +x.a,0):t.amount, it=t.link==='split'?parts.filter(x=>x.l.endsWith(':int')).reduce((a,x)=>a+ +x.a,0):0;
++    if (Math.round(pr*u)!==Math.round((p.principal||0)*u)||Math.round(it*u)!==Math.round((p.interest||0)*u)||Math.round(t.amount*u)!==Math.round((pr+it)*u)||t.date!==p.date) throw Error('Payment and bank entry disagree; reconcile before editing.');
++    return [t];
++  }
++  // Older lent-loan forms stored two entries without an exact payment ID.
++  if (owes(l)) throw Error('Old payment has no verified bank link; reconcile it manually.');
++  const peers=q('SELECT * FROM loan_payments WHERE loan_id=? AND account_id=? AND date=?',[l.id,p.account_id,p.date]);
++  if (peers.length!==1) throw Error('Multiple older payments on this date; bank link is ambiguous.');
++  const rows=q("SELECT * FROM transactions WHERE account_id=? AND date=? AND kind='in' AND link=?",[p.account_id,p.date,'loan:'+l.id]);
++  const expected=[[p.principal,'Loan repayment'],[p.interest,'Loan interest']].filter(x=>x[0]>0), u=minorOf(l.currency||home());
++  if (rows.length!==expected.length || expected.some(([v,n])=>rows.filter(t=>t.note===n&&Math.round(t.amount*u)===Math.round(v*u)).length!==1)) throw Error('Old payment and bank entries do not match exactly; reconcile before editing.');
++  // Avoid collapsing or deleting multiple legacy transactions: preserve their IDs and reconciliation history.
++  if(rows.length!==1 || rows[0].note!=='Loan repayment') throw Error('Older split repayment requires manual reconciliation before editing.');
++  return rows;
++}
++function loanPaymentWrite(l,p,d,remove=false) {
++  const c=l.currency||home(), aid=p&&p.id?p.account_id:(+d.account_id||null), a=aid?q('SELECT * FROM accounts WHERE id=?',[aid])[0]:null;
++  if (aid && (!a || (a.currency||home())!==c)) return bad('Bank and loan currencies differ. Linked payment blocked: the actual settlement must be reconciled separately; no records changed.');
++  let txs; try { txs=loanPaymentTx(l,p); } catch(e) { return bad(e.message); }
++  if(txs.some(t=>t.bank_ok||t.import_id||t.import_id2||t.clr==='c'||t.nobal||q('SELECT 1 FROM bank_lines WHERE tx_uid=?',[t.uid]).length)) return bad('This bank entry is imported, confirmed, or excluded. Reconcile it before changing the payment.');
++  let pr=0,it=0;
++  if(!remove) {
++    pr=num(d.principal); it=num(d.interest); pr=pr==null?0:pr; it=it==null?0:it;
++    if(!Number.isFinite(pr)||!Number.isFinite(it)||pr<0||it<0||!(pr+it>0)) return bad('Enter valid non-negative payment amounts.');
++    if(owes(l)&&Object.prototype.hasOwnProperty.call(d,'total')) {const total=num(d.total); if(!(total>0)||Math.abs(total-pr-it)>1e-9) return bad('Principal and interest must add up to the total payment.');}
++    if(Math.abs(pr-roundCurrency(pr,c))>1e-9||Math.abs(it-roundCurrency(it,c))>1e-9) return bad('Use the correct decimal precision for '+c+'.');
++    if(!d.date||toIso(d.date,false)!==d.date||d.date<l.date) return bad('Enter a valid date on or after the loan start.');
++    const already=q('SELECT principal FROM loan_payments WHERE loan_id=? AND id<>?',[l.id,p&&p.id||-1]).reduce((v,x)=>v+(x.principal||0),0);
++    if(roundCurrency(already+pr,c)>roundCurrency(l.amount,c)) return bad('Principal repayments exceed the original loan amount.');
++  }
++  run('SAVEPOINT repair_payment');
++  try {
++    if(remove) { for(const t of txs) run('DELETE FROM transactions WHERE id=?',[t.id]); run('DELETE FROM loan_payments WHERE id=?',[p.id]); }
++    else {
++      const total=roundCurrency(pr+it,c), parts=JSON.stringify([{l:'loan:'+l.id,a:pr},{l:'loan:'+l.id+':int',a:it}].filter(x=>x.a>0)); let uid=null;
++      if(aid) {
++        if(txs.length) {const t=txs[0]; run("UPDATE transactions SET date=?,amount=?,link='split',link_split=? WHERE id=?",[d.date,total,parts,t.id]); uid=t.uid;}
++        else { run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,link,created,link_split) VALUES(?,?,?,?,?,?,?,?,?,?)',[aid,d.date,owes(l)?'out':'in',total,loanCat(owes(l)?'Payments':'Repaid'),l.person,owes(l)?'Loan payment':'Loan repayment','split',Date.now(),parts]); uid=q('SELECT uid FROM transactions WHERE id=last_insert_rowid()')[0].uid; }
++        if(!uid) throw Error('No stable transaction ID.');
++      }
++      if(p&&p.id) run('UPDATE loan_payments SET date=?,principal=?,interest=?,note=?,tx_uid=? WHERE id=?',[d.date,pr,it,(d.note||'').trim(),uid,p.id]);
++      else run('INSERT INTO loan_payments(loan_id,date,principal,interest,account_id,note,tx_uid) VALUES(?,?,?,?,?,?,?)',[l.id,d.date,pr,it,aid,(d.note||'').trim(),uid]);
++    }
++    if(!l.written_off) {run('UPDATE loans SET closed=0 WHERE id=?',[l.id]); const fresh=q('SELECT * FROM loans WHERE id=?',[l.id])[0]; if(roundCurrency(loanStats(fresh).owed,c)===0 && l.date<=today()) run('UPDATE loans SET closed=1 WHERE id=?',[l.id]);}
++    run('RELEASE repair_payment');
++  } catch(e) {run('ROLLBACK TO repair_payment'); run('RELEASE repair_payment'); BALC={}; return bad('Payment not saved: '+e.message);}
++  BALC={}; save(); closeSheet(); render(); return true;
++}
+ function loanPayForm(loanId, payId) {
+   const l = q('SELECT * FROM loans WHERE id=?', [loanId])[0]; if (!l) return;
+   if (owes(l)) return owePayForm(l, payId);
+@@ -6132,23 +6226,9 @@
+     ${payId ? '<div class="btns"><button class="btn danger" data-f="delete">Delete</button></div>' : `<div class="btns"><button class="btn light" data-f="all">All of it (${money(s.owed, c)})</button></div>`}`, box => {
+     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
+       if (f === 'cancel') return closeSheet();
+-      if (f === 'all') { box.querySelector('[name=principal]').value = fmtNum(+s.owed.toFixed(2)); return; }
+-      if (f === 'delete') { ask('Delete this repayment? A transaction already in your account stays.').then(y => { if (!y) return; run('DELETE FROM loan_payments WHERE id=?', [payId]); run('UPDATE loans SET closed=0 WHERE id=?', [loanId]); save(); closeSheet(); render(); }); return; }
+-      const d = formData(box), pr = num(d.principal) || 0, it = num(d.interest) || 0;
+-      if (Number.isNaN(pr) || Number.isNaN(it) || !(pr + it > 0)) return bad('Enter the amount repaid.');
+-      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
+-      if (payId) run('UPDATE loan_payments SET date=?,principal=?,interest=?,note=? WHERE id=?', [d.date, pr, it, (d.note || '').trim(), payId]);
+-      else {
+-        run('INSERT INTO loan_payments(loan_id,date,principal,interest,account_id,note) VALUES(?,?,?,?,?,?)', [loanId, d.date, pr, it, +d.account_id || null, (d.note || '').trim()]);
+-        if (d.account_id) {
+-          const ins = (amt, cat, note) => run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+-            [+d.account_id, d.date, 'in', amt, cat, l.person, note, null, 'loan:' + loanId, null, Date.now()]);
+-          if (pr > 0) ins(pr, loanCat('Repaid'), 'Loan repayment');
+-          if (it > 0) ins(it, interestCat(), 'Loan interest');
+-        }
+-      }
+-      const st = loanStats(l); if (st.owed <= 0.005) { run('UPDATE loans SET closed=1 WHERE id=?', [loanId]); toast(l.person + ' has repaid everything'); }
+-      save(); closeSheet(); render(); };
++      if (f === 'all') { box.querySelector('[name=principal]').value = fmtNum(roundCurrency(s.owed,c)); return; }
++      if (f === 'delete') { ask('Delete this repayment and its linked unconfirmed bank entry?').then(y=>{if(y) loanPaymentWrite(l,p,{},true);}); return; }
++      if(f==='save') return loanPaymentWrite(l,p,formData(box)); };
+   });
+ }
+ 
+@@ -6160,7 +6240,7 @@
+   const tot0 = payId ? (p.principal || 0) + (p.interest || 0) : l.payment || '';
+   openSheet(`<h2>${esc(l.person)}: ${payId ? 'edit the' : 'new'} payment</h2>
+     <p class="sub">Still to pay: <b>${money(s.owed, c)}</b>${l.rate ? ' · ' + l.rate + '% a year' : ''}</p>
+-    <div class="f2">${field('total', 'Payment (' + c + ')', tot0 === '' ? null : +(+tot0).toFixed(2))}${field('date', 'Date', p.date, 'type="date"')}</div>
++    <div class="f2">${field('total', 'Payment (' + c + ')', tot0 === '' ? null : roundCurrency(+tot0,c))}${field('date', 'Date', p.date, 'type="date"')}</div>
+     <div class="f2">${field('principal', 'Of which principal', p.principal)}${field('interest', 'Of which interest', p.interest)}</div>
+     <p class="hint" data-r="hint">${l.rate ? 'The interest is worked out from the rate and the days since the last payment; change it to match your statement and the principal follows.' : 'No rate on this loan: all of it is principal unless you enter interest.'}</p>
+     ${payId ? (tx ? '<p class="hint">Made from an account: this changes that transaction too.</p>' : '') : `<label class="f"><span>Paid from (optional)</span><select name="account_id"><option value="">Not from an account here</option>${accts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>`}
+@@ -6170,29 +6250,14 @@
+     const $ = n => box.querySelector(`[name=${n}]`);
+     const split = (from) => { const tot = num($('total').value), day = $('date').value; if (!(tot > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+       let it = from === 'interest' ? num($('interest').value) : Math.min(tot, oweInterest(l, day, payId)); if (Number.isNaN(it)) return; it = Math.min(tot, Math.max(0, it));
+-      if (from !== 'interest') $('interest').value = fmtNum(+it.toFixed(2)); $('principal').value = fmtNum(+(tot - it).toFixed(2)); };
++      if (from !== 'interest') $('interest').value = fmtNum(roundCurrency(it,c)); $('principal').value = fmtNum(roundCurrency(tot-it,c)); };
+     box.oninput = e => { const n = e.target.name; if (n === 'total' || n === 'date') split(); else if (n === 'interest') split('interest'); };
+     if (!payId && l.payment) split();
+     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
+       if (f === 'cancel') return closeSheet();
+-      if (f === 'all') { const it = oweInterest(l, $('date').value || today(), payId); $('total').value = fmtNum(+(s.owed + it).toFixed(2)); split(); return; }
+-      if (f === 'delete') { ask(tx ? 'Delete this payment? The transaction in your account stays, unlinked from the loan.' : 'Delete this payment?').then(y => { if (!y) return;
+-        if (tx) run('UPDATE transactions SET link=NULL, link_split=NULL WHERE id=?', [tx.id]);
+-        run('DELETE FROM loan_payments WHERE id=?', [payId]); run('UPDATE loans SET closed=0 WHERE id=?', [l.id]); BALC = {}; save(); closeSheet(); render(); }); return; }
+-      const d = formData(box), pr = num(d.principal) || 0, it = num(d.interest) || 0;
+-      if (Number.isNaN(pr) || Number.isNaN(it) || pr < 0 || it < 0 || !(pr + it > 0)) return bad('Enter the payment.');
+-      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Enter the date.');
+-      if (d.date < l.date) return bad('This is before the loan started (' + fmtDate(l.date) + ').');
+-      const parts = JSON.stringify([{ l: 'loan:' + l.id, a: Math.round(pr * 100) / 100 }].concat(it > 0 ? [{ l: 'loan:' + l.id + ':int', a: Math.round(it * 100) / 100 }] : []).filter(x => x.a > 0));
+-      if (payId) { run('UPDATE loan_payments SET date=?,principal=?,interest=?,note=? WHERE id=?', [d.date, pr, it, (d.note || '').trim(), payId]);
+-        if (tx) run("UPDATE transactions SET date=?, amount=?, link='split', link_split=? WHERE id=?", [d.date, Math.round((pr + it) * 100) / 100, parts, tx.id]); }
+-      else { let uid = null;
+-        if (d.account_id) { run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created,link_split) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+-            [+d.account_id, d.date, 'out', Math.round((pr + it) * 100) / 100, loanCat('Payments'), l.person, 'Loan payment', null, 'split', null, Date.now(), parts]);
+-          uid = q('SELECT uid FROM transactions WHERE id=last_insert_rowid()')[0].uid; }
+-        run('INSERT INTO loan_payments(loan_id,date,principal,interest,account_id,note,tx_uid) VALUES(?,?,?,?,?,?,?)', [l.id, d.date, pr, it, +d.account_id || null, (d.note || '').trim(), uid]); }
+-      BALC = {}; const st = loanStats(l); if (st.owed <= 0.005) { run('UPDATE loans SET closed=1 WHERE id=?', [l.id]); toast(l.person + ': paid off'); }
+-      save(); closeSheet(); render(); };
++      if (f === 'all') { const it = oweInterest(l, $('date').value || today(), payId); $('total').value = fmtNum(roundCurrency(s.owed+it,c)); split(); return; }
++      if (f === 'delete') { ask('Delete this payment and its linked unconfirmed bank entry?').then(y=>{if(y) loanPaymentWrite(l,p,{},true);}); return; }
++      if(f==='save') return loanPaymentWrite(l,p,formData(box)); };
+   });
+ }
+ 
+@@ -6515,8 +6580,12 @@
+ }
+ /* writes one statement into one account; the caller wraps it in BEGIN / COMMIT */
+ function commitImport(parsed, id, prep) {
++  return financeAtomic('finance_import', () => commitImportRows(parsed, id, prep));
++}
++function commitImportRows(parsed, id, prep) {
+   prep = prep || prepareImport(parsed, id, {});
+   const a = prep.account, now = Date.now(), dates = parsed.txs.map(x => x.date).sort(); let n = 0, newCash = null;
++  if (parsed.balance != null && (parsed.rejected || []).length) throw Error('Statement contains '+parsed.rejected.length+' unreadable transaction line(s). Correct the file or import a complete statement before using its closing balance.');
+   /* 2.2/2.3: every row this import adds, changes or removes is written down, with its stable id (uid) and how it looked right
+      after the import, so "Undo" can put back exactly what was there, and leaves alone anything changed since. */
+   const LOG = { ins: [], upd: {}, del: [], bal: [], grp: {} }, run0 = run, lines = []; let curGrp = null;   /* 2.4: changes that belong together (a joined transfer) are undone together or not at all */
+@@ -6553,7 +6622,7 @@
+        own cost), confirmed by the bank line, on the bank's day; the first carries the bank id, the others the same id with ~part2, ~part3… */
+       const ids = []; r.group.forEach((m, k) => {
+         let tid = m.t ? m.t.id : null;
+-        if (m.rec) { const rr = q('SELECT * FROM recurring WHERE id=?', [m.rec.id])[0]; if (!rr) return; addFromRecurring(rr, r.date); tid = q('SELECT last_insert_rowid() id')[0].id; LOG.ins.push(tid); advance(rr); }
++        if (m.rec) { const rr = q('SELECT * FROM recurring WHERE id=?', [m.rec.id])[0]; if (!rr) return; const old=q('SELECT id FROM transactions WHERE recurring_id=? AND date=?',[rr.id,r.date]); tid=postRecurring(rr,r.date); if(tid==null) throw Error('Recurring account is sealed'); if(!old.length) LOG.ins.push(tid); }
+         const t = q('SELECT * FROM transactions WHERE id=?', [tid])[0]; if (!t) return; const bid = k ? `${r.iid}~part${k + 1}` : r.iid;
+         if (isExpRent(t)) runL('UPDATE transactions SET nobal=NULL, bank_ok=2, import_id2=?, date=?, note=? WHERE id=?', [bid, r.date, String(t.note || '').replace(/^Expected:? ?/, '').replace(/^\w/, ch => ch.toUpperCase()), t.id]);
+         else confirmLeg(t, Object.assign({}, r, { iidUsed: bid, amount: Math.sign(r.amount) * t.amount }), false);
+@@ -6630,7 +6699,7 @@
+     } finally { db.exec('RELEASE impline'); }
+   }
+   if (newCash) toastLater = 'A "Cash in hand" account was made for your ATM withdrawals.';
+-  if (impSkip) toastLater = `${impSkip} line${impSkip > 1 ? 's were' : ' was'} not saved (already in the app); the rest is imported.`;
++  if (impSkip) throw Error('Import rolled back: '+impSkip+' line(s) failed to save. '+SKIPPED.slice(0,3).join('; '));
+   /* 2.3: the file's OPENING balance starts a new account (or one with nothing before the file): never a guessed 0. If the account
+      already has a starting balance or older entries, it is not used (no double counting). */
+   if (parsed.opening != null && (dates.length || parsed.openDate)) {   /* 2.4: also a file with only balances */
+@@ -6641,7 +6710,8 @@
+   }
+   if (parsed.balance != null) {
+     /* signed as the bank gives it (minus = owed on a card): a card's check holds what is owed, so a card in credit (+) is kept as credit */
+-    const bd = parsed.balDate || dates[dates.length - 1] || today(), bv = a.type === 'credit' ? (parsed.balance ? -parsed.balance : 0) : parsed.balance;
++    const bd = parsed.balDate || dates[dates.length - 1] || today(), bv = a.type === 'credit' ? -parsed.balance : parsed.balance;
++    if (!Number.isFinite(bv) || !/^\d{4}-\d{2}-\d{2}$/.test(bd) || dstr(dnum(bd))!==bd) throw Error('Invalid closing bank balance or date');
+     if (!q('SELECT id FROM account_balances WHERE account_id=? AND date=? AND ABS(balance-?)<0.0005', [id, bd, bv]).length)
+       runL('INSERT INTO account_balances(account_id,date,balance,note,created,compare,cov_from) VALUES(?,?,?,?,?,1,?)', [id, bd, bv, 'From the bank file', now + 1, dates[0] || parsed.openDate || bd]);   /* compared only, never resets your balance */
+   }
+@@ -7403,10 +7473,10 @@
+     addCorrection(a.id, p.check.date, p.diff, `Reconcile: the ${a.type === 'cash' ? 'count' : 'bank'} showed ${money(Math.abs(p.bank), c)} on ${fmtDate(p.check.date)}`, (p.check.created || 0) - 1); n++; }
+   BALC = {}; return n; }
+ /* what today's balances would become, worked out and then taken back */
+-function dryRun(fn, ids) { const before = ids.map(i => (acctBalance(i) || {}).balance || 0); db.exec('SAVEPOINT dry'); let after, r;
+-  try { r = fn(); BALC = {}; after = ids.map(i => (acctBalance(i) || {}).balance || 0); } finally { db.exec('ROLLBACK TO dry'); db.exec('RELEASE dry'); BALC = {}; }
++function dryRun(fn, ids) { const before = ids.map(i => (acctBalance(i) || {}).balance ?? null); db.exec('SAVEPOINT dry'); let after, r;
++  try { r = fn(); BALC = {}; after = ids.map(i => (acctBalance(i) || {}).balance ?? null); } finally { db.exec('ROLLBACK TO dry'); db.exec('RELEASE dry'); BALC = {}; clearCats(); }
+   return { r, before, after }; }
+-const balChanges = (ids, D) => ids.map((i, k) => [q('SELECT * FROM accounts WHERE id=?', [i])[0], D.before[k], D.after[k]]).filter(([a, x, y]) => a && Math.abs(x - y) >= 0.005)
++const balChanges = (ids, D) => ids.map((i, k) => [q('SELECT * FROM accounts WHERE id=?', [i])[0], D.before[k], D.after[k]]).filter(([a, x, y]) => a && (x == null || y == null ? x !== y : roundCur(x-y,a.currency||home())!==0))
+   .map(([a, x, y]) => `${a.name}: ${money(x, a.currency || home())} → ${money(y, a.currency || home())}`);
+ /* 3.0: the opening balance worked out for you. You type the balance your bank shows (today, or on a statement's date); the app puts the
+    opening balance the day before your first transaction, so that it plus every transaction adds up to exactly that. */
+@@ -7521,14 +7591,15 @@
+ function bankGaps(ids) {
+   const out = [];
+   for (const id of ids) { const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) continue;
+-    const last = latestBal(id);
+-    if (!last || last.compare !== 1) continue;
++    const checks=q("SELECT * FROM account_balances WHERE account_id=? AND date<=? AND COALESCE(note,'') NOT LIKE '%(set aside:%'",[id,today()]).sort(balOrder);
++    const last=checks.filter(b=>b.compare===1).pop(), newest=checks[checks.length-1];
++    if (!last || (newest && chkKey(newest)>chkKey(last))) continue;
+     const p = reconPeriods(a).find(x => x.check.id === last.id);
+     const appC = p ? p.expected : (balanceFn(a)(last.date));
+     const bankV = a.type === 'credit' ? -last.balance : last.balance;
+     const pend = p ? p.pending : [], sus = pendSuspects(a, last, pend);   /* 3.17: entries kept on top that the bank's file should have had */
+     const differs = appC == null || Math.abs(bankV - appC) >= 0.5 / minorOf(a.currency || home());
+-    if (differs || sus.length) out.push({ a, chk: last, bank: bankV, app: appC, diff: appC == null ? null : bankV - appC, pend, pendNet: p ? p.pendingNet : 0, sus, onlyPend: !differs }); }
++    if (differs || sus.length || (p && p.noStart)) out.push({ a, chk: last, bank: bankV, app: appC, diff: appC == null ? null : bankV - appC, pend, pendNet: p ? p.pendingNet : 0, sus, onlyPend: !differs && !(p && p.noStart) }); }
+   return out;
+ }
+ /* 3.17: of your entries the bank has not shown at a bank balance, the ones it should have: a bank line of the same amount within 5 days
+@@ -7536,47 +7607,37 @@
+ function pendSuspects(a, chk, pend) {
+   const cut = dstr(dnum(chk.date) - OLD_PEND_DAYS);
+   return (pend || []).filter(t => { if (t.clr === 'p') return false;
+-    t.__twin = t.kind === 'transfer' ? null : q("SELECT * FROM transactions WHERE account_id=? AND kind=? AND id<>? AND ABS(amount-?)<0.005 AND ABS(julianday(date)-julianday(?))<=5 AND (bank_ok=2 OR import_id IS NOT NULL)", [a.id, t.kind, t.id, t.amount, t.date]).find(x => legConf(x, a.id)) || null;
++    t.__twin = t.kind === 'transfer' ? null : q("SELECT * FROM transactions WHERE account_id=? AND kind=? AND id<>? AND ABS(amount-?)<? AND ABS(julianday(date)-julianday(?))<=5 AND (bank_ok=2 OR import_id IS NOT NULL)", [a.id, t.kind, t.id, t.amount, 0.5/minorOf(a.currency||home()), t.date]).find(x => legConf(x, a.id)) || null;
+     return !!t.__twin || txDay(t, a.id) <= cut; });
+ }
+ /* 3.17: "The bank's is right" must leave the balance as the bank shows. Your entries the bank has not shown yet stay on top only when
+    they are recent (within 7 days of the bank's balance): older ones the bank would have shown by then, so they are listed one by one,
+    ticked to go (a duplicate or a mistake), and only what you leave ticked is removed (Undo brings them back). Transfers are never
+    removed here: they touch two accounts. Before you choose you see today's balance now and after; after, the message says it. */
++function bankChoicePreview(g, flip=false) {
++  try { const D=dryRun(()=>bankApply(g.chk.id,[],flip),[g.a.id]); return {after:D.after[0],correction:D.r,err:null}; }
++  catch(e) { return {after:null,correction:null,err:e.message}; }
++}
+ function bankBalanceAsk(ids) {
+-  const G = bankGaps(ids); if (!G.length) return toast('Balances agree with the bank ✓');
+-  const A = []; for (const g of G) { const c = g.a.currency || home(), cut = dstr(dnum(g.chk.date) - OLD_PEND_DAYS), sgn = t => txEffect(t, g.a.id, c) || 0;
+-    const old = g.sus || [], del = old.filter(t => t.kind !== 'transfer');
+-    const now = (acctBalance(g.a.id) || {}).balance || 0;
+-    const DA = dryRun(() => bankApply(g.chk.id, del.map(t => t.id)), [g.a.id]), afterAll = DA.after[0], corrAll = DA.r;
+-    const afterKeep = dryRun(() => bankApply(g.chk.id, []), [g.a.id]).after[0];
+-    A.push({ g, c, old, del, now, afterAll, afterKeep, sgn, corrAll }); }
+-  const corrTxt = (v, c, d) => v ? ` One correction of <b>${v > 0 ? '+' : '−'}${money(Math.abs(v), c)}</b> is added on ${fmtDate(d)} (Balance corrections: not income or spending) for what still differs; delete it if you find the missing entry later.` : '';
+-  const ent = (x, t, k, on) => `<label class="chk oldp"><input type="checkbox" data-od="${k}" value="${t.id}"${t.kind === 'transfer' ? ' disabled' : on ? ' checked' : ''}><span><span class="txday">${fmtDate(txDay(t, x.g.a.id))}</span> ${esc(t.payee || t.note || cats().label(t.category_id) || '')} <b>${money(x.sgn(t), x.c)}</b>${t.__twin ? ` <span class="sub">probably the same as the bank’s line “${esc(t.__twin.payee || '')}” of ${fmtDate(t.__twin.date)}: counted twice</span>` : ''}${t.kind === 'transfer' ? ' <span class="sub">(a transfer: open it to fix; not removed here)</span>' : ''}</span></label>`;
+-  openSheet(`<h2>${A.every(x => x.g.onlyPend) ? 'Entries the bank does not have' : 'The bank and the app differ'}</h2><p class="sub" style="margin-top:0">Which balance is right? Choose for each account.</p>
+-    ${A.map((x, i) => { const g = x.g, c = x.c, recent = (g.pend || []).filter(t => !x.old.includes(t)); return `<div class="card" style="margin:0 0 10px;padding:10px"><b>${esc(g.a.name)}</b> <span class="sub">on ${fmtDate(g.chk.date)}</span>
+-      <table class="artab"><tbody><tr><td>The bank says</td><td class="n"><b>${money(g.bank, c)}</b></td></tr><tr><td>${g.onlyPend ? 'Your balance today' : 'The app says'}</td><td class="n">${g.onlyPend ? money(x.now, c) : g.app == null ? '—' : money(g.app, c)}</td></tr></tbody></table>
+-      ${g.onlyPend ? `<p class="sub" style="margin:4px 0">The app agrees with every line the bank has, but your balance also counts ${x.old.length} entr${x.old.length > 1 ? 'ies' : 'y'} the bank’s file does not have (below).</p>` : ''}
+-      <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" checked><span><b>The bank’s is right</b> (recommended)<small style="display:block">Your balance today becomes <b data-aft="${i}">${money(x.afterAll, c)}</b> (now ${money(x.now, c)}).<span data-cor="${i}">${corrTxt(x.corrAll, c, g.chk.date)}</span></small></span></label>
+-      ${x.old.length || recent.length ? `<div class="oldbox" data-ob="${i}">
+-        ${x.old.length ? `<p class="sub" style="margin:6px 0 2px"><b>${x.old.length} entr${x.old.length > 1 ? 'ies are' : 'y is'} in the app but not in the bank’s file:</b> counted twice, or more than ${OLD_PEND_DAYS} days older than the bank’s balance (the bank would have it by then). Ticked ones are removed so your balance is the bank’s; untick any that is real.</p>${x.old.map(t => ent(x, t, i, true)).join('')}` : ''}
+-        ${recent.length ? `<p class="sub" style="margin:6px 0 2px"><b>${recent.length} recent entr${recent.length > 1 ? 'ies' : 'y'} the bank has not shown yet</b> (for example a cheque not cashed yet): ${recent.length > 1 ? 'they stay' : 'it stays'} counted on top of the bank’s balance. Tick one only if it is a mistake.</p>${recent.map(t => ent(x, t, i, false)).join('')}` : ''}</div>` : ''}
+-      ${g.a.type === 'credit' ? `<label class="freqo nbo"><input type="radio" name="g${i}" value="flip"><span><b>The bank shows it the other way round</b><small style="display:block">Some card files show what you owe as a plus. Then your balance becomes ${money(-g.bank, c)} (${g.bank > 0 ? 'owed' : 'in credit'}).</small></span></label>` : ''}
+-      <label class="freqo nbo"><input type="radio" name="g${i}" value="keep"><span><b>The app’s is right</b><small style="display:block">Nothing changes (${money(x.now, c)}), and it stops asking about this one.</small></span></label>
+-      <label class="freqo nbo"><input type="radio" name="g${i}" value="later"><span><b>Decide later</b><small style="display:block">Asked again next time.</small></span></label></div>`; }).join('')}
+-    <div class="btns"><button class="btn" data-f="ok">Done</button></div>`, box => {
+-    const upd = i => { const x = A[i], del = [...box.querySelectorAll(`[data-od="${i}"]:checked`)].map(e => +e.value);
+-      const D2 = dryRun(() => bankApply(x.g.chk.id, del), [x.g.a.id]), b = box.querySelector(`[data-aft="${i}"]`), cr = box.querySelector(`[data-cor="${i}"]`);
+-      if (b) b.textContent = money(D2.after[0], x.c); if (cr) cr.innerHTML = corrTxt(D2.r, x.c, x.g.chk.date); };
+-    box.onchange = e => { const o = e.target.dataset.od; if (o != null) upd(+o); const m = /^g(\d+)$/.exec(e.target.name || ''); if (m) { const ob = box.querySelector(`[data-ob="${m[1]}"]`); if (ob) ob.hidden = e.target.value !== 'bank'; } };
+-    box.onclick = e => { if (e.target.dataset.f !== 'ok') return; const msg = [];
+-      A.forEach((x, i) => { const g = x.g, v = (box.querySelector(`[name=g${i}]:checked`) || {}).value;
+-        if (v === 'bank' || v === 'flip') { const ids = [...box.querySelectorAll(`[data-od="${i}"]:checked`)].map(e => +e.value);
+-          const cv = bankApply(g.chk.id, ids, v === 'flip');
+-          BALC = {}; PFROM = {}; const nb = (acctBalance(g.a.id) || {}).balance; msg.push(`${g.a.name}: ${money(nb, x.c)}${ids.length ? ` (${ids.length} removed)` : ''}${cv ? ` (correction ${cv > 0 ? '+' : '−'}${money(Math.abs(cv), x.c)})` : ''}`); }
+-        else if (v === 'keep') run('UPDATE account_balances SET compare=2 WHERE id=?', [g.chk.id]); });
+-      save(); closeSheet(); toast(msg.length ? `Now as the bank shows: ${msg.join(' · ')} (Undo ↶ takes it back)` : 'Kept as it was'); render(); };
+-  });
++  const G=bankGaps([...new Set(ids)]); if(!G.length) return toast('No unresolved difference at the latest eligible bank check. See Reconcile for history.');
++  const A=G.map(g=>({g,c:g.a.currency||home(),now:(acctBalance(g.a.id)||{}).balance??null,bank:bankChoicePreview(g),flip:g.a.type==='credit'?bankChoicePreview(g,true):null}));
++  const preview=(p,c)=>p.err?`<span class="down">${esc(p.err)}</span>`:`Today's book balance becomes <b>${money(p.after,c)}</b>${p.correction?` · Explicit balance correction: ${money(p.correction,c)} (not income or spending)`:' · No correction needed'}.`;
++  openSheet(`<h2>Bank vs app balance</h2><p class="sub">The bank's cleared balance and your book balance can differ because of pending entries. Importing does not authorize deleting transactions or changing your opening balance. Review each account; no financial change is selected by default.</p>
++    ${A.map((x,i)=>{const g=x.g,c=x.c;return `<div class="card" style="margin:0 0 10px;padding:10px"><b>${esc(g.a.name)}</b> <span class="sub">${fmtDate(g.chk.date)} · ${esc(c)}</span>
++    <table class="artab"><tbody><tr><td>Bank reported balance</td><td class="n">${money(g.bank,c)}</td></tr><tr><td>App cleared estimate on bank date</td><td class="n">${money(g.app,c)}</td></tr><tr><td>Unexplained difference</td><td class="n">${money(g.diff,c)}</td></tr><tr><td>Unconfirmed entries (net)</td><td class="n">${money(g.pendNet,c)}</td></tr><tr><td>App book balance today</td><td class="n">${money(x.now,c)}</td></tr></tbody></table>
++    ${g.pend.length?`<p class="sub">${g.pend.length} unconfirmed entries stay in your book balance. Review them separately in Transactions; age or matching amounts do not prove a duplicate.</p>${g.pend.map(t=>`<div class="sub">${fmtDate(txDay(t,g.a.id))} · ${esc(t.payee||'Entry')} · ${money(txEffect(t,g.a.id,c),c)}</div>`).join('')}`:''}
++    <label class="freqo nbo"><input type="radio" name="g${i}" value="bank" ${x.bank.err?'disabled':''}><span><b>The bank’s is right — record an explicit correction</b><small style="display:block">${preview(x.bank,c)}</small></span></label>
++    ${x.flip?`<label class="freqo nbo"><input type="radio" name="g${i}" value="flip" ${x.flip.err?'disabled':''}><span><b>Reverse the card statement sign and reconcile</b><small style="display:block">${preview(x.flip,c)}</small></span></label>`:''}
++    <label class="freqo nbo"><input type="radio" name="g${i}" value="keep"><span><b>The app’s is right — keep book balance</b><small style="display:block">No changes. Bank evidence and discrepancy remain visible in Reconcile.</small></span></label>
++    <label class="freqo nbo"><input type="radio" name="g${i}" value="later" checked><span><b>Decide later</b></span></label></div>`}).join('')}
++    <div class="btns"><button class="btn" data-f="ok">Apply selected choices</button><button class="btn light" data-f="cancel">Close</button></div>`,box=>{
++      box.onclick=e=>{const f=e.target.dataset.f;if(f==='cancel')return closeSheet();if(f!=='ok')return;try{
++        financeAtomic('finance_reconcile_choices',()=>{A.forEach((x,i)=>{const v=(box.querySelector(`[name=g${i}]:checked`)||{}).value;if(v!=='bank'&&v!=='flip')return;
++          const old=v==='flip'?x.flip:x.bank,live=bankChoicePreview(x.g,v==='flip');if(!old||old.err||live.err||live.after!==old.after||live.correction!==old.correction)throw Error('Balance changed since preview; reopen Reconcile and check again.');
++          bankApply(x.g.chk.id,[],v==='flip');});});
++        save();closeSheet();toast('Selected corrections recorded. Unresolved comparisons remain in Reconcile.');render();
++      }catch(e){bad('Nothing was changed: '+e.message);}};
++    });
+ }
+ /* 2.4: a bank balance becomes a starting point: your entries the bank has not shown yet stay counted on top of it
+    (book balance = the bank's cleared balance + what is not in the bank yet), so nothing you entered disappears */
+@@ -7596,18 +7657,22 @@
+    later find the missing entry. (Only when the difference cannot be worked out, e.g. a transfer between currencies without the amount
+    received, is the bank's balance used as a starting point, as before.) */
+ function bankApply(chkId, delIds, flip) {
+-  const x = q('SELECT * FROM account_balances WHERE id=?', [chkId])[0]; if (!x) return 0; const a = q('SELECT * FROM accounts WHERE id=?', [x.account_id])[0]; if (!a) return 0;
+-  for (const id of delIds || []) run("DELETE FROM transactions WHERE id=? AND kind<>'transfer'", [id]);
+-  if (flip) run('UPDATE account_balances SET balance=? WHERE id=?', [-x.balance, chkId]);
+-  BALC = {}; PFROM = {}; const p = reconPeriods(a).find(r => r.check.id === chkId);
+-  if (!p || p.unknown || p.gap == null) { bankToStart(chkId); return 0; }
+-  const c = a.currency || home(); if (roundCur(Math.abs(p.gap), c) === 0) return 0;
+-  run('SAVEPOINT bapply');
+-  addCorrection(a.id, x.date, p.gap, `To match the bank: it showed ${money(Math.abs(p.bank), c)} on ${fmtDate(x.date)}`, (x.created || 0) - 1);
+-  BALC = {}; PFROM = {}; const p2 = reconPeriods(a).find(r => r.check.id === chkId);
+-  if (p2 && p2.gap != null && roundCur(Math.abs(p2.gap), c) === 0) { run('RELEASE bapply'); BALC = {}; return p.gap; }
+-  /* the correction did not bring them together (another starting balance on that day swallows it): use the bank's balance as the start */
+-  db.exec('ROLLBACK TO bapply'); db.exec('RELEASE bapply'); BALC = {}; bankToStart(chkId); return 0;
++  return financeAtomic('finance_bank_apply',()=>{
++    const x=q('SELECT * FROM account_balances WHERE id=?',[chkId])[0];
++    const a=x&&q('SELECT * FROM accounts WHERE id=?',[x.account_id])[0];
++    if(!a||x.compare!==1||x.date>today()||!Number.isFinite(x.balance))throw Error('Bank comparison is unavailable or no longer current.');
++    if(a.sealed)throw Error('Account is sealed.');
++    if((delIds||[]).length)throw Error('Reconciliation cannot delete transactions. Review individual entries separately.');
++    if(flip){if(a.type!=='credit')throw Error('Sign reversal is only for card accounts.');run('UPDATE account_balances SET balance=? WHERE id=?',[-x.balance,chkId]);}
++    BALC={};PFROM={};const p=reconPeriods(a).find(r=>r.check.id===chkId),c=a.currency||home();
++    if(!p||p.unknown||p.gap==null)throw Error('Unknown transaction amount: resolve it before reconciliation.');
++    if(p.noStart)throw Error('No verified opening balance. Set it explicitly before reconciling.');
++    const delta=roundCur(p.gap,c);if(delta===0)return 0;
++    addCorrection(a.id,x.date,delta,`Explicit reconciliation: bank reported ${money(p.bank,c)} on ${fmtDate(x.date)}`,x.cut?x.cut-1:(x.created||0)-1);
++    BALC={};PFROM={};const p2=reconPeriods(a).find(r=>r.check.id===chkId);
++    if(!p2||p2.gap==null||roundCur(p2.gap,c)!==0)throw Error('Correction cannot reconcile this check without changing its opening balance. Review the existing starting balance.');
++    return delta;
++  });
+ }
+ /* 3.17: one order for balances on the same day, used everywhere: the day and time of day (a count during the day comes before the
+    end of the day), then when it was made, then its number */
+@@ -8011,7 +8076,16 @@
+         for (const [c, ref] of Object.entries(spec.fk || {})) if (r[c] != null) { const m = (idmap[ref] || {})[r[c]]; r[c] = m == null ? null : m; }
+         if (REQUIRED[t] && r[REQUIRED[t]] == null) skip = true;
+         if (t === 'transactions' && r.kind === 'transfer' && (r.to_account_id == null || r.to_account_id === r.account_id)) skip = true;   /* 2.4: never a transfer to nowhere (the database refuses it) */
+-        if (spec.link && r.link) { const [k, n] = String(r.link).split(':'); const m = LINKS[k] && (idmap[LINKS[k]] || {})[n]; r.link = m == null ? null : k + ':' + m; }
++        if (spec.link && r.link) {
++          const remap = link => { const [k,n,...tail]=String(link).split(':'); const table=k==='cat'?'categories':LINKS[k];
++            if(!table) return link; const m=(idmap[table]||{})[n];
++            if(m==null) throw Error('Cannot merge linked '+k+' '+n+': missing target. No merge committed.');
++            return [k,m,...tail].join(':'); };
++          if(r.link==='split') { const parts=JSON.parse(r.link_split||'[]');
++            if(!Array.isArray(parts)||!parts.length) throw Error('Cannot merge invalid split transaction.');
++            r.link_split=JSON.stringify(parts.map(x=>Object.assign({},x,{l:remap(x.l)})));
++          } else r.link=remap(r.link);
++        }
+         if (skip) continue;
+         let loc = byUid.get(r0.uid), adopt = null;
+         if (!loc) for (const a of keys(spec.always, r)) if (alwaysMap.has(a)) { loc = alwaysMap.get(a); break; }
+@@ -8031,7 +8105,7 @@
+       }
+     }
+     /* 2.9: bank lines and joined entries follow a transaction whose id the two devices settled on */
+-    for (const [o, n] of UIDMOVE) { run('UPDATE bank_lines SET tx_uid=? WHERE tx_uid=?', [n, o]); run('UPDATE tx_sources SET tx_uid=? WHERE tx_uid=?', [n, o]); run('UPDATE div_links SET tx_uid=? WHERE tx_uid=?', [n, o]); run('UPDATE loan_payments SET tx_uid=? WHERE tx_uid=?', [n, o]); }
++    for (const [o, n] of UIDMOVE) { run('UPDATE attachments SET tx_uid=? WHERE tx_uid=?', [n, o]); run('UPDATE bank_lines SET tx_uid=? WHERE tx_uid=?', [n, o]); run('UPDATE tx_sources SET tx_uid=? WHERE tx_uid=?', [n, o]); run('UPDATE div_links SET tx_uid=? WHERE tx_uid=?', [n, o]); run('UPDATE loan_payments SET tx_uid=? WHERE tx_uid=?', [n, o]); }
+     /* deletions made on the other device */
+     let RT = []; try { RT = qd(rdb, 'SELECT * FROM sync_tomb'); } catch (e) { RT = []; }
+     for (const d of RT) {
+@@ -8086,8 +8160,8 @@
+     bytes = o.plain;
+   }
+   let c; try { c = new SQL.Database(bytes); } catch (e) { return null; }
+-  if (!isOurDb(c)) { c.close(); return null; }
+-  const keep = db; db = c; try { prepareDb(); } finally { db = keep; } clearCats();
++  if (!isOurDb(c) || !dbHealth(c).ok || isAcctBackup(c)) { c.close(); return null; }
++  const keep = db; db = c; try { prepareDb(); } catch(e) { c.close(); throw e; } finally { db = keep; BALC={}; clearCats(); loadFx(); }
+   return c;
+ }
+ /* ---- the sync folder ---- */
+@@ -8109,20 +8183,24 @@
+     let needWrite = !main || dataStamp() > +getSetting('sync_wrote', '0'), got = null; const merged = [];
+     const sig = main ? main.mtime + ':' + main.size : '';
+     for (const f of (main && sig !== getSetting('sync_seen', '') ? [main] : []).concat(conflicts)) {
+-      const rd = await native('syncRead', { name: f.name }); if (!rd.b64) continue;
+-      const c = await openCopy(b64ToBytes(rd.b64), 'The data from your other device'); if (!c) { SYNC.err = 'could not open ' + f.name; continue; }
+-      const s = mergeDb(c, false); c.close();
++      const rd = await native('syncRead', { name: f.name }); if (!rd || !rd.b64) throw Error('Could not read '+f.name+'; remote files left untouched.');
++      const c = await openCopy(b64ToBytes(rd.b64), 'The data from your other device'); if (!c) throw Error('Could not open '+f.name+'; remote files left untouched.');
++      let s; try {s=mergeDb(c,false);} finally {c.close();}
+       got = got || { added: 0, updated: 0, deleted: 0 }; got.added += s.added; got.updated += s.updated; got.deleted += s.deleted;
+       if (s.theirsOlder || f !== main) needWrite = true;
+       if (f !== main) merged.push(f.name);   /* 2.0: moved away only once your data with it is saved */
+     }
+-    if (main && sig) setSetting('sync_seen', sig);
+-    if (got && (got.added || got.updated || got.deleted)) { const sv = await saveNow(); if (sv && sv.error) { SYNC.err = 'not saved: ' + sv.error; return; } const st = view().scrollTop; render(); view().scrollTop = st;
++    if (got) { const sv = await saveNow(); if (sv && sv.error) { SYNC.err = 'not saved: ' + sv.error; return; } const st = view().scrollTop; render(); view().scrollTop = st;
+       if (manual || got.added + got.updated + got.deleted) toast(`Synced: ${got.added} added, ${got.updated} updated, ${got.deleted} removed`); }
++    if (main && sig) setSetting('sync_seen', sig);
+     if (needWrite) {
+-      const w = await native('syncWrite', { name: SYNC_FILE, b64: bytesToB64(await fileBytes()) });
+-      if (w.error) { SYNC.err = w.error; return; }
+-      setSetting('sync_wrote', String(dataStamp()));
++      const stamp=dataStamp(), bytes=await fileBytes();
++      const check=await native('syncList', {}); if(!check||check.error) throw Error('Could not recheck sync folder.');
++      const cm=(check.files||[]).find(f=>f.name===SYNC_FILE);
++      if((cm?cm.mtime+':'+cm.size:'')!==sig) throw Error('Remote data changed during sync; retry without overwriting.');
++      const w = await native('syncWrite', { name: SYNC_FILE, b64: bytesToB64(bytes) });
++      if (!w || w.error) { SYNC.err = (w&&w.error)||'No write confirmation'; return; }
++      setSetting('sync_wrote', String(stamp));
+       const l2 = await native('syncList', {}); const m2 = (l2.files || []).find(f => f.name === SYNC_FILE); if (m2) setSetting('sync_seen', m2.mtime + ':' + m2.size);
+       await saveNow();
+     }
+@@ -8148,7 +8226,7 @@
+     if (choice === 'mine') { await native('syncWrite', { name: SYNC_FILE, b64: bytesToB64(await fileBytes()) }); setSetting('sync_wrote', String(dataStamp())); await syncNow(true); render(); return; }
+     const rd = await native('syncRead', { name: SYNC_FILE }); const c = rd.b64 ? await openCopy(b64ToBytes(rd.b64), 'The data in the folder') : null;
+     if (!c) { await native('syncForget', {}); SYNC.on = false; render(); return toast('Could not open the data in the folder.'); }
+-    if (choice === 'theirs') { db.close(); db = c; prepareDb(); loadFx(); setSetting('sync_seen', ''); setSetting('sync_wrote', String(dataStamp())); }
++    if (choice === 'theirs') { if(!await keepBeforeReplace()) {c.close(); await native('syncForget',{}); SYNC.on=false; return;} db.close(); db = c; prepareDb(); loadFx(); setSetting('sync_seen', ''); setSetting('sync_wrote', String(dataStamp())); }
+     else { const s = mergeDb(c, true); c.close(); toast(`Combined: ${s.added} added, ${s.updated} updated`); }
+     await saveNow();
+   }
+@@ -9972,15 +10050,15 @@
+   return out;
+ }
+ function pickStock(r) {
+-  { const off = srcOff(), pick = getSetting('stock_source', 'auto'); r = Object.assign({}, r);   /* 1.51: the sources you ticked, or the one you chose */
+-    if (pick === 'yahoo' && r.yahoo) return { price: r.yahoo.price, src: 'Yahoo Finance' }; if (pick === 'stooq' && r.stooq) return { price: r.stooq.price, src: 'Stooq' };
+-    if (off.has('stock:yahoo') && r.stooq) delete r.yahoo; if (off.has('stock:stooq') && r.yahoo) delete r.stooq; }
+-  if (r.yahoo && r.stooq) { const a = r.yahoo.price, b = r.stooq.price; return Math.abs(a - b) / a > 0.05 ? { price: a, src: 'Yahoo Finance' } : { price: (a + b) / 2, src: 'middle of 2 sources' }; }
+-  if (r.yahoo) return { price: r.yahoo.price, src: 'Yahoo Finance' }; if (r.stooq) return { price: r.stooq.price, src: 'Stooq' }; return null;
++  const off=srcOff(), pick=getSetting('stock_source','auto'); r=Object.fromEntries(Object.entries(r).filter(([k,v])=>!off.has('stock:'+k)&&v&&v.price>0&&v.cur));
++  const one=k=>r[k]?{price:r[k].price,cur:r[k].cur,prev:r[k].prev||null,src:k==='yahoo'?'Yahoo Finance':'Stooq'}:null;
++  if(pick!=='auto') return one(pick);
++  if(r.yahoo&&r.stooq) {if(r.yahoo.cur!==r.stooq.cur) return null;const a=r.yahoo.price,b=r.stooq.price;return Math.abs(a-b)/a>0.05?one('yahoo'):{price:(a+b)/2,cur:r.yahoo.cur,prev:null,src:'middle of 2 sources'};}
++  return one('yahoo')||one('stooq');
+ }
+ async function refreshStock(sym, now) {
+   const r = await fetchStock(sym), pk = pickStock(r); if (!pk) return false; now = now || new Date().toISOString();
+-  const cur = (r.yahoo && r.yahoo.cur) || (r.stooq && r.stooq.cur) || null, prev = r.yahoo && r.yahoo.prev;
++  const cur=pk.cur,prev=pk.prev;
+   for (const [src, x] of Object.entries(r)) run('INSERT OR REPLACE INTO source_quotes(source,kind,code,value,updated) VALUES(?,?,?,?,?)', [src, 'stock', sym, x.price, now]);
+   run('INSERT INTO prices(symbol,price,currency,updated,source,prev) VALUES(?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET price=excluded.price, currency=excluded.currency, updated=excluded.updated, source=excluded.source, prev=excluded.prev',
+     ['S:' + sym, pk.price, cur, now, pk.src, prev || null]);
+@@ -10028,15 +10106,15 @@
+   const o = { qty: 0, cost: 0, realized: 0, div: 0, divYear: 0, realYear: 0, bought: 0 }, y = today().slice(0, 4);
+   for (const t of q('SELECT * FROM inv_trades WHERE inv_id=? ORDER BY date, id', [inv.id])) { if (upTo && t.date > upTo) break;
+     if (t.kind === 'buy') { o.qty += t.qty; o.cost += t.qty * t.price + (t.fees || 0); o.bought += t.qty * t.price + (t.fees || 0); }
+-    else if (t.kind === 'sell') { const avg = o.qty > 0 ? o.cost / o.qty : 0, qn = Math.min(t.qty, o.qty), g = qn * t.price - (t.fees || 0) - avg * qn;
++    else if (t.kind === 'sell') { if (t.qty > o.qty + 1e-9) return Object.assign(o,{invalid:true,qty:null,cost:null,realized:null,div:null,divYear:null,realYear:null}); const avg = o.qty > 0 ? o.cost / o.qty : 0, qn = Math.min(t.qty, o.qty), g = qn * t.price - (t.fees || 0) - avg * qn;
+       o.cost -= avg * qn; o.qty -= qn; o.realized += g; if (t.date.slice(0, 4) === y) o.realYear += g; if (o.qty < 1e-9) { o.qty = 0; o.cost = 0; } }
+     else if (t.kind === 'div') { o.div += t.amount; if (t.date.slice(0, 4) === y) o.divYear += t.amount; } }
+   return o;
+ }
+ function invPrice(inv) {
+   const p = inv.symbol ? q('SELECT * FROM prices WHERE symbol=?', ['S:' + inv.symbol])[0] : null;
+-  const feed = p && p.price > 0 ? { price: p.price, prev: p.prev, date: (p.updated || '').slice(0, 10), src: p.source, cur: p.currency } : null;
+-  const own = inv.price > 0 ? { price: inv.price, prev: null, date: inv.price_date || '', src: 'your price', cur: inv.currency } : null;
++  const feed = p && p.price > 0 && (p.updated || '').slice(0,10) <= today() ? { price: p.price, prev: p.prev, date: (p.updated || '').slice(0, 10), src: p.source, cur: p.currency } : null;
++  const own = inv.price > 0 && (!inv.price_date || inv.price_date <= today()) ? { price: inv.price, prev: null, date: inv.price_date || '', src: 'your price', cur: inv.currency } : null;
+   if (own && (!feed || own.date > feed.date)) return own; return feed;
+ }
+ /* 1.40: GICs and bonds. A GIC grows by its rate from the start date to maturity: compounded yearly, simple interest, or
+@@ -10070,21 +10148,22 @@
+   return out;
+ }
+ function invStats(inv) {
+-  if (inv.kind === 'gic' || inv.kind === 'bond') { const H = home(), c = inv.currency || H, value = inv.closed ? 0 : fixedValue(inv), cost = inv.kind === 'gic' ? inv.principal || 0 : (invPos(inv).cost || inv.principal || 0);
++  if (inv.kind === 'gic' || inv.kind === 'bond') { const H=home(),c=inv.currency||H; if(!inv.start_date||inv.start_date>today()) return {qty:0,cost:0,realized:0,div:0,divYear:0,realYear:0,c,value:0,valueH:0,costH:0,gain:null,pr:null,fixed:true}; const value = inv.closed ? 0 : fixedValue(inv), cost = inv.kind === 'gic' ? inv.principal || 0 : (invPos(inv).cost || inv.principal || 0);
+     const inc = Object.values(fixedIncome(inv, inv.start_date || '0000', today())).reduce((x, y) => x + y, 0), y0 = today().slice(0, 4) + '-01-01';
+     const incY = Object.values(fixedIncome(inv, y0, today())).reduce((x, y) => x + y, 0), qty = inv.closed ? 0 : 1, gain = qty ? value - cost : null;
+     return { qty, cost: qty ? cost : 0, realized: 0, div: inc, divYear: incY, realYear: 0, pr: { price: value, date: today(), src: inv.kind === 'gic' ? 'worked out from the rate' : inv.price > 0 ? 'your price' : 'from what you paid toward face value' }, c, value: qty ? value : null,
+       gain, gainPct: gain != null && cost > 0 ? gain / cost : null, day: null, valueH: qty ? conv(value, c, H) : null, costH: conv(qty ? cost : 0, c, H), totalRet: gain != null ? gain + inc : null, stale: false, fixed: true }; }
+   const H = home(), pos = invPos(inv), pr = invPrice(inv), c = inv.currency || (pr && pr.cur) || H;
+-  const value = pr ? pos.qty * pr.price : null, gain = value != null ? value - pos.cost : null;
++  const price = pr ? conv(pr.price,pr.cur || c,c) : null;
++  const value = pos.invalid ? null : pos.qty === 0 ? 0 : price == null ? null : pos.qty * price, gain = knownDiff(value,pos.cost);
+   return Object.assign(pos, { pr, c, value, gain, gainPct: gain != null && pos.cost > 0 ? gain / pos.cost : null,
+-    day: pr && pr.prev ? (pr.price - pr.prev) * pos.qty : null, valueH: value != null ? conv(value, c, H) : null, costH: conv(pos.cost, c, H),
++    day: !pos.invalid && pr && pr.prev ? conv((pr.price - pr.prev) * pos.qty,pr.cur || c,c) : null, valueH: pos.invalid ? null : pos.qty===0 ? 0 : pr ? conv(pos.qty*pr.price,pr.cur||c,H) : null, costH: conv(pos.cost, c, H),
+     totalRet: gain != null ? gain + pos.realized + pos.div : null, stale: pr && pr.date && dnum(today()) - dnum(pr.date) > 4 });
+ }
+ function invTotals() {
+   const H = home(); const o = { value: 0, cost: 0, day: 0, div: 0, real: 0, n: 0, missing: false, byAcct: {} };
+-  for (const inv of q('SELECT * FROM investments')) { const s2 = invStats(inv); if (s2.qty <= 0 && !s2.div && !s2.realized) continue;
+-    if (s2.qty > 0) { if (s2.valueH == null) { o.missing = true; continue; } o.n++; o.value += s2.valueH; o.cost += s2.costH || 0; o.day += conv(s2.day || 0, s2.c, H) || 0;
++  for (const inv of q('SELECT * FROM investments')) { const s2 = invStats(inv); if (s2.invalid) { o.missing = true; continue; } if (s2.qty <= 0 && !s2.div && !s2.realized) continue;
++    if (s2.qty > 0) { if (s2.valueH == null) { o.missing = true; continue; } o.n++; o.value += s2.valueH; if(s2.costH==null) o.costMissing=true; else o.cost += s2.costH; o.day += conv(s2.day || 0, s2.c, H) || 0;
+       const b = o.byAcct[inv.account] = o.byAcct[inv.account] || { v: 0, c: 0, n: 0 }; b.v += s2.valueH; b.c += s2.costH || 0; b.n++; }
+     o.div += conv(s2.divYear, s2.c, H) || 0; o.real += conv(s2.realYear, s2.c, H) || 0; }
+   return o;
+@@ -10093,11 +10172,12 @@
+   setTitle('Assets');
+   const H = home(), invs = q('SELECT * FROM investments ORDER BY abc(name)'), T = invTotals();
+   let h = missingWarn() + playDoor(true);
+-  const held = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty > 0), past = invs.map(i => [i, invStats(i)]).filter(([, s2]) => s2.qty <= 0);
+-  if (held.length) { const ch = T.cost ? T.value / T.cost - 1 : null;
+-    h += secSummary({ label: `Investments (${H})`, big: whole(T.value, H),
++  const allStats=invs.map(i=>[i,invStats(i)]), held=allStats.filter(([,s2])=>s2.qty>0), past=allStats.filter(([,s2])=>!s2.invalid&&s2.qty<=0), invalid=allStats.filter(([,s2])=>s2.invalid);
++  if(invalid.length) h+=`<div class="warn">Invalid trade history: ${invalid.map(([i])=>`<span data-inv="${i.id}">${esc(i.name)}</span>`).join(", ")}. Correct oversold trades before relying on totals.</div>`;
++  if (held.length) { const ch = !T.missing&&!T.costMissing&&T.cost ? T.value/T.cost-1 : null;
++    h += secSummary({ label: `Investments (${H})`, big: whole(T.missing?null:T.value, H),
+       sub: [`${T.n} holding${T.n === 1 ? '' : 's'}${T.day ? ` · today <span class="${signCls(T.day)}">${sgnW(T.day, H)}</span>` : ''}`],
+-      stats: [['Book cost', whole(T.cost, H)], ['Up or down', sgnW(T.value - T.cost, H), signCls(T.value - T.cost)], ['Change', pct(ch), signCls(ch)]],
++      stats: [['Book cost', whole(T.costMissing?null:T.cost, H)], ['Up or down', sgnW(T.missing||T.costMissing?null:T.value-T.cost, H), signCls(T.missing||T.costMissing?null:T.value-T.cost)], ['Change', pct(ch), signCls(ch)]],
+       rowsTitle: 'By account', rows: Object.entries(T.byAcct).sort((a, b) => b[1].v - a[1].v).map(([k, b]) => [invAcctName(k), whole(b.v, H), '', `${b.n} · <span class="${signCls(b.v - b.c)}">${b.c ? pct(b.v / b.c - 1) : ''}</span>`]),
+       foot: [T.div ? `Dividends, interest and coupons this year: ${whole(T.div, H)}` : '', T.real ? `Gains or losses from sales this year: ${sgnW(T.real, H)}` : '', T.missing ? '<span class="warn-t">An investment has no price yet: press ↻ when online, or set its price.</span>' : ''] }); }
+   const groups = {}; for (const x of held) (groups[x[0].account] = groups[x[0].account] || []).push(x);
+@@ -10114,7 +10194,7 @@
+   if (s2.fixed) return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top">${invBadge(i)}<span class="txn-date">${i.kind === 'gic' ? 'GIC' : 'Bond'} · ${+(i.rate || 0)}%${i.maturity ? ' · matures ' + fmtDate(i.maturity) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
+     <div class="txn-body"><div class="sub">${i.closed ? 'cashed' : i.broker ? esc(i.broker) : ''}</div><div class="r">${s2.qty ? `<div class="strongv">${s2.c !== home() && conv(s2.value, s2.c, home()) != null ? money(conv(s2.value, s2.c, home()), home()) : money(s2.value, s2.c)}</div>${s2.c !== home() ? `<div class="sub">${money(s2.value, s2.c)}</div>` : ''}<div class="sub ${signCls(s2.gain)}">${s2.gain ? (s2.gain >= 0 ? '+' : '−') + money(Math.abs(s2.gain), s2.c, { dec: 0 }) : ''}</div>` : ''}</div></div></div>`;
+   return `<div class="txn${i.color ? ' icol' : ''}" data-inv="${i.id}"${i.color ? ` style="--ic:${i.color}"` : ''}><div class="txn-top">${invBadge(i)}<span class="txn-date">${esc(i.symbol || '')}${i.exchange ? ' · ' + esc(i.exchange) : ''}</span><span class="txn-desc">${esc(i.name)}</span></div>
+-    <div class="txn-body"><div class="sub">${s2.qty > 0 ? `${fmtNum(s2.qty)} × ${s2.pr ? money(s2.pr.price, s2.c) : '—'}${s2.stale ? ' <span class="warn-t">(' + fmtDate(s2.pr.date) + ')</span>' : ''}` : 'sold' + (s2.realized ? ` · ${s2.realized >= 0 ? 'gain' : 'loss'} ${money(Math.abs(s2.realized), s2.c, { dec: 0 })}` : '')}</div>
++    <div class="txn-body"><div class="sub">${s2.qty > 0 ? `${fmtNum(s2.qty)} × ${s2.pr ? money(s2.pr.price, s2.pr.cur || s2.c) : '—'}${s2.stale ? ' <span class="warn-t">(' + fmtDate(s2.pr.date) + ')</span>' : ''}` : 'sold' + (s2.realized ? ` · ${s2.realized >= 0 ? 'gain' : 'loss'} ${money(Math.abs(s2.realized), s2.c, { dec: 0 })}` : '')}</div>
+       <div class="r">${s2.qty > 0 ? `<div class="strongv">${s2.value == null ? '—' : s2.c !== home() && conv(s2.value, s2.c, home()) != null ? money(conv(s2.value, s2.c, home()), home()) : money(s2.value, s2.c)}</div>${s2.value != null && s2.c !== home() ? `<div class="sub">${money(s2.value, s2.c)}</div>` : ''}<div class="sub ${signCls(s2.gainPct)}">${s2.gainPct != null ? pct(s2.gainPct) : ''}</div>` : ''}</div></div></div>`;
+ }
+ function renderInvestment(id) {
+@@ -10122,8 +10202,8 @@
+   if (i.kind === 'gic' || i.kind === 'bond') return renderFixed(i);
+   setTitle(i.symbol || i.name, true);
+   const s2 = invStats(i), c = s2.c, H = home(), tr = q('SELECT * FROM inv_trades WHERE inv_id=? ORDER BY date DESC, id DESC', [id]);
+-  let h = `<div class="card"><div class="phead">${invBadge(i, true)}<div><h3>${esc(i.name)}</h3><div class="sub">${esc([i.symbol, i.exchange, invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
+-    <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Price</div><div class="v">${s2.pr ? money(s2.pr.price, c) : '—'}</div>${s2.pr ? `<div class="sub${s2.stale ? ' warn-t' : ''}">${s2.pr.prev ? `<span class="${signCls(s2.pr.price - s2.pr.prev)}">${pct(s2.pr.price / s2.pr.prev - 1)}</span> · ` : ''}${fmtDate(s2.pr.date)} · ${esc(s2.pr.src || '')}</div>` : ''}</div>
++  let h = (s2.invalid?'<div class="warn">Trade history is inconsistent: sales exceed purchases. Valuation and gains are unavailable until corrected.</div>':'') + `<div class="card"><div class="phead">${invBadge(i, true)}<div><h3>${esc(i.name)}</h3><div class="sub">${esc([i.symbol, i.exchange, invAcctName(i.account), i.broker].filter(Boolean).join(' · '))}</div></div></div>
++    <div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Price</div><div class="v">${s2.pr ? money(s2.pr.price, s2.pr.cur || c) : '—'}</div>${s2.pr ? `<div class="sub${s2.stale ? ' warn-t' : ''}">${s2.pr.prev ? `<span class="${signCls(s2.pr.price - s2.pr.prev)}">${pct(s2.pr.price / s2.pr.prev - 1)}</span> · ` : ''}${fmtDate(s2.pr.date)} · ${esc(s2.pr.src || '')}</div>` : ''}</div>
+       <div class="stat"><div class="k">You hold</div><div class="v">${fmtNum(s2.qty)}</div></div><div class="stat"><div class="k">Value</div><div class="v">${s2.value != null ? money(s2.value, c) : '—'}</div>${c !== H && s2.valueH != null ? `<div class="sub">${whole(s2.valueH, H)}</div>` : ''}</div></div>
+     <div class="rows" style="margin-top:8px">
+       <div class="row"><span class="k">Book cost (average cost)</span><span class="v">${money(s2.cost, c)}${s2.qty > 0 ? ` <span class="sub">· ${money(s2.cost / s2.qty, c)} each</span>` : ''}</span></div>

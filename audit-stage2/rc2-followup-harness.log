@@ -1,0 +1,27 @@
+{"clock":"2026-12-10"}
+{"name":"unrelated salary equal to a dividend must not suppress dividend","expected":200,"actual":200,"pass":true}
+{"name":"same dividend across month boundary counted once in full and partitioned ranges","expected":[100,100],"actual":[100,100],"pass":true}
+{"name":"scheduled GIC payout without evidence is not actual received cash","expected":0,"actual":0,"pass":true}
+{"name":"one aggregate deposit representing two dividends counts once","expected":100,"actual":100,"pass":true}
+{"name":"same dividend in shared account is not counted again at full value","expected":50,"actual":50,"pass":true}
+{"name":"overallocated legacy split cannot inflate actual cash","expected":100,"actual":100,"pass":true}
+{"name":"expense refund reduces spending rather than inflating income","expected":[0,70,30,100],"actual":[0,70,30,100],"pass":true}
+{"name":"salary repayment reduces income rather than inflating spending","expected":[70,0,100,30],"actual":[70,0,100,30],"pass":true}
+{"name":"linked rent in equally shared property and account does not apply ownership twice","expected":500,"actual":500,"pass":true}
+{"name":"heuristic rent and explicitly linked rent use same property share","expected":[500,500],"actual":[500,500],"pass":true}
+{"name":"pending incoming deposit excluded from actual received cash","expected":0,"actual":0,"pass":true}
+{"name":"unknown FX report export does not show known zero surplus","expected":"—","actual":"—","pass":true}
+{"name":"unknown FX monthly overview cannot claim zero income","expected":false,"actual":false,"pass":true}
+{"name":"current net worth history includes in-transit funds","expected":[1000,1000],"actual":[1000,1000],"pass":true}
+{"name":"future transfer in transit does not inflate present net worth","expected":1000,"actual":1000,"pass":true}
+{"name":"current value of GIC with future start date is zero","expected":0,"actual":0,"pass":true}
+{"name":"property module actual rent not received must not show as actual profit","expected":0,"actual":0,"pass":true}
+{"name":"loan principal from outside tracked accounts appears in cash flow when actually received","expected":100,"actual":100,"pass":true}
+{"name":"control valid partially allocated split conserves cash","expected":100,"actual":100,"pass":true}
+{"name":"control income independent of separate internal transfers","expected":100,"actual":100,"pass":true}
+{"name":"cash drill money-out excludes noncash loan write-off","expected":0,"actual":0,"pass":true}
+{"name":"cash drill money-in includes property expense refund with positive sign","expected":30,"actual":30,"pass":true}
+{"name":"partial rent receipt retains remaining expected rent","expected":600,"actual":600,"pass":true}
+{"name":"future property purchase not included in present net worth","expected":0,"actual":0,"pass":true}
+{"name":"future other asset purchase not included in present net worth","expected":0,"actual":0,"pass":true}
+{"name":"control actual property refund correctly moves cash in and reduces costs","expected":[0,-30,30,0],"actual":[0,-30,30,0],"pass":true}

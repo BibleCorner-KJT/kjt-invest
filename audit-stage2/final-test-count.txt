@@ -1,0 +1,9 @@
+audit-stage2/rc2-edge38-harness.log: 30/30 passed
+audit-stage2/rc2-first-repair.log: 37/37 passed
+audit-stage2/rc2-followup-harness.log: 26/26 passed
+audit-stage2/rc2-fuzz-harness.log: 40/40 passed
+audit-stage2/rc2-harness.log: 95/95 passed
+audit-stage2/rc2-new-harness.log: 48/48 passed
+audit-stage2/rc2-new-safeguards.log: 28/28 passed
+audit-stage2/rc2-report-harness.log: 57/57 passed
+TOTAL 361 passed

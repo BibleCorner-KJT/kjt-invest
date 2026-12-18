@@ -1,0 +1,13 @@
+node:internal/process/promises:394
+    triggerUncaughtException(err, true /* fromPromise */);
+    ^
+
+page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR at http://localhost:8765/index.html
+Call log:
+  - navigating to "http://localhost:8765/index.html", waiting until "load"
+
+    at /mnt/data/stage2/kjt-finance-3.25-source/tests/variants-3.23-t243.js:5:9 {
+  name: 'Error'
+}
+
+Node.js v22.16.0
