@@ -1,9 +1,9 @@
-/* KJT Finance 3.24 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.25 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.24';
+const APP_VERSION = '3.25';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1233,12 +1233,21 @@ const subBtn = (k, l, on, attr) => `<button class="${on ? 'on' : ''}" ${attr}="$
 const ASECS = [['accounts', 'Accounts'], ['property', 'Property'], ['metals', 'Metals'], ['invest', 'Investments'], ['loans', 'Loans'], ['assets', 'Other']];
 const isAsset = t => ASECS.some(a => a[0] === t);
 let DVER = null;
+const STARTT = {};   /* 3.25: how long opening took, shown in Settings › About */
+/* 3.25: a card that takes long to work out is drawn just after the page (the page shows at once); when it is ready it is drawn in place */
+let LAZY = [];
+function lazyCard(id, fn, ready) { if (ready()) return fn(); LAZY.push([id, fn]); return `<div id="${id}" class="lazyslot"><div class="card"><p class="sub">Working it out…</p></div></div>`; }
+function lazyFill() { const L = LAZY.splice(0), tab = state.tab, k0 = DVER; let i = 0;
+  const step = () => { if (state.tab !== tab || DVER !== k0) return; if (i < L.length) { const [id, fn] = L[i++]; try { fn(); } catch (e) {} if (id === 'budslot') BALC.__ready_bud = 1; return setTimeout(step, 0); }
+    if (document.querySelector('#sheet:not([hidden]), .sheet.open') || !document.querySelector('.lazyslot')) return;   /* everything is worked out: the page is drawn again, at once, where you were */
+    const y = document.scrollingElement.scrollTop, y2 = view().scrollTop; DVER = dver(); render(); document.scrollingElement.scrollTop = y; view().scrollTop = y2; };
+  setTimeout(step, 30); }
 /* what everything worked out depends on: any change to the data (SQLite counts every row changed), the day, the currency, the prices and rates */
 let DBOBJ = null;
 function dver() { if (db !== DBOBJ) { DBOBJ = db; DBGEN++; } let n = 0; try { n = db.exec('SELECT total_changes()')[0].values[0][0]; } catch (e) {} return [DBGEN, n, today(), home(), Object.keys(FX || {}).length, JSON.stringify(FX && [FX.USD, FX.CAD, FX.GBP])].join('|'); }
 let DBGEN = 0;
 function render() {
-  navBefore(); { const k = dver(); if (k !== DVER) { PFROM = {}; BALC = {}; DVER = k; } }   /* 3.23: work done for the last screen is kept while nothing changed (opening a page again is instant) */
+  LAZY = []; navBefore(); { const k = dver(); if (k !== DVER) { PFROM = {}; BALC = {}; DVER = k; } }   /* 3.23: work done for the last screen is kept while nothing changed (opening a page again is instant) */
   if (isAsset(state.tab)) state.lastAsec = state.tab;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab || (b.dataset.tab === 'assetsgroup' && (isAsset(state.tab) || state.tab === 'play'))));
   document.getElementById('settings').classList.toggle('on', state.tab === 'more');
@@ -1269,7 +1278,7 @@ function render() {
   view().dataset.page = state.tab; searchSelects(view()); { const pc = secColors()['page:' + state.tab]; if (pc) view().style.setProperty('--tc', pc); else view().style.removeProperty('--tc'); }   /* 1.22: each section of Assets has its own colour */
   enhanceView();
   settingsNav();
-  if (document.getElementById('chkslot')) setTimeout(() => { const sl = document.getElementById('chkslot'); if (!sl) return; try { sl.outerHTML = checkCard(); } catch (e) { sl.remove(); } }, 30);   /* 3.23: the page first, then what to check */
+  if (LAZY.length) lazyFill();   /* 3.23–3.25: the page first, then what takes long */
   document.body.classList.toggle('negred', getSetting('neg_red', '1') === '1');
   markAmounts();
   navAfter();
@@ -1320,15 +1329,16 @@ function renderOverview() {
   setTitle('KJT Finance');
   const t = totals(), H = home();
   const nAll = ['metal_holdings', 'properties', 'accounts', 'other_assets', 'loans'].reduce((n, tb) => n + q(`SELECT COUNT(*) n FROM ${tb}`)[0].n, 0);
-  const chkReady = BALC.__chk; let h = missingWarn() + (chkReady ? checkCard() : '<div id="chkslot"></div>') + dailyCard() + `<h2 class="sect" data-ftot="${esc(whole(t.total, H))}">Summary</h2>` + summaryHtml(t) + playDoor(true);
+  /* 3.25: as Money Manager Ex's home: what you have comes first, then what needs you, then the verse */
+  let h = missingWarn() + summaryHtml(t) + lazyCard('chkslot', checkCard, () => BALC.__chk) + dailyCard() + playDoor(true);
   if (!nAll) {
     h += `<div class="card"><h2>Welcome</h2><p class="sub">Add what you own. Everything stays on this device, in one file you can export at any time.</p>
       <div class="btns"><button class="btn" data-act="add-metal">Add precious metal</button><button class="btn" data-act="add-property">Add property</button><button class="btn" data-act="add-account">Add bank account</button><button class="btn" data-act="add-asset">Add other asset</button></div>
       <div class="btns"><button class="btn light" data-act="app-import">Bring my data from MMEX, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget or Grisbi</button><button class="btn light" data-act="merge-file">From my other device (file)</button></div>${moodVerse('start')}</div>`;
   }
   const M = mcur(), mGain = t.metalsPaidM - t.metalsCostM;
-  h += remindersCard() + budgetBars();
-  if (q('SELECT COUNT(*) n FROM transactions')[0].n) h += monthCard();
+  h += remindersCard() + lazyCard('budslot', budgetBars, () => BALC.__ready_bud);
+  if (q('SELECT COUNT(*) n FROM transactions')[0].n) h += lazyCard('monslot', monthCard, () => BALC.__ie);
   const cards = {};
   cards.metals = `<div class="card tap ocard${cardFolded('metals') ? ' folded' : ''}" data-go="metals"><div class="phead"><span class="pbadge">${metalIcon('XAU', 'bar', 28)}</span><h2 style="margin:0">Precious metals${M !== H ? ' (' + M + ')' : ''}</h2>${foldBits('metals', whole(t.metals, H))}</div>
     <div class="row strong"><span class="k">Value</span><span class="v">${whole(t.metalsM, M)}</span></div>
@@ -1352,8 +1362,9 @@ function renderOverview() {
   /* in the same order as the Assets menu */
   h += `<h2 class="sect" data-ftot="${esc(money(t.total + t.debt + (t.borrowed || 0), H))}">What you own</h2>` + ['accounts', 'property', 'metals', 'loans', 'assets'].map(k => cards[k] || '').join('');
   h += oweHtml(t);
-  const ie12 = ieRange(ieModel(), 'L12');
-  h += `<h2 class="sect" data-ftot="${esc(ie12.net == null ? '—' : (ie12.net >= 0 ? '+' : '') + whole(ie12.net, H))} net, 12 months">Income & expenses</h2>` + ieCard();
+  if (BALC.__ie) { const ie12 = ieRange(ieModel(), 'L12');
+    h += `<h2 class="sect" data-ftot="${esc(ie12.net == null ? '—' : (ie12.net >= 0 ? '+' : '') + whole(ie12.net, H))} net, 12 months">Income & expenses</h2>` + ieCard(); }
+  else h += `<h2 class="sect">Income & expenses</h2>` + lazyCard('ieslot', ieCard, () => false);   /* 3.25: worked out just after the page */
   h += `<h2 class="sect">Current prices <span class="sub">${mcur()} per ${pname()}</span></h2><div class="card tap" data-go="markets">${priceStrip()}</div>`;
   if (nAll) h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
   view().innerHTML = h; bindChart();
@@ -2143,26 +2154,23 @@ function renderAccount(id) {
       ${lim ? `${limitBar(used)}<div class="ie3" style="margin-top:10px"><div class="stat"><div class="k">Limit</div><div class="v">${money(lim, c, { dec: 0 })}</div></div><div class="stat"><div class="k">Available</div><div class="v ${lim - owed < 0 ? 'down' : 'up'}">${money(lim - owed, c, { dec: 0 })}</div></div><div class="stat"><div class="k">Used</div><div class="v ${used > .7 ? 'down' : ''}">${Math.round(used * 100)}%</div></div></div>` : '<p class="sub">Add the credit limit (Edit) to see what is still available.</p>'}
       ${a.interest_rate ? `<div class="sub" style="margin-top:8px">${a.interest_rate}% interest a year on what is not paid in time</div>` : ''}
       ${(() => { const e = cardExpiry(a); return e ? `<div class="sub${e.soon ? ' down' : ''}" style="margin-top:6px">${e.gone ? 'Expired' : 'Expires'} ${e.label}${e.soon && !e.gone ? ` · in ${e.days} day${e.days === 1 ? '' : 's'}` : ''}</div>` : ''; })()}
-      <div class="btns"><button class="btn" data-act="add-tx" data-acct-id="${a.id}">+ Expense</button><button class="btn light" data-act="pay-card" data-id="${a.id}">Pay the card</button></div>
-      <div class="btns"><button class="btn light" data-act="add-balance" data-id="${a.id}">Statement / what you owe</button><button class="btn light" data-act="bank-import" data-id="${a.id}">Import bank file</button></div>
-      <div class="btns"><button class="btn light" data-act="recon" data-id="${a.id}">Reconcile</button><button class="btn light" data-act="err-add" data-id="${a.id}">Record an error</button><button class="btn light" data-act="edit-account" data-id="${a.id}">Edit</button></div></div>`;
+      <div class="actbar"><button class="abtn pri" data-act="add-tx" data-acct-id="${a.id}">＋ Expense</button><button class="abtn" data-act="pay-card" data-id="${a.id}">💳 Pay the card</button><button class="abtn" data-act="add-balance" data-id="${a.id}">🧾 Statement</button><button class="abtn" data-act="bank-import" data-id="${a.id}">⬇ Import</button><button class="abtn" data-act="recon" data-id="${a.id}">⚖ Reconcile</button><button class="abtn" data-act="acct-more" data-id="${a.id}">⋯ More</button></div></div>`;
   } else {
     h = `<div class="card hero"><div class="label">${esc(ACCT_TYPES[a.type] || 'Account')}${a.institution ? ' · ' + esc(a.institution) : ''}</div>
       <div class="big">${b ? money(b.balance * share, c) : '—'}</div>
       <div class="sub">${b ? 'as of ' + fmtDate(b.date) : 'no balance yet'}${share < 1 ? ' · your share (' + shareLbl(a) + ') of ' + money(b ? b.balance : 0, c) : ''}${a.interest_rate ? ' · ' + a.interest_rate + '% interest' : ''}</div>
       ${acctProof(a.id)}
-      <div class="btns"><button class="btn" data-act="add-tx" data-acct-id="${a.id}">+ New transaction</button><button class="btn light" data-act="add-balance" data-id="${a.id}">${isCash ? 'Count your cash' : 'Update balance'}</button></div>
-      <div class="btns">${isCash ? '' : `<button class="btn light" data-act="bank-import" data-id="${a.id}">Import bank file</button>`}<button class="btn light" data-act="recon" data-id="${a.id}">Reconcile</button><button class="btn light" data-act="err-add" data-id="${a.id}">Record an error</button><button class="btn light" data-act="edit-account" data-id="${a.id}">Edit</button></div>
+      <div class="actbar"><button class="abtn pri" data-act="add-tx" data-acct-id="${a.id}">＋ New</button><button class="abtn" data-act="add-balance" data-id="${a.id}">${isCash ? '🪙 Count cash' : '🧾 Update balance'}</button>${isCash ? '' : `<button class="abtn" data-act="bank-import" data-id="${a.id}">⬇ Import</button>`}<button class="abtn" data-act="recon" data-id="${a.id}">⚖ Reconcile</button><button class="abtn" data-act="acct-more" data-id="${a.id}">⋯ More</button></div>
       ${isCash ? '<p class="sub" style="margin:8px 0 0">Counting your cash is optional: do it now and then, and any difference can be recorded as cash spending.</p>' : ''}</div>`;
   }
   const txs = q('SELECT * FROM transactions WHERE (account_id=? OR to_account_id=?) AND (? IS NULL OR date>?) ORDER BY date DESC, id DESC LIMIT 60', [id, id, a.archived_to || null, a.archived_to || '']);
-  h += `<div class="btns lockbar">${a.sealed ? '<span class="badge">🔒 sealed</span>' : ''}<button class="btn light small" data-act="recon-lock" data-id="${a.id}">🔒 Lock to a statement</button><button class="btn light small" data-act="seal-arch" data-id="${a.id}">Seal / archive</button></div>`;
+  if (a.sealed) h += `<p class="sub" style="margin:4px 6px">🔒 This account is sealed: nothing in it can change (⋯ More › Seal / archive).</p>`;
   if (a.archived_to) { const n = q('SELECT COUNT(*) n FROM transactions WHERE (account_id=? OR to_account_id=?) AND date<=?', [id, id, a.archived_to])[0].n; h += `<p class="sub" style="margin:4px 6px">📦 ${n} entries up to ${fmtDate(a.archived_to)} are archived: still counted, locked, and not listed here (Cash flow lists them by month).</p>`; }
   if (txs.length) {
     const A = Object.fromEntries(q('SELECT * FROM accounts').map(x => [x.id, x]));
     /* 3.23: as in My Expenses, each day says how the balance moved: balance before ± that day = balance after (Money Manager Ex shows it on every line) */
     const dayHead = d => { const e = acctBalance(id, d), b0 = acctBalance(id, dstr(dnum(d) - 1)); if (!e || e.balance == null) return `<div class="txday small">${fmtDate(d)}</div>`;
-      const dv = e.balance - (b0 && b0.balance != null ? b0.balance : 0); return `<div class="txday small daybal"><span>${fmtDate(d)}</span><span class="sub">${b0 && b0.balance != null ? money(b0.balance, c) + ' ' : ''}${Math.abs(dv) < 0.005 ? '' : (dv < 0 ? '− ' : '+ ') + money(Math.abs(dv), c) + ' '}= <b>${money(e.balance, c)}</b></span></div>`; };
+      const dv = e.balance - (b0 && b0.balance != null ? b0.balance : 0); return `<div class="dayh"><span class="dd">${fmtDate(d)}</span><span class="db">${Math.abs(dv) < 0.005 ? '' : `<span class="${dv < 0 ? 'down' : 'up'}">${dv < 0 ? '−' : '+'}${money(Math.abs(dv), c)}</span> · `}balance <b>${money(e.balance, c)}</b></span></div>`; };
     let lastD = null;
     h += `<h2 class="sect">Transactions <span class="sub">latest</span></h2><div class="card"><div class="txlist">` + txs.map(t => { const d = txDay(t, id), hd = d !== lastD ? dayHead(d) : ''; lastD = d; return hd + txRow(t, A); }).join('') + `</div>
       <div class="btns"><button class="btn light" data-act="tx-of" data-id="${a.id}">All of them under Cash flow</button></div></div>`;
@@ -2173,7 +2181,7 @@ function renderAccount(id) {
   else h += `<div class="txns" style="margin-top:0">` + bs.map((r, i) => { const prev = bs[i + 1], ch = prev ? r.balance - prev.balance : null;
     return `<div class="txn" data-bal="${r.id}"><div class="txn-top"><span class="txn-date">${fmtDate(r.date)}</span><span class="txn-desc">${esc(r.note || '')}</span></div>
       <div class="txn-body"><div class="sub ${cr ? signCls(ch == null ? null : -ch) : signCls(ch)}">${ch == null ? '' : (ch >= 0 ? '+' : '') + money(ch, c)}</div><div class="r"><div class="strongv">${money(cr ? Math.abs(r.balance) : r.balance, c)}</div></div></div>${reconLine(a, reconcile(a, r, prev))}</div>`; }).join('') + `</div>`;
-  h += `<p class="sub" style="margin:8px 0 0">The balance is the last ${cr ? 'statement' : isCash ? 'count' : 'balance check'} plus the transactions after it.</p></div>`;
+  h += `<p class="sub" style="margin:8px 0 0">The balance is the opening balance plus every entry. Each ${cr ? 'statement' : isCash ? 'count' : 'balance check'} is compared with it; a difference you accept becomes one visible correction.</p></div>`;
   view().innerHTML = h;
 }
 function accountForm(id, copyOf) {
@@ -2535,7 +2543,7 @@ function renderMore() {
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
     <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
-  h += `<h2 class="sect">About</h2><div class="card"><p style="margin-top:0">A finance app designed to encourage good money management, stewardship and a clear understanding of your material position in this life. The verses placed around the app are there to encourage a life better lived, in a more humane and human way.</p><p class="sub">KJT Finance ${APP_VERSION}, by Knowing Jesus Today (knowingjesus.today). Open source (GPL-2.0-or-later), no accounts, no analytics, no tracking.
+  h += `<h2 class="sect">About</h2><div class="card">${STARTT.page ? `<p class="sub" style="margin-top:0">Opening took ${((STARTT.page) / 1000).toFixed(1)} s: the app ${(STARTT.app / 1000).toFixed(1)} s · your data file ${((STARTT.file - STARTT.app) / 1000).toFixed(1)} s (${STARTT.how === 'direct' ? 'read directly' : 'read as text'}) · getting it ready ${((STARTT.db - STARTT.file) / 1000).toFixed(1)} s · the first page ${((STARTT.page - STARTT.db) / 1000).toFixed(1)} s</p>` : ''}<p style="margin-top:0">A finance app designed to encourage good money management, stewardship and a clear understanding of your material position in this life. The verses placed around the app are there to encourage a life better lived, in a more humane and human way.</p><p class="sub">KJT Finance ${APP_VERSION}, by Knowing Jesus Today (knowingjesus.today). Open source (GPL-2.0-or-later), no accounts, no analytics, no tracking.
     The app only goes online to update prices and to look for app updates; every place it asks is listed under Sources. Nothing about you or your holdings is sent.</p></div>`;
   h += sourcesHtml();
   view().innerHTML = h;
@@ -3231,6 +3239,7 @@ view().addEventListener('click', e => {
     case 'import-ask': importAsk(); break;
     case 'acct-backup': acctBackupSheet(); break;
     case 'recon-lock': reconLockSheet(+d.id); break;
+    case 'acct-more': acctMore(+d.id); break;
     case 'seal-arch': sealArchiveSheet(+d.id); break;
     case 'trash': trashSheet(); break;
     case 'copies': copiesSheet(); break;
@@ -4463,6 +4472,14 @@ function favApply(box, i) { const x = favList()[i]; if (!x) return; const idOf =
   const k = box.querySelector(`[name=kind][value=${x.kind}]`); if (k) { k.checked = true; k.dispatchEvent(new Event('change', { bubbles: true })); }
   set('account_id', idOf('accounts', x.acct)); set('to_account_id', idOf('accounts', x.to)); set('category_id', idOf('categories', x.cat)); set('amount', x.amount); set('payee', x.payee); set('note', x.note); set('method', x.method); set('tags', x.tags); set('link', x.link);
   toast('Filled in from “' + x.n + '”: check the date and amount, then Save'); }
+/* 3.25: the account's less used actions, as My Expenses' ⋯ menu */
+function acctMore(id) {
+  const a = q('SELECT * FROM accounts WHERE id=?', [id])[0]; if (!a) return;
+  const L = [['🔒', 'Lock to a statement', 'Cleared entries that match a statement become locked', () => reconLockSheet(id)], ['⚠', 'Record an error', 'A known mistake of the bank or yours', () => errorForm(id)],
+    ['📦', 'Seal / archive', a.sealed ? 'Sealed now: unseal it here' : 'Seal a closed account, or archive old years', () => sealArchiveSheet(id)], ['💾', 'Back up this account', 'A file with only this account', () => acctBackupSheet(id)], ['✏️', 'Edit the account', 'Name, type, currency, colour, merge, delete', () => accountForm(id)]];
+  openSheet(`<h2>${esc(a.name)}</h2><div class="card setlist">${L.map((x, i) => `<button class="setitem" data-i="${i}"><span class="seti">${x[0]}</span><span class="sett"><b>${x[1]}</b><small>${x[2]}</small></span><span class="setgo">›</span></button>`).join('')}</div>`, box => {
+    box.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; closeSheet(); setTimeout(L[+b.dataset.i][3], 200); }; });
+}
 /* ---- recurring and reminders ---- */
 function nextDate(d, freq, keepDay) {   /* 2.0: keepDay = the day it is meant to fall on (31 = the last day of each month), so the 31st never drifts to the 28th */
   const n = dnum(d);
@@ -9668,8 +9685,9 @@ window.__updateStatus = msg => toast(msg);
       SQL = await initSqlJs();
     }
     await loadPrefs();
-    let r = await native('loadDb', { url: true }), raw = null;
+    STARTT.app = performance.now(); let r = await native('loadDb', { url: true }), raw = null;
     if (r && r.url) { try { const res = await fetch(r.url, { cache: 'no-store' }); if (!res.ok) throw new Error(res.status); raw = new Uint8Array(await res.arrayBuffer()); if (r.size != null && raw.length !== r.size) throw new Error('short'); } catch (e) { raw = null; r = await native('loadDb', {}); } }   /* 3.24: straight from the file (Android); the old way if that fails */
+    STARTT.file = performance.now(); STARTT.how = raw ? 'direct' : 'text';
     let opened = null, loadedPlain = null;
     if (raw || r.b64) {
       let bytes = raw || b64ToBytes(r.b64);
@@ -9689,7 +9707,7 @@ window.__updateStatus = msg => toast(msg);
     /* 3.23: the file is written again only when opening it changed something (an upgrade, a repeating payment due): opening is faster */
     if (!opened || sig() !== sg0 || db.exec('SELECT total_changes()')[0].values[0][0] > 0) await saveNow();
     await loadUndo(loadedPlain);
-    dbTabsRender(); render(); APP_READY = true; setTimeout(autoCopy, 45000);
+    STARTT.db = performance.now(); dbTabsRender(); render(); STARTT.page = performance.now(); APP_READY = true; setTimeout(autoCopy, 45000);
     if (window.__quickPending) setTimeout(window.__quickAdd, 300);
     if (getSetting('auto_update', '1') === '1') setTimeout(() => checkUpdate(false), 3000);   /* every start */
     const last = getSetting('prices_updated');
