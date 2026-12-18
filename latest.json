@@ -1,25 +1,25 @@
 {
   "android": {
-    "version": "3.24",
+    "version": "3.25",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "56ce25c3a216fc1d0bd7aedfb6c7d17229b921530c4c218c6368da15edab1825",
-    "notes": "Favourite transactions, category splits, payment method, receipt photos, tags, budget bars, balance sheet, spending circle, 90-day forecast, debts per person; faster start on Android."
+    "sha256": "50dcaa64778090df093b3e1a986584d31b127b85afb9fb4658cfd03ed6382338",
+    "notes": "Overview opens at once; a new, more compact look; Settings \u203a About shows how long opening took."
   },
   "linux": {
-    "version": "3.24",
+    "version": "3.25",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "Favourite transactions, category splits, payment method, receipt photos, tags, budget bars, balance sheet, spending circle, 90-day forecast, debts per person; faster start on Android.",
+    "notes": "Overview opens at once; a new, more compact look; Settings \u203a About shows how long opening took.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "cfd9082b2b74c27cbe697ac0059c38f5cde2c3845a1b87731b16c68ba17a40a9"
+      "sha256": "e2712060daae456be158aa740effca82a05bcf3e2b615dcb374ecbb649bfc123"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "3d3a2819650620f80ec59aae64ab81d342cb0c6b9bbfe0d908373e76f6156b50"
+      "sha256": "b9c6ae3a618a154b2ff5853b882372b8f77ae1f581cf45b37c5ae8e9daf6cdba"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "f22d67a5d64d5462d6223b4c195cb2d609e47489bad40ea872b999ccc175da27"
+      "sha256": "56b0027cf39d72b58239a8a811279aee3043606c3c496ad4c04392cf3a4b6ad2"
     }
   }
 }
