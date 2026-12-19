@@ -1,9 +1,9 @@
-/* KJT Finance 3.27 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.28 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.27'; // financial repair candidate; do not publish until acceptance tests pass
+const APP_VERSION = '3.28';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -50,7 +50,7 @@ window.__nativeReply = function (id, payload) {
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { data = { error: 'bad reply' }; } }
   p(data || {});
 };
-const LEAVES_APP = ['exportDb', 'importDb', 'bioUnlock', 'bioEnable', 'print', 'syncPick'];
+const LEAVES_APP = ['exportDb', 'importDb', 'captureReceipt', 'bioUnlock', 'bioEnable', 'print', 'syncPick'];
 function native(cmd, args) {
   const away = LEAVES_APP.includes(cmd);
   if (away) nativeBusy++;
@@ -4445,8 +4445,8 @@ function allTags() { const S = new Set(); for (const r of q("SELECT tags FROM tr
 const ATTN = () => BALC.__att || (BALC.__att = new Set(q('SELECT DISTINCT tx_uid FROM attachments').map(r => r.tx_uid)));
 let PENDATT = [];
 function attachRows(uid) { return q('SELECT id, name, length(b64) n FROM attachments WHERE tx_uid=? ORDER BY id', [uid]).map(a => `<div class="attrow">📎 <a href="#" data-f="attview" data-aid="${a.id}">${esc(a.name)}</a> <span class="sub">${Math.round(a.n * 0.75 / 1024)} KB</span> <a href="#" class="down" data-f="attdel" data-aid="${a.id}">remove</a></div>`).join(''); }
-async function pickAttachment() {
-  const r = await native('importDb', { title: 'Choose a photo or PDF of the receipt', filter: 'image' }); if (!r || !r.b64) { if (r && r.error) toast(r.error); return null; }
+async function pickAttachment(camera = false) {
+  const r = camera ? await native('captureReceipt', {}) : await native('importDb', { title: 'Choose a photo or PDF of the receipt', filter: 'image' }); if (!r || !r.b64) { if (r && r.error) toast(r.error); return null; }
   const name = r.name || 'receipt', isPdf = /\.pdf$/i.test(name) || r.b64.startsWith('JVBER'), mime = isPdf ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : 'image/jpeg';
   if (isPdf) { if (r.b64.length > 8e6) { bad('That PDF is too large (over 6 MB).'); return null; } return { name, mime, b64: r.b64 }; }
   try { const img = new Image(); img.src = `data:${mime};base64,${r.b64}`; await img.decode(); const k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');   /* a photo is made smaller (1600 px), so it takes little room */
@@ -4815,7 +4815,7 @@ function txForm(id, copyOf, preset) {
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
     <div class="f2"><label class="f"><span>Payment method</span><select name="method">${Object.entries(METHODS).map(([k, l]) => `<option value="${k}"${(t.method || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Tags (optional)</span><input name="tags" value="${esc(t.tags || '')}" list="tagl" autocomplete="off" placeholder="e.g. trip 2026, tax"></label></div><datalist id="tagl">${allTags().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
-    <div class="attbox"><div class="attlist">${id ? attachRows(t0.uid) : ''}</div><button type="button" class="btn light small" data-f="attach">📎 Add a photo or PDF of the receipt</button></div>
+    <div class="attbox"><div class="attlist">${id ? attachRows(t0.uid) : ''}</div><button type="button" class="btn light small" data-f="attach">📎 Add a photo or PDF of the receipt</button>${window.AndroidNative ? ' <button type="button" class="btn light small" data-f="attach-camera">📷 Take receipt photo</button>' : ''}</div>
     <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link && t.link !== 'split' ? t.link : '').replace('</select>', '')}<option value="split"${t.link === 'split' ? ' selected' : ''}>➗ Split between categories or places…</option></select></label>
     <label class="f" id="formonth-wrap"${/:(payout|rent)$/.test(t.link || '') ? '' : ' hidden'}><span>For the month of (a late or early payment)</span><input type="month" name="for_month" value="${esc(t.date ? payMonth(t) : '')}"></label>
     <div class="splitbox" hidden><p class="sub" style="margin:0 0 6px">Divide this payment between properties (or their costs). Only how it is counted changes: the amount and the balance stay as they are.</p><div class="splrows"></div>
@@ -4924,7 +4924,7 @@ function txForm(id, copyOf, preset) {
       if (f === 'rgot' || f === 'rnone' || f === 'rforgive') return rentGot(id, f === 'rforgive' ? 'forgive' : f === 'rgot');
       if (f === 'similar') { closeSheet(); return similarTx(id); }
       if (f === 'delete') { if (txLock(t0)) return bad(txLock(t0).why); ask('Delete this transaction? It goes to the bin (Settings › Data and backups › Deleted entries).').then(y => { if (!y) return; run('DELETE FROM transactions WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
-      if (f === 'attach') { const a0 = await pickAttachment(); if (a0) { PENDATT.push(a0); box.querySelector('.attlist').insertAdjacentHTML('beforeend', `<div class="attrow">📎 ${esc(a0.name)} <span class="sub">(${Math.round(a0.b64.length * 0.75 / 1024)} KB, kept when you save)</span></div>`); } return; }
+      if (f === 'attach' || f === 'attach-camera') { const button = e.target.closest('button'); if (button) button.disabled = true; let a0; try { a0 = await pickAttachment(f === 'attach-camera'); } finally { if (button) button.disabled = false; } if (a0 && box.isConnected && box.querySelector('.attlist')) { PENDATT.push(a0); box.querySelector('.attlist').insertAdjacentHTML('beforeend', `<div class="attrow">📎 ${esc(a0.name)} <span class="sub">(${Math.round(a0.b64.length * 0.75 / 1024)} KB, kept when you save)</span></div>`); } return; }
       if (f === 'attview') return attachView(+e.target.dataset.aid);
       if (f === 'attdel') { e.preventDefault(); if (await ask('Remove this attachment?', 'Remove')) { run('DELETE FROM attachments WHERE id=?', [+e.target.dataset.aid]); e.target.closest('.attrow').remove(); markUser(); save(); } return; }
       if (f === 'fav') return favSave(formData(box));

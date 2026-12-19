@@ -38,6 +38,11 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.28" date="2026-12-20">
+      <description>
+        <p>Android: take a photo of a receipt with the camera, straight from a transaction (Take receipt photo). No new permission is needed; the photo is made smaller and kept with the transaction. No change to any financial calculation.</p>
+      </description>
+    </release>
     <release version="3.27" date="2026-12-18">
       <description>
         <p>Financial repair after two independent audits: balances in other currencies are never guessed (a missing past exchange rate is shown, and can be entered); bank imports are all or nothing; when the bank and the app differ, nothing is deleted and the bank's figure becomes one visible correction only if you choose it; safer sync, backups and safety copies; loan repayments go only to accounts in the loan's currency.</p>

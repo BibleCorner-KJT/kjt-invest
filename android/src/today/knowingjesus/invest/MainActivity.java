@@ -3,6 +3,8 @@ package today.knowingjesus.invest;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.ClipData;
+import android.provider.MediaStore;
 import android.content.pm.PackageInstaller;
 import java.security.MessageDigest;
 import android.net.Uri;
@@ -42,6 +44,8 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 41;
     private static final int REQ_IMPORT = 42;
     private static final int REQ_SYNC = 43;
+    private static final int REQ_RECEIPT = 44;
+    private static final int RECEIPT_GRANTS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private static final String ACTION_INSTALLED = "today.knowingjesus.invest.INSTALL_RESULT";
     /* long-press the app icon: "Add transaction" opens the app straight on a new transaction */
     private static final String ACTION_ADD_TX = "today.knowingjesus.invest.ADD_TX";
@@ -53,6 +57,9 @@ public class MainActivity extends Activity {
     private File dbFile;
     private String exportId, importId, syncId;
     private byte[] exportBytes;
+    private String receiptId;
+    private File receiptFile;
+    private Uri receiptUri;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -298,7 +305,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.25"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.28"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml, text/csv, */*;q=0.5");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
@@ -522,6 +529,10 @@ public class MainActivity extends Activity {
             }
             o.put("ok", true);
             reply(id, o);
+        } else if ("captureReceipt".equals(cmd)) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { startReceiptCapture(id); }
+            });
         } else if ("importDb".equals(cmd)) {
             importId = id;
             final Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -536,6 +547,34 @@ public class MainActivity extends Activity {
             o.put("error", "unknown command");
             reply(id, o);
         }
+    }
+
+    /* Delegate to the device camera; no direct CAMERA or storage permission needed. */
+    private void startReceiptCapture(String id) {
+        if (receiptId != null) { replyError(id, new Exception("A receipt photo is already being taken.")); return; }
+        receiptId = id;
+        try {
+            File dir = new File(getCacheDir(), "receipt-capture");
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("Could not create temporary receipt storage.");
+            File[] stale = dir.listFiles();
+            if (stale != null) for (File f : stale) if (f.lastModified() < System.currentTimeMillis() - 86400000L) f.delete();
+            receiptFile = new File(dir, java.util.UUID.randomUUID().toString() + ".jpg");
+            if (!receiptFile.createNewFile()) throw new Exception("Could not create temporary receipt file.");
+            receiptUri = Uri.parse("content://" + getPackageName() + ".receiptcapture/" + receiptFile.getName());
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(MediaStore.EXTRA_OUTPUT, receiptUri);
+            i.setClipData(ClipData.newRawUri("Receipt photo", receiptUri));
+            i.addFlags(RECEIPT_GRANTS);
+            startActivityForResult(i, REQ_RECEIPT);
+        } catch (Throwable e) {
+            File f = receiptFile; clearReceiptCapture();
+            if (f != null) f.delete();
+            replyError(id, new Exception("Could not open the camera. Use Add a photo or PDF instead.", e));
+        }
+    }
+    private void clearReceiptCapture() {
+        if (receiptUri != null) try { revokeUriPermission(receiptUri, RECEIPT_GRANTS); } catch (Exception ignored) { }
+        receiptId = null; receiptUri = null; receiptFile = null;
     }
 
     /* the sync folder you chose (kept across restarts) */
@@ -569,6 +608,31 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
+        if (req == REQ_RECEIPT) {
+            final String id = receiptId;
+            final File photo = receiptFile;
+            clearReceiptCapture();
+            if (id == null) return;
+            final boolean accepted = result == RESULT_OK;
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        JSONObject o = new JSONObject();
+                        if (accepted) {
+                            if (photo == null || photo.length() == 0) throw new Exception("The camera returned no photo. Please try again or attach a saved photo.");
+                            if (photo.length() > 20L * 1024 * 1024) throw new Exception("Receipt photo exceeds 20 MB.");
+                            byte[] bytes = readAll(new FileInputStream(photo));
+                            if (bytes.length > 20L * 1024 * 1024) throw new Exception("Receipt photo exceeds 20 MB.");
+                            o.put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                            o.put("name", "receipt-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date()) + ".jpg");
+                        }
+                        reply(id, o);
+                    } catch (Throwable e) { replyError(id, e); }
+                    finally { if (photo != null) photo.delete(); }
+                }
+            }).start();
+            return;
+        }
         final Uri uri = (result == RESULT_OK && data != null) ? data.getData() : null;
         if (req == REQ_SYNC && syncId != null) {
             final String id = syncId;
