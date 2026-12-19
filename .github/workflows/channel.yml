@@ -3,7 +3,7 @@
 #  2. when the secret FLATPAK_GPG_KEY is set: signs both and publishes the app's own update channel at
 #     https://biblecorner-kjt.github.io/kjt-invest/ (GNOME Software then updates installed copies by itself);
 #  3. keeps the newest one-file installers (.flatpak) in the branch "bundle".
-# The signing key lives only in the repository secret; it never appears in the files or the logs.
+# The signing keys live only in the repository secrets (FLATPAK_GPG_KEY, FLATPAK_GPG_KEY2); they never appear in the files or the logs.
 name: Build and publish the Linux app
 on:
   push:
@@ -68,6 +68,7 @@ jobs:
         name: Sign, make the channel and the one-file installers
         env:
           GPG_KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+          GPG_KEY2: ${{ secrets.FLATPAK_GPG_KEY2 }}
         run: |
           set -e
           git config --global --add safe.directory '*'
@@ -81,21 +82,27 @@ jobs:
           done
           ls src-repos
           label() { if [ "$1" = aarch64 ]; then echo "Linux ARM"; else echo "Linux"; fi; }
-          if [ -n "$GPG_KEY" ]; then
+          if [ -n "$GPG_KEY" ] || [ -n "$GPG_KEY2" ]; then
             export GNUPGHOME="$RUNNER_TEMP/gpg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
-            printf '%s\n' "$GPG_KEY" | gpg --batch --import 2>/dev/null
-            FPR=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
-            gpg --export "$FPR" > channel-key.gpg
+            # Every key in the secrets signs (FLATPAK_GPG_KEY, and FLATPAK_GPG_KEY2: the owner's own copy, from Dec 2026).
+            # An installed app trusting either key accepts the update, so a key can be added or retired without breaking updates.
+            [ -n "$GPG_KEY" ] && printf '%s\n' "$GPG_KEY" | gpg --batch --import 2>/dev/null
+            [ -n "$GPG_KEY2" ] && printf '%s\n' "$GPG_KEY2" | gpg --batch --import 2>/dev/null
+            FPRS=$(gpg --list-secret-keys --with-colons | awk -F: '$1=="sec"{s=1;next} $1=="fpr"&&s{print $10;s=0}')
+            SIGN=""; for f in $FPRS; do SIGN="$SIGN --gpg-sign=$f"; done
+            echo "Signing with $(echo $FPRS | wc -w) key(s)"
+            gpg --export $FPRS > channel-key.gpg
             ostree init --repo=repo --mode=archive-z2
             for a in $(ls src-repos); do
               for R in $(ostree refs --repo="src-repos/$a/repo" | grep "^app/$APP/"); do
-                flatpak build-commit-from --src-repo="src-repos/$a/repo" --gpg-sign="$FPR" --gpg-homedir="$GNUPGHOME" --no-update-summary repo "$R"
+                flatpak build-commit-from --src-repo="src-repos/$a/repo" $SIGN --gpg-homedir="$GNUPGHOME" --no-update-summary repo "$R"
               done
             done
             flatpak build-update-repo --generate-static-deltas --prune --title="KJT Finance" --default-branch=stable \
-              --gpg-sign="$FPR" --gpg-homedir="$GNUPGHOME" repo
+              $SIGN --gpg-homedir="$GNUPGHOME" repo
             KEY=$(base64 -w0 channel-key.gpg)
             mkdir -p site && cp -r repo site/repo && cp channel/index.html channel/icon.png site/ && cp channel-key.gpg site/kjt-invest-channel.gpg
+            if [ -n "$GPG_KEY2" ]; then F2=$(printf '%s\n' "$GPG_KEY2" | gpg --batch --with-colons --import-options show-only --import 2>/dev/null | awk -F: '$1=="fpr"{print $10; exit}'); gpg --export "$F2" > site/kjt-invest-channel-own.gpg; fi
             printf '[Flatpak Repo]\nTitle=KJT Finance\nUrl=%s/repo/\nHomepage=https://knowingjesus.today/\nComment=KJT Finance for Linux (Knowing Jesus Today)\nIcon=%s/icon.png\nDefaultBranch=stable\nGPGKey=%s\n' "$URL" "$URL" "$KEY" > site/kjt-invest.flatpakrepo
             printf '[Flatpak Ref]\nName=%s\nBranch=stable\nTitle=KJT Finance\nUrl=%s/repo/\nSuggestRemoteName=kjt-invest\nHomepage=https://knowingjesus.today/\nIcon=%s/icon.png\nRuntimeRepo=%s\nIsRuntime=false\nGPGKey=%s\n' "$APP" "$URL" "$URL" "$RT" "$KEY" > site/kjt-invest.flatpakref
             for a in $(ls src-repos); do
