@@ -15,9 +15,11 @@ jobs:
           keytool -genkeypair -keystore t.jks -storepass throwaway -keypass throwaway -alias t -keyalg RSA -validity 30 -dname CN=Somebody-else 2>/dev/null
           cp new.apk fake.apk; $BT/apksigner sign --ks t.jks --ks-pass pass:throwaway fake.apk
           I="system-images;android-${{ matrix.api }};google_apis;x86_64"; yes | sdkmanager --licenses >/dev/null || true; sdkmanager emulator platform-tools "$I" >/dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n t -k "$I" -d pixel_5 >/dev/null
           nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 >emu.txt 2>&1 &
-          timeout 400 adb wait-for-device; timeout 400 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'; sleep 20
+          sleep 25; echo EMU; cat emu.txt | tail -15; echo EMUEND
+          timeout 200 adb wait-for-device || { tail -30 emu.txt; exit 1; }; timeout 400 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'; sleep 20
           python3 emulator.py old.apk new.apk fake.apk data.sqlite out 2>&1 | tee log.txt; mkdir -p out; cp log.txt out/
           B=try-3.30-result-${{ matrix.api }}; cd out && git init -q -b $B && git add -A && git -c user.email=ci@local -c user.name=CI commit -qm result && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" $B
           grep -q "RESULT all passed" log.txt
