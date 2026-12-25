@@ -1,0 +1,31 @@
+Android 13 WebView ['com.google.android.webview, 109.0.5414.123']
+Performing Streamed Install
+Success
+adb ('push', 'data.sqlite', '/data/local/tmp/d')  adb: error: failed to get feature set: device offline
+
+adb ('pull', '/data/data/today.knowingjesus.invest/files/portfolio.sqlite', 'out/a.sqlite')  adb: error: failed to get feature set: no devices/emulators found
+
+adb ('pull', '/data/data/today.knowingjesus.invest/files/portfolio.sqlite', 'out/a.sqlite')  adb: error: failed to get feature set: no devices/emulators found
+
+adb ('install', '-r', 'new.apk')  adb: no devices/emulators found
+
+FAIL the installed app accepts the update 
+adb ('install', '-r', 'probe.apk')  adb: no devices/emulators found
+
+FAIL Android itself reads our certificate 
+adb ('pull', '/data/data/today.knowingjesus.invest/files/portfolio.sqlite', 'out/b.sqlite')  adb: error: failed to get feature set: no devices/emulators found
+
+FAIL every record is kept 0 records in 0 tables []
+FAIL real: main screen shows KJT Finance™ 
+FAIL real app: Genuine 
+PASS real app: no warning 
+FAIL Android refuses the other copy as an update 
+adb ('uninstall', 'today.knowingjesus.invest')  adb: no devices/emulators found
+
+adb ('install', 'fake.apk')  adb: no devices/emulators found
+
+
+FAIL fake: main screen shows KJT Finance™ 
+FAIL copy signed by somebody else: warning 
+PASS …and never Genuine 
+RESULT FAILED: the installed app accepts the update; Android itself reads our certificate; every record is kept; real: main screen shows KJT Finance™; real app: Genuine; Android refuses the other copy as an update; fake: main screen shows KJT Finance™; copy signed by somebody else: warning
