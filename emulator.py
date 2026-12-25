@@ -39,12 +39,21 @@ def rows(tag):
     c.close(); os.remove(p); return r
 def about(tag, want):
     start(); m = find('KJT Finance™'); check(f'{tag}: main screen shows KJT Finance™', m); shot(tag + '-main')
-    tap('^Settings$'); tap('^(ℹ️ ?)?About'); n = find(want, 10); shot(tag + '-about'); return n
+    tap('^Settings$')
+    for _ in range(2): sh('input swipe 500 1700 500 500 300'); time.sleep(1)
+    tap('About the app'); n = find(want, 8); shot(tag + '-about'); return n
 os.makedirs(OUT, exist_ok=True); adb('root'); time.sleep(4); adb('wait-for-device'); print('Android', sh('getprop ro.build.version.release').strip(), 'WebView', re.findall(r'\((com\.[^)]*)\)', sh('dumpsys webviewupdate'))[:1])
 print(adb('install', OLD).strip()); start(); sh(f'am force-stop {APP}'); own = sh(f'stat -c %U:%G /data/data/{APP}/files').strip()
 adb('push', DATA, '/data/local/tmp/d'); sh(f'cp /data/local/tmp/d {F}; chown {own} {F}; chmod 600 {F}; restorecon {F}')
 start(); shot('old-main'); a = rows('a'); start(); a = rows('a')
 r = adb('install', '-r', NEW); check('the installed app accepts the update', 'Success' in r, r.strip())
+GEN = 'f1d7df96b4d0c3d8cd3686a707882708e108afbe43d7038ed671914620916a42'
+def probe():
+    if len(sys.argv) < 7: return ''
+    adb('install', '-r', sys.argv[6]); sh('logcat -c'); sh('am start -W -n t.probe/.P'); time.sleep(3); return ' '.join(re.findall(r'KJTPROBE\s*:\s*(.*)', sh('logcat -d -s KJTPROBE:I')))
+r = probe(); check('Android itself reads our certificate', r.strip() == '1 ' + GEN, r)
+if len(sys.argv) > 7:   # an Android whose old WebView cannot open the app: only what Android reads
+    adb('uninstall', APP); adb('install', FAKE); r = probe(); check('…and somebody else\'s', re.fullmatch('1 [0-9a-f]{64}', r.strip()) and GEN not in r, r); print('RESULT', 'FAILED' if bad else 'all passed'); sys.exit()
 start(); b = rows('b'); check('every record is kept', a == b and sum(map(len, a.values())) > 100, f'{sum(map(len, a.values()))} records in {len(a)} tables {[t for t in a if a[t] != b.get(t)]}')
 n = about('real', 'Genuine: signed by the KJT team'); check('real app: Genuine', n); check('real app: no warning', not any('not signed by' in t for t, _ in nodes()))
 r = subprocess.run(['adb', 'install', '-r', FAKE], capture_output=True, text=True); check('Android refuses the other copy as an update', 'INCOMPATIBLE' in r.stdout + r.stderr)
