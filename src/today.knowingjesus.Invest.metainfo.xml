@@ -38,6 +38,11 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.29" date="2026-12-25">
+      <description>
+        <p>Accuracy: past exchange rates are kept up to date and an old rate is never used for a much later day; lists, breakdowns, foreign properties and capital gains use the rate of each day; void entries are not added anywhere; expected payments stop at their last day and are not counted twice; your share is used for metals, forecast and debts; every currency keeps its own decimals; deleting or merging something no longer stops the sync. No stored record is changed.</p>
+      </description>
+    </release>
     <release version="3.28" date="2026-12-20">
       <description>
         <p>Android: take a photo of a receipt with the camera, straight from a transaction (Take receipt photo). No new permission is needed; the photo is made smaller and kept with the transaction. No change to any financial calculation.</p>

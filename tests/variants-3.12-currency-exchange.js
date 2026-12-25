@@ -2,10 +2,10 @@
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 (async () => { const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 400, height: 900 } })).newPage();
 const errs = []; p.on('pageerror', e => errs.push(e.message)); await p.route(/^https:\/\/(?!localhost)/, r => r.abort());
-await p.goto('http://localhost:8765/index.html'); await p.waitForTimeout(1300);
+await p.goto('http://localhost:8769/index.html'); await p.waitForTimeout(1300);
 const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) => res.push((c ? 'PASS ' : 'FAIL ') + n + (i != null ? '  [' + i + ']' : '')); const W = ms => new Promise(r => setTimeout(r, ms)); try {
   setSetting('auto_update', '0'); setSetting('auto_prices', '0'); setSetting('home_currency', 'CAD');
-  const T = today(), d0 = dstr(dnum(T) - 40);
+  const T = today(), d0 = dstr(dnum(T) - 10);
   for (const [c, v] of [['EUR', 1], ['CAD', 1.5]]) { run('INSERT OR REPLACE INTO fx(currency,per_eur,updated,source) VALUES(?,?,?,?)', [c, v, T, 't']); run('INSERT OR REPLACE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)', [c, d0, v]); }
   run("INSERT INTO accounts(id,name,type,currency) VALUES(1,'Cash CAD','cash','CAD')"); run("INSERT INTO account_balances(account_id,date,balance,created) VALUES(1,?,1000,1)", [dstr(dnum(T) - 60)]);
   BALC = {}; save(); await saveNow();
