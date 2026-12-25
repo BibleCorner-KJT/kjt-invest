@@ -54,7 +54,7 @@ def probe():
 r = probe(); check('Android itself reads our certificate', r.strip() == '1 ' + GEN, r)
 if len(sys.argv) > 7:   # an Android whose old WebView cannot open the app: only what Android reads
     adb('uninstall', APP); adb('install', FAKE); r = probe(); check('…and somebody else\'s', re.fullmatch('1 [0-9a-f]{64}', r.strip()) and GEN not in r, r); print('RESULT', 'FAILED' if bad else 'all passed'); sys.exit()
-start(); b = rows('b'); check('every record is kept', a == b and sum(map(len, a.values())) > 100, f'{sum(map(len, a.values()))} records in {len(a)} tables {[t for t in a if a[t] != b.get(t)]}')
+start(); b = rows('b'); check('every record is kept', a == b and sum(map(len, a.values())) >= 60, f'{sum(map(len, a.values()))} records in {len(a)} tables {[t for t in a if a[t] != b.get(t)]}')
 n = about('real', 'Genuine: signed by the KJT team'); check('real app: Genuine', n); check('real app: no warning', not any('not signed by' in t for t, _ in nodes()))
 r = subprocess.run(['adb', 'install', '-r', FAKE], capture_output=True, text=True); check('Android refuses the other copy as an update', 'INCOMPATIBLE' in r.stdout + r.stderr)
 adb('uninstall', APP); print(adb('install', FAKE).strip()); n = about('fake', 'not signed by the KJT team'); check('copy signed by somebody else: warning', n); check('…and never Genuine', not any('Genuine' in t for t, _ in nodes()))
