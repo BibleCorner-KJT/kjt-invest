@@ -1,0 +1,19 @@
+Android 15 WebView ['com.google.android.webview, 124.0.6367.219']
+Performing Streamed Install
+Success
+PASS the installed app accepts the update Performing Streamed Install
+Success
+PASS Android itself reads our certificate 1 f1d7df96b4d0c3d8cd3686a707882708e108afbe43d7038ed671914620916a42
+PASS every record is kept 584 records in 32 tables []
+PASS real: main screen shows KJT Finance™ 
+PASS real app: Genuine 
+PASS real app: no warning 
+PASS Android refuses the other copy as an update 
+Serving...
+Performing Incremental Install
+Success
+Install command complete in 932 ms
+PASS fake: main screen shows KJT Finance™ 
+PASS copy signed by somebody else: warning 
+PASS …and never Genuine 
+RESULT all passed
