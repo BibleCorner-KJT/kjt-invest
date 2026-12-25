@@ -1,25 +1,25 @@
 {
   "android": {
-    "version": "3.28",
+    "version": "3.29",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "0359d1811ed931021b5f45964d50df26dc40d90dd431c3dbc52764495b7f071b",
-    "notes": "Android: take a photo of a receipt with the camera, straight from a transaction. No change to any financial calculation."
+    "sha256": "422581442ec8b58e132de10143c4af4249d5ff0fb72a67d9909a15a46d7efb17",
+    "notes": "Accuracy audit: past exchange rates kept up to date, each amount at the rate of its day, void entries never added, expected payments counted once, and deleting something no longer blocks the sync. Your records are not changed."
   },
   "linux": {
-    "version": "3.28",
+    "version": "3.29",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "Same as 3.27 for Linux (the receipt camera is on Android); version kept in step.",
+    "notes": "Accuracy audit: past exchange rates kept up to date, each amount at the rate of its day, void entries never added, expected payments counted once, and deleting something no longer blocks the sync. Your records are not changed.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "7985dda374bc11da3a0c05e76a2120a471bf10f49272191e79137b491929fa51"
+      "sha256": "6432e5c2d32aa80ce9e5008b5c862f253c05d8f4cb6944cfe0dea81f98c5d554"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "3e60f42fd7b03adbf73aaf3ffc11103710672a229f2a58acea322b0a58db6297"
+      "sha256": "b236ac2054569014b21c0abfa609c1037623228b4e41517b8235b6b7f89ae93c"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "09a45af43af962f8c31fde1d988b94e7030b9af1f9d2c65331c4db3e8f5ff3f2"
+      "sha256": "a0a8bd0ee20e9360e3a38cbc5e4b9312255124819f862901ddd4ae591646182a"
     }
   }
 }
