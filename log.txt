@@ -1,0 +1,8 @@
+Android 8.0.0 WebView ['com.android.chrome, 69.0.3497.100']
+Performing Streamed Install
+Success
+PASS the installed app accepts the update Performing Streamed Install
+Success
+PASS Android itself reads our certificate 1 f1d7df96b4d0c3d8cd3686a707882708e108afbe43d7038ed671914620916a42
+PASS …and somebody else's 1 f05864156186df1160890feaa1a5fbab01a9bd96c7af22ae10e791fe88f08904
+RESULT all passed
