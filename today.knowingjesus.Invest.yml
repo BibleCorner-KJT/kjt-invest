@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 app-id: today.knowingjesus.Invest
 runtime: org.gnome.Platform
 runtime-version: '51'

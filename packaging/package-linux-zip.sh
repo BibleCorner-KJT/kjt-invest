@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Makes the Linux zip (kjt-invest-linux-<version>.zip). Usage: tools/package.sh <version>
 set -e
 VER="$1"; ROOT="$(cd "$(dirname "$0")/.." && pwd)"; T="$ROOT/build/pkg"; D="$T/kjt-invest-linux"

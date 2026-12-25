@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* KJT Practice World — invest play money at real prices (web version of the KJT Finance practice game)
    Knowing Jesus Today · free, no account, no tracking. Everything a visitor does is kept in their own browser (localStorage) only.
    Prices come through the site's own price relay (see kjt-practice-game.php), never from the visitor's browser to other sites.

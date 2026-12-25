@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 2.2: more cases around the audit's findings (variants, so the fixes are not tuned to the 18 cases only)
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 (async () => { const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 400, height: 900 } })).newPage();

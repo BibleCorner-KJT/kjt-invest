@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 3.17: "The bank's is right" after an import leaves the balance exactly as the bank shows, on the Assets page too
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 (async () => { const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 400, height: 900 } })).newPage();

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 # KJT Finance (Knowing Jesus Today) for Linux - installs (or updates) the app for the current user.
 # Your data is kept in ~/.local/share/kjt-invest and is never touched by an update.
 set -e

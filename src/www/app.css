@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* KJT Finance - themes: KJT purple (default), Navy & Gold, Ledger, Sepia, and (1.50) Eye comfort, Dim, High contrast, Byzantine, Burgundy, Midnight, Graphite, Arctic, Trader; each light or dark (data-mode) */
 :root {
   --bg: #f5f1ec; --card: #ffffff; --ink: #1c1420; --muted: #5a4f5c; --line: #e2d8de; --soft: #f1e8ef;
@@ -1349,3 +1351,13 @@ h2.sect { margin: 14px 4px 6px; }
 .vday .verse blockquote { font-size: .95rem; line-height: 1.42; }
 .vday { padding-top: 10px; }
 .proof { font-size: .78rem; line-height: 1.35; }
+/* 3.30: About: the icon with a small mark beside it (never in it), the name, who made it */
+.abouthead { display: flex; align-items: center; gap: 4px; }
+.abouthead img { width: 72px; height: 72px; flex: none; }
+.abouthead .tm { align-self: flex-start; font-size: .72rem; line-height: 1; color: var(--muted, inherit); margin-inline-end: 10px; }
+.abouthead h2 { margin: 0; }
+.nametm { white-space: nowrap; }
+@media (max-width: 480px) { header#top h1:has(.nametm) { font-size: .98rem; line-height: 1.12; white-space: normal; text-overflow: clip; } header#top h1 .nametm { white-space: normal; } } @media (max-width: 380px) { header#top #back:not([hidden]) ~ h1:has(.nametm) { font-size: .72rem; } }   /* narrow phones: the whole name on two lines, never cut */
+.aboutcard a { color: inherit; }
+.genuine { margin: 4px 0; }
+.byline { text-align: center; margin: 18px 0 6px; }

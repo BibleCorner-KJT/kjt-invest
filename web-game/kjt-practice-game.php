@@ -1,4 +1,6 @@
 <?php
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 /**
  * KJT Practice World — the play-money investing game for the website's Good Fun section.
  * Meant to live inside the KJT Site Core plugin (no new plugin): copy the folder "kjt-practice-game"

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 3.21: KJT balances against the formula Money Manager Ex (Android: AccountService.calculateBalanceOn, CalculateRunningBalanceTask2)
 // and My Expenses (DbConstants accountQueryCTE) both use: opening balance + every transaction up to that day that is not void;
 // a transfer counts its amount where it leaves and the amount received (TOTRANSAMOUNT) where it arrives.

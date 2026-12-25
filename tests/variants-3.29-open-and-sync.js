@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // opening a 3.25 database in 3.29: records, balances; and sync 3.28 <-> 3.29
 const { chromium } = require('/opt/npm-tools/node_modules/playwright'); const B64 = require('fs').readFileSync('/tmp/w328t/db-3.25.b64', 'utf8');
 (async () => { const b = await chromium.launch(); const open = async port => { const p = await (await b.newContext()).newPage(); await p.route(/^https:\/\/(?!localhost)/, r => r.abort()); await p.goto('http://localhost:' + port + '/index.html'); await p.waitForTimeout(1200); return p; };

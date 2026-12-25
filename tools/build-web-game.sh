@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Packs the website version of the practice game: dist/kjt-practice-game-<version>.zip (folder kjt-practice-game/ inside)
 set -e; V="$1"; [ -n "$V" ] || { echo "usage: build-web-game.sh <version>"; exit 1; }
 D=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); G="$T/kjt-practice-game"; mkdir -p "$G/img"

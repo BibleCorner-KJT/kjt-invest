@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 3.0: the double-entry journal: balanced entries enforced by the database, balances from the journal = the app's
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 (async () => { const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 400, height: 900 } });

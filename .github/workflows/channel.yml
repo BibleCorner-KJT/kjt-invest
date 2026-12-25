@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 # KJT Finance for Linux. Every change on main:
 #  1. builds the app for PCs (x86_64) and for Linux phones / ARM devices (aarch64);
 #  2. when the secret FLATPAK_GPG_KEY is set: signs both and publishes the app's own update channel at
@@ -9,10 +11,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+# Every action is pinned to an exact commit and the build machine to an exact image, so nobody can swap them under us.
+# This file never runs for pull requests; a fork has none of our secrets, and the steps with the signing keys run only
+# for the branch main of this repository. Each job gets only the rights it needs.
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 concurrency:
   group: channel
   cancel-in-progress: true
@@ -28,10 +31,11 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:054452fe719c80961f921376e429917d9134e5068c3e011a0204a7a6f153cc3c # gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - name: Build
         run: |
           set -e
@@ -45,23 +49,26 @@ jobs:
           done
           [ "$ok" = 1 ]
           tar -cf repo-${{ matrix.arch }}.tar repo
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: repo-${{ matrix.arch }}
           path: repo-${{ matrix.arch }}.tar
           retention-days: 2
   publish:
     needs: build
-    if: always()
+    if: always() && github.repository == 'BibleCorner-KJT/kjt-invest' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the branch "bundle"
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:054452fe719c80961f921376e429917d9134e5068c3e011a0204a7a6f153cc3c # gnome-51
       options: --privileged
     outputs:
       signed: ${{ steps.pub.outputs.signed }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: art
       - id: pub
@@ -123,17 +130,26 @@ jobs:
           ls -la out
           cd out && git init -q -b bundle && git add -A && git -c user.email=ci@local -c user.name=CI commit -qm "KJT Finance $VER Linux installers" \
             && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" bundle
+      # the same as actions/upload-pages-artifact, written out because that one calls an action that is not pinned
       - if: steps.pub.outputs.signed == '1'
-        uses: actions/upload-pages-artifact@v3
+        run: tar --dereference --hard-dereference --directory site -cf artifact.tar --exclude=.git --exclude=.github .
+      - if: steps.pub.outputs.signed == '1'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          path: site
+          name: github-pages
+          path: artifact.tar
+          retention-days: 1
+          if-no-files-found: error
   deploy:
     needs: publish
     if: needs.publish.outputs.signed == '1'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

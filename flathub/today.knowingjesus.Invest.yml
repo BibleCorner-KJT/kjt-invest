@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 # KJT Finance on Flathub. The same app as the self-updating version, built by Flathub from this repository;
 # the file "flathub" it adds switches off the app's own updater (Flathub and GNOME Software update it).
 app-id: today.knowingjesus.Invest

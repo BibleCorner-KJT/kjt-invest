@@ -32,12 +32,17 @@
   <url type="homepage">https://knowingjesus.today/</url>
   <url type="vcs-browser">https://github.com/BibleCorner-KJT/kjt-invest</url>
   <url type="bugtracker">https://github.com/BibleCorner-KJT/kjt-invest/issues</url>
-  <developer id="today.knowingjesus"><name>Knowing Jesus Today (knowingjesus.today)</name></developer>
+  <developer id="today.knowingjesus"><name>Knowing Jesus Today</name></developer>
   <requires><display_length compare="ge">360</display_length></requires>
   <supports><control>pointing</control><control>keyboard</control><control>touch</control></supports>
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.30" date="2026-12-25">
+      <description>
+        <p>The name KJT Finance now carries its mark, by Knowing Jesus Today. About says where the real app comes from, and on Android the app checks its own signature. No change to any calculation or to your data.</p>
+      </description>
+    </release>
     <release version="3.29" date="2026-12-25">
       <description>
         <p>Accuracy: past exchange rates are kept up to date and an old rate is never used for a much later day; lists, breakdowns, foreign properties and capital gains use the rate of each day; void entries are not added anywhere; expected payments stop at their last day and are not counted twice; your share is used for metals, forecast and debts; every currency keeps its own decimals; deleting or merging something no longer stops the sync. No stored record is changed.</p>

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Checks the Flathub version of KJT Finance the way Flathub will: builds flathub/today.knowingjesus.Invest.yml
 # and runs Flathub's own checker (flatpak-builder-lint) on the recipe, the listing and the result.
 name: Flathub check
@@ -6,14 +8,17 @@ on:
     branches: [main]
     paths: ['flathub/**', '.github/workflows/flathub-check.yml']
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:054452fe719c80961f921376e429917d9134e5068c3e011a0204a7a6f153cc3c # gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - name: Build and check
         run: |
           set -e

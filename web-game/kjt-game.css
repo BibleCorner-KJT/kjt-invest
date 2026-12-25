@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* KJT Practice World — night street look (all rules start with .kjtg so nothing leaks into the site) */
 .kjtg { --ink: #f5f1ff; --muted: #c8c1ec; --card: rgba(33, 29, 92, .94); --soft: #2c2774; --line: #3d3790; --gold: #ffc95c; --gold-ink: #1b1450; --up: #7be0a4; --down: #ff9b8f;
   color: var(--ink); font-family: inherit; line-height: 1.45; box-sizing: border-box; }

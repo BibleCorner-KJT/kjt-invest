@@ -1,4 +1,6 @@
-# KJT Finance (Knowing Jesus Today)
+# KJT Finance™
+
+*by Knowing Jesus Today*
 
 A finance app designed to encourage good money management, stewardship and a clear understanding
 of your material position in this life. The verses placed around the app are there to encourage a life
@@ -30,5 +32,18 @@ The app only goes online for prices, exchange rates and its own updates.
   (when the secret FLATPAK_GPG_KEY is set) and the one-file installers in the branch `bundle`.
 - Branch `releases`: `latest.json` (newest versions) and the signed Android app the Android version updates itself from.
 
+## The real app, and copies
+The real KJT Finance™ comes only from [knowingjesus.today](https://knowingjesus.today) and our official GitHub page,
+[github.com/BibleCorner-KJT](https://github.com/BibleCorner-KJT) (this repository). Every Android file is signed with one
+certificate. Its public SHA-256 fingerprint is
+
+`f1d7df96b4d0c3d8cd3686a707882708e108afbe43d7038ed671914620916a42`
+
+On Android the app checks this itself: Settings › About shows "Genuine: signed by the KJT team", or a warning.
+
+The code is free for everybody under the GPL. The KJT names, the app name and the icon are not: a changed copy needs its own
+name and icon. See [TRADEMARK.md](TRADEMARK.md). Found a weakness? See [SECURITY.md](SECURITY.md).
+
 ## Licence
-GPL-2.0-or-later. By Knowing Jesus Today (knowingjesus.today).
+Copyright (C) 2026 The KJT team, Knowing Jesus Today (knowingjesus.today). GPL-2.0-or-later, see [LICENSE](LICENSE).
+Work by others is listed in [NOTICE](NOTICE).

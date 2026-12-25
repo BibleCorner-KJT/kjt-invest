@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 3.29 audit: made-up households compared with a separate calculation written from scratch (integers, no app code)
 const { chromium } = require('/opt/npm-tools/node_modules/playwright'); const PORT = process.env.PORT || 8770, N = +process.env.N || 60;
 (async () => { const b = await chromium.launch(); const p = await (await b.newContext()).newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message)); await p.route(/^https:\/\/(?!localhost)/, r => r.abort());

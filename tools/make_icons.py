@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 """KJT Finance icon: deep emerald with bright metallic gold. Text is turned into outlines, so every system draws it the same."""
 import subprocess, os
 from fontTools.ttLib import TTFont

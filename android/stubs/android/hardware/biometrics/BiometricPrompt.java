@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 package android.hardware.biometrics;
 /* Compile-time stand-in for the Android 9+ class (the real one is on the phone). Not packed into the app. */
 public class BiometricPrompt {

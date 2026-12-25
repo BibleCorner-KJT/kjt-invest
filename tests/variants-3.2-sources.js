@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 3.2: About › Sources lists every place the app takes information from
 const fs = require('fs'), { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const src = fs.readFileSync('/home/claude/it/www/app.js', 'utf8');

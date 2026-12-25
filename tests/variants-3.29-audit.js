@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 3.29 audit: each suspected money error, on made-up data
 let native0;
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');

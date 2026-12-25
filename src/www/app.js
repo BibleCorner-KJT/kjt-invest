@@ -1,9 +1,11 @@
-/* KJT Finance 3.29 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+// SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* KJT Finance 3.30 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.29';
+const APP_VERSION = '3.30';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -1201,6 +1203,29 @@ function priceOn(sym, date, cur) {   /* USD price of a troy ounce on a date, in 
 const state = { tab: 'overview', propertyId: null };
 let PFROM = {};   /* 1.18: per account, the first day a bank file covered (cleared at each render) */
 const view = () => document.getElementById('view');
+/* 3.30: the name with its mark, always read left to right, so the mark stays after the name in Arabic too */
+const APP_NAME = 'KJT Finance', NAME_TM = `<bdi dir="ltr" class="nametm">${APP_NAME}™</bdi>`;
+/* the public fingerprint (SHA-256) of the certificate every real Android version is signed with */
+const KJT_CERTS = ['f1d7df96b4d0c3d8cd3686a707882708e108afbe43d7038ed671914620916a42'];
+/* 'real', 'other' (read, and it is somebody else's) or 'unknown' (could not be read: said so, never called a fake) */
+function signerState(r) { const L = r && Array.isArray(r.sha256) ? r.sha256.map(x => String(x).toLowerCase()).filter(x => /^[0-9a-f]{64}$/.test(x)) : []; return !L.length ? 'unknown' : L.every(x => KJT_CERTS.includes(x)) ? 'real' : 'other'; }
+function signerHtml(s) {
+  return s === 'real' ? '<p class="genuine up"><b>✓ Genuine: signed by the KJT team</b></p>'
+    : s === 'other' ? '<div class="warn"><b>⚠ This copy was not signed by the KJT team.</b> It may have been changed. Get the real one from knowingjesus.today.</div>'
+    : '<p class="sub">The signature could not be read just now. This says nothing about the app; open this page again to check.</p>';
+}
+function showSigner() { const el = document.getElementById('signer'); if (!el || !appInfo || appInfo.platform !== 'android') return; native('signer', {}).catch(() => null).then(r => { const e = document.getElementById('signer'); if (e) e.innerHTML = signerHtml(signerState(r)); }); }
+function aboutHtml() {
+  const link = (u, t) => `<a href="#" data-act="open-url" data-url="${u}">${t}</a>`, gh = 'https://github.com/BibleCorner-KJT/kjt-invest';
+  return `<h2 class="sect">About</h2><div class="card aboutcard"><div class="abouthead"><img src="app-icon.png" alt="" width="72" height="72"><sup class="tm" aria-hidden="true">™</sup><div><h2>${NAME_TM}</h2><div class="sub">by Knowing Jesus Today</div><div class="sub">Version ${APP_VERSION}</div></div></div>
+    <p>A finance app designed to encourage good money management, stewardship and a clear understanding of your material position in this life. The verses placed around the app are there to encourage a life better lived, in a more humane and human way.</p>
+    <p class="sub">No accounts, no analytics, no tracking. The app only goes online to update prices and to look for app updates; every place it asks is listed under Sources. Nothing about you or your holdings is sent.</p>
+    <h3 class="ieh">The real app</h3><div id="signer"></div>
+    <p class="sub">The real ${NAME_TM} comes only from ${link('https://knowingjesus.today', 'knowingjesus.today')} and our official GitHub page, ${link(gh, 'github.com/BibleCorner-KJT')}.</p>
+    <p class="sub">The code is free software (${link(gh + '/blob/main/LICENSE', 'GPL-2.0-or-later')}). The KJT names, the app name and the icon are not free to use: a changed copy needs its own name and icon (${link(gh + '/blob/main/TRADEMARK.md', 'the rules')}).</p>
+    <p class="sub">© 2026 The KJT team, Knowing Jesus Today. It comes without any warranty. ${link(gh + '/blob/main/NOTICE', 'Notices, and work by others')}</p>
+    ${STARTT.page ? `<p class="sub">Opening took ${((STARTT.page) / 1000).toFixed(1)} s: the app ${(STARTT.app / 1000).toFixed(1)} s · your data file ${((STARTT.file - STARTT.app) / 1000).toFixed(1)} s (${STARTT.how === 'direct' ? 'read directly' : 'read as text'}) · getting it ready ${((STARTT.db - STARTT.file) / 1000).toFixed(1)} s · the first page ${((STARTT.page - STARTT.db) / 1000).toFixed(1)} s</p>` : ''}</div>`;
+}
 function setTitle(t, back, badge) {   /* 3.4: badge: a small bubble after the name (a vacant property) */
   const el = document.getElementById('title'); if (badge) el.innerHTML = `<span class="tt">${esc(t)}</span>${badge}`; else el.textContent = t;
   document.getElementById('back').hidden = !back;
@@ -1318,7 +1343,7 @@ function missingWarn() {
   return `<div class="warn">No exchange rates yet. Press <b>↻</b> (top right) when you are online, or enter rates under Settings (⚙) › Prices.</div>`;
 }
 function renderOverview() {
-  setTitle('KJT Finance');
+  setTitle(''); document.getElementById('title').innerHTML = NAME_TM;
   const t = totals(), H = home();
   const nAll = ['metal_holdings', 'properties', 'accounts', 'other_assets', 'loans'].reduce((n, tb) => n + q(`SELECT COUNT(*) n FROM ${tb}`)[0].n, 0);
   /* 3.25: as Money Manager Ex's home: what you have comes first, then what needs you, then the verse */
@@ -1359,6 +1384,7 @@ function renderOverview() {
   else h += `<h2 class="sect">Income & expenses</h2>` + lazyCard('ieslot', ieCard, () => false);   /* 3.25: worked out just after the page */
   h += `<h2 class="sect">Current prices <span class="sub">${mcur()} per ${pname()}</span></h2><div class="card tap" data-go="markets">${priceStrip()}</div>`;
   if (nAll) h += `<button class="btn wide light" data-act="print-menu">Print or save as PDF: one-page summary or full report</button>`;
+  h += `<p class="sub byline">${NAME_TM} by Knowing Jesus Today</p>`;
   view().innerHTML = h; bindChart();
 }
 /* 1.51: what you owe, next to what you own: every account below zero (cards, overdrafts, lines of credit) */
@@ -2538,10 +2564,10 @@ function renderMore() {
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
     <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
     <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
-  h += `<h2 class="sect">About</h2><div class="card">${STARTT.page ? `<p class="sub" style="margin-top:0">Opening took ${((STARTT.page) / 1000).toFixed(1)} s: the app ${(STARTT.app / 1000).toFixed(1)} s · your data file ${((STARTT.file - STARTT.app) / 1000).toFixed(1)} s (${STARTT.how === 'direct' ? 'read directly' : 'read as text'}) · getting it ready ${((STARTT.db - STARTT.file) / 1000).toFixed(1)} s · the first page ${((STARTT.page - STARTT.db) / 1000).toFixed(1)} s</p>` : ''}<p style="margin-top:0">A finance app designed to encourage good money management, stewardship and a clear understanding of your material position in this life. The verses placed around the app are there to encourage a life better lived, in a more humane and human way.</p><p class="sub">KJT Finance ${APP_VERSION}, by Knowing Jesus Today (knowingjesus.today). Open source (GPL-2.0-or-later), no accounts, no analytics, no tracking.
-    The app only goes online to update prices and to look for app updates; every place it asks is listed under Sources. Nothing about you or your holdings is sent.</p></div>`;
+  h += aboutHtml();
   h += sourcesHtml();
   view().innerHTML = h;
+  showSigner();
   const on = (id, f) => { const el = document.getElementById(id); if (el) el.onchange = f; };
   on('set-home', e => { setSetting('home_currency', e.target.value); save(); render(); });
   on('set-mcur', e => { setSetting('metal_currency', e.target.value); save(); render(); });

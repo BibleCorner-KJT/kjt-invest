@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Builds the KJT Finance APK.
 # Needs (Ubuntu/Debian): sudo apt install aapt dalvik-exchange zipalign apksigner android-sdk-platform-23 default-jdk
 # Usage: tools/build-android.sh <version> <keystore> <password-file>
@@ -24,4 +26,7 @@ OUT="$ROOT/dist/kjt-invest-$VER.apk"
 mkdir -p "$ROOT/dist"
 apksigner sign --ks "$KS" --ks-pass "file:$PASSFILE" --out "$OUT" "$B/aligned.apk"
 apksigner verify --print-certs "$OUT" | head -3
+# The app itself says "Genuine" only for the certificate named in app.js (KJT_CERTS)
+FPR=$(apksigner verify --print-certs "$OUT" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+if [ -n "$FPR" ] && grep -q "^const KJT_CERTS = .*$FPR" "$ROOT/src/www/app.js"; then echo "Signed with the KJT key"; else echo "NOT the KJT key: this copy will show a warning in About"; fi
 echo "Built $OUT"

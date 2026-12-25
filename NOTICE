@@ -1,0 +1,20 @@
+KJT Finance
+Copyright (C) 2026 The KJT team, Knowing Jesus Today (knowingjesus.today)
+
+This program is free software; you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation; either version 2 of the
+License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY. See LICENSE.
+
+If you share this program or a changed version, keep this notice, say what you changed and when,
+and give everybody who receives it the complete source code under the same licence.
+
+The names and the icon are not covered by that licence. See TRADEMARK.md.
+
+Work by others, under its own terms:
+- sql.js (MIT licence, src/www/sql-js-LICENSE.txt), which contains SQLite (public domain)
+- the letters KJT in the icon are drawn from DejaVu Serif Bold (Bitstream Vera and DejaVu licence)
+- The Holy Bible, King James Version (public domain)
+- St. Clement of Alexandria from the Ante-Nicene Fathers, St. John Chrysostom from the translation of
+  1869 (both public domain); St. Basil translated from the Greek for this app
+- prices, exchange rates and company logos come from the services listed in the app under
+  Settings, About, Sources. They, and all company names and logos, belong to their owners.
