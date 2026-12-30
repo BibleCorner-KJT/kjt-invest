@@ -234,6 +234,20 @@ public class MainActivity extends Activity {
         out.close();
     }
 
+    private void keepStartCopy() throws Exception {
+        byte[] h = new byte[6];
+        InputStream in = new FileInputStream(dbFile);
+        int n = in.read(h);
+        in.close();
+        String head = n == 6 ? new String(h, "US-ASCII") : "";
+        if (!head.equals("SQLite") && !head.equals("ITENC1")) return;
+        File tmp = new File(getFilesDir(), "portfolio.backup.sqlite.tmp");
+        try {
+            copy(dbFile, tmp);
+            if (!tmp.renameTo(new File(getFilesDir(), "portfolio.backup.sqlite"))) tmp.delete();
+        } catch (Exception e) { tmp.delete(); throw e; }
+    }
+
     /* ---------- abilities the screens can use ---------- */
     private class Bridge {
         @JavascriptInterface
@@ -256,7 +270,8 @@ public class MainActivity extends Activity {
         if ("loadDb".equals(cmd)) {
             if (dbFile.exists() && dbFile.length() > 0) {
                 /* a copy of the database as it was when the app opened: one step back if something goes wrong */
-                copy(dbFile, new File(getFilesDir(), "portfolio.backup.sqlite"));
+                /* 3.31: a full phone (no room for the copy) never stops your data from opening, and a damaged file never replaces the good copy */
+                try { keepStartCopy(); } catch (Throwable ignored) { }
                 if (a.optBoolean("url", false)) { o.put("url", "https://kjt.local/db?t=" + System.currentTimeMillis()); o.put("size", dbFile.length()); }   /* 3.24 */
                 else o.put("b64", Base64.encodeToString(readAll(new FileInputStream(dbFile)), Base64.NO_WRAP));
             }
@@ -273,7 +288,8 @@ public class MainActivity extends Activity {
             reply(id, o);
         } else if ("fileWrite".equals(cmd) || "fileRead".equals(cmd) || "fileList".equals(cmd) || "fileDelete".equals(cmd)) {
             /* 1.39: the app's own extra files (other databases, undo steps), in a folder of their own */
-            File dir = new File(getFilesDir(), "kept"); if (!dir.exists()) dir.mkdirs();
+            boolean arch = "archive".equals(a.optString("area"));   /* 3.31: the archived sync copies, so a passcode covers them too */
+            File dir = new File(getFilesDir(), arch ? "sync-archive" : "kept"); if (!dir.exists()) dir.mkdirs();
             if ("fileList".equals(cmd)) {
                 org.json.JSONArray arr = new org.json.JSONArray(); String pre = a.optString("prefix", "");
                 File[] fs = dir.listFiles(); if (fs != null) for (File f : fs) if (f.getName().startsWith(pre) && !f.getName().endsWith(".tmp")) {
@@ -281,7 +297,7 @@ public class MainActivity extends Activity {
                 o.put("files", arr); reply(id, o); return;
             }
             String name = a.getString("name");
-            if (!name.matches("[A-Za-z0-9._-]{1,80}") || name.startsWith(".")) throw new Exception("bad file name");
+            if (!name.matches(arch ? "[A-Za-z0-9._ -]{1,160}" : "[A-Za-z0-9._-]{1,80}") || name.startsWith(".")) throw new Exception("bad file name");
             File f = new File(dir, name);
             if ("fileRead".equals(cmd)) { if (f.exists()) o.put("b64", Base64.encodeToString(readAll(new FileInputStream(f)), Base64.NO_WRAP)); }
             else if ("fileDelete".equals(cmd)) { o.put("ok", !f.exists() || f.delete()); }
@@ -307,7 +323,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.30"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.31"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml, text/csv, */*;q=0.5");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
@@ -322,9 +338,12 @@ public class MainActivity extends Activity {
             o.put("json", f.exists() ? new String(readAll(new FileInputStream(f)), "UTF-8") : "{}");
             reply(id, o);
         } else if ("setPrefs".equals(cmd)) {
-            FileOutputStream out = new FileOutputStream(new File(getFilesDir(), "prefs.json"));
+            File tmp = new File(getFilesDir(), "prefs.json.tmp");   /* 3.31: written whole, then put in place in one step */
+            FileOutputStream out = new FileOutputStream(tmp);
             out.write(a.getString("json").getBytes("UTF-8"));
+            out.getFD().sync();
             out.close();
+            if (!tmp.renameTo(new File(getFilesDir(), "prefs.json"))) throw new Exception("could not write the settings");
             o.put("ok", true);
             reply(id, o);
         } else if ("secure".equals(cmd)) {
@@ -358,6 +377,10 @@ public class MainActivity extends Activity {
             }
             o.put("sha256", sha);
             reply(id, o);
+        } else if ("finishApp".equals(cmd)) {
+            o.put("ok", true);
+            reply(id, o);
+            runOnUiThread(new Runnable() { @Override public void run() { finish(); } });   /* 3.31: Back, once the last change is written */
         } else if ("print".equals(cmd)) {
             /* the printable report: Android's print screen, where "Save as PDF" is one of the printers */
             final String title = a.optString("title", "KJT Finance report");
@@ -391,7 +414,8 @@ public class MainActivity extends Activity {
             if (c.getResponseCode() != 200) throw new Exception("download failed (" + c.getResponseCode() + ")");
             byte[] apk = readAll(c.getInputStream());
             c.disconnect();
-            if (sha.length() > 0) {
+            if (sha.length() == 0) throw new Exception("the update has no published fingerprint; nothing was installed");   /* 3.31 */
+            {
                 byte[] d = MessageDigest.getInstance("SHA-256").digest(apk);
                 StringBuilder hx = new StringBuilder();
                 for (byte x : d) hx.append(String.format("%02x", x & 0xff));

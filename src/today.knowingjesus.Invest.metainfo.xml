@@ -38,6 +38,11 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.31" date="2026-12-27">
+      <description>
+        <p>Safety repair after an audit: the app never starts empty over data it could not read; a passcode now covers your other databases and every copy on the device; turning it off no longer locks you out of them; investments keep their price in the evening; a sealed account no longer stops your other repeating payments; bank files with 12,50 amounts are read, and dates with two meanings are asked about. No stored entry is changed.</p>
+      </description>
+    </release>
     <release version="3.30" date="2026-12-25">
       <description>
         <p>The name KJT Finance now carries its mark, by Knowing Jesus Today. About says where the real app comes from, and on Android the app checks its own signature. No change to any calculation or to your data.</p>

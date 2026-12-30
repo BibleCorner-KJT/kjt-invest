@@ -1,4 +1,6 @@
-# KJT Finance 3.25: complete source
+# KJT Finance 3.31: complete source
+
+3.31 is the repair after the audit of 27 December 2026 (tests: `tests/variants-3.31-*.js`, `tests/linux-shell-3.31.py`). Its database structure is the same as 3.30. The notes below were written for 3.25; version numbers and checksums in them are historical.
 
 This is the exact source of the published 3.25 release (Git commit 692e812, repository BibleCorner-KJT/kjt-invest).
 Release APK SHA-256: 50dcaa64778090df093b3e1a986584d31b127b85afb9fb4658cfd03ed6382338 (the same file the repair preview was made from).

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* KJT Finance 3.30 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.31 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.30';
+const APP_VERSION = '3.31';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -58,7 +58,9 @@ function native(cmd, args) {
   if (away) nativeBusy++;
   return new Promise(resolve => {
     const id = String(nextId++);
-    pending.set(id, away ? (d => { setTimeout(() => { nativeBusy--; }, 1500); resolve(d); }) : resolve);
+    const waits = away && !/^bio/.test(cmd);   /* 3.31: what comes back while the app is locked waits until it is unlocked */
+    const give = d => { if (waits && unlocking) setTimeout(() => give(d), 300); else resolve(d); };
+    pending.set(id, away ? (d => { setTimeout(() => { nativeBusy--; }, 1500); if (waits && CRYPT) setTimeout(() => give(d), 400); else give(d); }) : resolve);
     const json = JSON.stringify(args || {});
     if (window.AndroidNative) window.AndroidNative.call(id, cmd, json);
     else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.native)
@@ -91,7 +93,7 @@ async function browserNative(id, cmd, a) {
     else if (cmd === 'fileWrite') { (window.__kept = window.__kept || {})[a.name] = a.b64; reply({ ok: true }); }   /* 1.39: test stand-in for the app's own files */
     else if (cmd === 'fileRead') { const v = (window.__kept || {})[a.name]; reply(v ? { b64: v } : {}); }
     else if (cmd === 'fileDelete') { if (window.__kept) delete window.__kept[a.name]; reply({ ok: true }); }
-    else if (cmd === 'fileList') reply({ files: Object.keys(window.__kept || {}).filter(n => n.startsWith(a.prefix || '')).map(n => ({ name: n, size: window.__kept[n].length, mtime: Date.now() })) });
+    else if (cmd === 'fileList') reply({ files: a.area ? [] : Object.keys(window.__kept || {}).filter(n => n.startsWith(a.prefix || '')).map(n => ({ name: n, size: window.__kept[n].length, mtime: Date.now() })) });
     else if (cmd === 'exportDb') {
       const link = document.createElement('a'); link.href = 'data:application/x-sqlite3;base64,' + a.b64; link.download = a.name; link.click();
       reply({ ok: true, where: 'Downloads' });
@@ -592,6 +594,9 @@ function curOptions(sel) {
   return Array.from(set).sort().map(c => `<option${c === sel ? ' selected' : ''}>${c}</option>`).join('');
 }
 function today() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+/* 3.31: the day of a moment, on this device's own calendar (after 7 pm in Montréal the world clock is already on the next day) */
+function localDay(iso) { iso = String(iso || ''); if (iso.length <= 10) return iso; const d = new Date(iso); if (isNaN(d)) return iso.slice(0, 10);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function when(iso) {
   if (!iso) return 'never';
   const d = new Date(iso); if (isNaN(d)) return iso;
@@ -805,7 +810,7 @@ function propertyStats(p, opts) {
   const gain = sumNet == null ? null : sumNet + valueGain - (p.purchase_costs || 0);
   const overall = invested && gain != null ? gain / invested : null;
   let yearsHeld = null, annual = null;
-  if (p.purchase_date) { yearsHeld = (Date.now() - new Date(p.purchase_date)) / (365.25 * 864e5); if (yearsHeld >= 1 && overall > -1) annual = Math.pow(1 + overall, 1 / yearsHeld) - 1; }
+  if (p.purchase_date) { yearsHeld = (Date.now() - new Date(p.purchase_date)) / (365.25 * 864e5); if (yearsHeld >= 1 && overall != null && overall > -1) annual = Math.pow(1 + overall, 1 / yearsHeld) - 1; }
   const full = years.filter(r => !r.current), last = full.length ? full[full.length - 1] : years.length ? years[years.length - 1] : null;
   /* the last 12 months, for a "per month" figure */
   const last12 = []; for (const yr of years) for (const f of yr.months) if (!f.future && f.owned) last12.push(f);
@@ -961,12 +966,12 @@ function applyQuotes(now) {
   if (perUsd.EUR > 0) {
     const rows = Object.entries(perUsd).map(([c, v]) => [c, v / perUsd.EUR, now, fxPick === 'auto' ? 'middle of the sources' : SRC_NAME[fxPick]]);
     bulk('INSERT INTO fx(currency,per_eur,updated,source) VALUES(?,?,?,?) ON CONFLICT(currency) DO UPDATE SET per_eur=excluded.per_eur, updated=excluded.updated, source=excluded.source', rows);
-    bulk('INSERT OR REPLACE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)', rows.map(r => [r[0], now.slice(0, 10), r[1]]));
+    bulk('INSERT OR REPLACE INTO fx_history(currency,date,per_eur) VALUES(?,?,?)', rows.map(r => [r[0], localDay(now), r[1]]));
   }
   for (const [sym, byS] of Object.entries(mt)) { const v = srcUse('metal', byS, mPick); if (!(v > 0)) continue;
     run('INSERT INTO prices(symbol,price,currency,updated,source) VALUES(?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET price=excluded.price, currency=excluded.currency, updated=excluded.updated, source=excluded.source',
       [sym, v, 'USD', now, mPick === 'auto' ? 'middle of the sources' : SRC_NAME[mPick]]);
-    run('INSERT OR REPLACE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', [sym, now.slice(0, 10), v, 'app (daily)']); }
+    run('INSERT OR REPLACE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', [sym, localDay(now), v, 'app (daily)']); }
   loadFx();
 }
 /* 1.51: Price sources page: every source, by category; tick the ones to use. By default all are used and the app takes
@@ -1026,13 +1031,16 @@ function dbTabsRender() {
 async function switchDb(id) {
   id = id || null; if (id === DBCUR) return;
   if (id && !dbOpenIds().includes(id)) { PREFS.dbOpen = dbOpenIds().concat([id]); await savePrefs(); }
-  if (saveTimer) await saveNow(); 
-  let bytes = null;
-  try { const r = id ? await native('fileRead', { name: dbFile(id) }) : await native('loadDb', {}); if (r && r.b64) bytes = b64ToBytes(r.b64); } catch (e) { bytes = null; }
-  if (id && !bytes) return toast('That database file is missing.');
-  if (bytes && isEncrypted(bytes)) { const o = CRYPT ? await decryptWith(bytes, null, CRYPT.raw) : null; if (!o) return toast('Could not open it: it was locked with another passcode.'); bytes = o.plain; }
-  let nd; try { nd = bytes ? new SQL.Database(bytes) : new SQL.Database(); } catch (e) { return toast('Could not open that database. It was not changed.'); }
-  if (bytes && !isOurDb(nd)) { nd.close(); return toast('That file is not a KJT Finance database.'); }
+  if (REKEY) await REKEY;
+  if (saveTimer || SAVEDIRTY || SAVING) { const sv = await saveNow(); if (sv && sv.error) return toast('Not switched: your last change could not be saved yet (' + sv.error + '). It is still here.'); }   /* 3.31 */
+  let bytes = null, why = '';
+  try { const r = id ? await native('fileRead', { name: dbFile(id) }) : await native('loadDb', {}); if (r && r.b64) bytes = b64ToBytes(r.b64); else why = (r && r.error) || ''; } catch (e) { bytes = null; why = String(e.message || e); }
+  if (!bytes) return toast(why ? 'Could not read that database (' + why + '). Nothing was changed.' : 'That database file is missing. Nothing was changed.');   /* 3.31: the main one too: never replaced by an empty one */
+  if (isEncrypted(bytes)) { let o = CRYPT ? await decryptWith(bytes, null, CRYPT.raw) : null, msg = '';   /* 3.31: locked with an earlier passcode: that passcode opens it */
+    for (let i = 0; i < 5 && !o; i++) { const v = await pad({ title: 'This database has an earlier passcode: enter it', cancel: true, msg }); if (v == null) break; o = await decryptWith(bytes, v); msg = 'Wrong passcode'; }
+    hideLock(); if (!o) return toast('Not opened. It was not changed.'); bytes = o.plain; }
+  let nd; try { nd = new SQL.Database(bytes); } catch (e) { return toast('Could not open that database. It was not changed.'); }
+  if (!isOurDb(nd)) { nd.close(); return toast('That file is not a KJT Finance database.'); }
   const old = db; db = nd; try { old.close(); } catch (e) {}
   DBCUR = id; UNDO = []; REDO = []; BASE = null; USERCH = false; undoBtn(); FOLDED = null; BALC = {}; clearHist(); clearCats();
   prepareDb(); loadFx(); processRecurring();
@@ -1050,7 +1058,7 @@ function dbForm(id) {
     ${!isNew && id ? `<div class="btns"><button class="btn danger" data-f="del">Delete this database</button></div>` : ''}`, box => {
     box.onclick = async e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       if (f === 'del') { if (!await ask(`Delete “${dbName(id)}” and everything in it? Export it first if you may want it back.`, 'Delete it')) return;
-        if (DBCUR === id) await switchDb(null); await native('fileDelete', { name: dbFile(id) }); PREFS.dbs = dbList().filter(x => x.id !== id); await savePrefs(); closeSheet(); dbTabsRender(); render(); return; }
+        if (REKEY) await REKEY; if (DBCUR === id) await switchDb(null); if (DBCUR === id) return; await native('fileDelete', { name: dbFile(id) }); PREFS.dbs = dbList().filter(x => x.id !== id); await savePrefs(); closeSheet(); dbTabsRender(); render(); return; }
       const nm = (formData(box).name || '').trim().slice(0, 40); if (!nm) return bad('Give it a name.');
       if (!isNew) { if (id) { const x = dbList().find(y => y.id === id); if (x) x.name = nm; } else PREFS.mainName = nm; await savePrefs(); closeSheet(); dbTabsRender(); render(); return; }
       if (saveTimer) await saveNow();
@@ -1566,7 +1574,7 @@ function worthModel0() {
     const from = [f1, f2].filter(Boolean).sort()[0]; if (!from) continue;
     const bf = balanceFn(a); items.push({ kind: 'c', from, at: d => { const b = bf(d); return b == null ? null : (c === H ? b * k : convOn(b * k, c, H, d)); }, paid: null }); }
   for (const iv of q('SELECT * FROM investments')) { const c = iv.currency || H, tr = q('SELECT date FROM inv_trades WHERE inv_id=? ORDER BY date LIMIT 1', [iv.id])[0] || (iv.start_date ? { date: iv.start_date } : null); if (!tr) continue;
-    if (iv.kind === 'gic' || iv.kind === 'bond') { items.push({ kind: 'i', from: iv.start_date || tr.date, at: d => convOn(fixedValue(iv, d), c, H, d), paid: d => convOn(iv.principal || 0, c, H, d) }); continue; }
+    if (iv.kind === 'gic' || iv.kind === 'bond') { items.push({ kind: 'i', from: iv.start_date || tr.date, at: d => convOn(fixedValue(iv, d), c, H, d), paid: d => convOn((iv.kind === 'bond' && invPos(iv).cost) || iv.principal || 0, c, H, d) }); continue; }
     items.push({ kind: 'i', from: tr.date, at: d => { const pos = invPos(iv,d); if (pos.invalid) return null; if (!pos.qty) return 0; const pr = invPrice(iv); if (d >= now) return pr ? conv(pos.qty * pr.price, pr.cur || c, H) : null; if (iv.price > 0 && iv.price_date && iv.price_date <= d && (!pr || pr.src === 'your price')) return convOn(pos.qty * iv.price,c,H,d); const p = iv.symbol ? lastOnOrBefore(series('S:' + iv.symbol), d) : null; const feed = iv.symbol ? q('SELECT currency FROM prices WHERE symbol=?',['S:'+iv.symbol])[0] : null; return p == null || !feed || !feed.currency ? null : convOn(pos.qty * p,feed.currency,H,d); }, paid: d => { const pos=invPos(iv,d); return pos.invalid ? null : convOn(pos.cost,c,H,d); } }); }
   for (const l of q('SELECT * FROM loans')) { const c = l.currency || H;
     const k = shareOf(l) * (owes(l) ? -1 : 1); items.push({ kind: 'l', from: l.date, at: d => convOn(loanStats(l, d).owed * k, c, H, d), paid: d => convOn(loanStats(l, d).owed * k, c, H, d) }); }   /* 3.11: what you owe counts against you */   /* 3.6: your share, as in the totals */
@@ -2488,7 +2496,7 @@ async function watchPut(sym, name, type) {
 }
 function watchSheet(sym) {
   const w = watchList().find(x => x.s === sym); if (!w) return; const p = q('SELECT price, currency, prev, updated FROM prices WHERE symbol=?', ['S:' + sym])[0];
-  openSheet(`<h2>${esc(w.n || sym)}</h2><p class="sub" style="margin-top:-6px">${esc(sym)}${w.t ? ' · ' + esc(w.t) : ''}${p && p.updated ? ' · price of ' + fmtDate(p.updated.slice(0, 10)) : ''}</p><div class="plook"></div>
+  openSheet(`<h2>${esc(w.n || sym)}</h2><p class="sub" style="margin-top:-6px">${esc(sym)}${w.t ? ' · ' + esc(w.t) : ''}${p && p.updated ? ' · price of ' + fmtDate(localDay(p.updated)) : ''}</p><div class="plook"></div>
     <div class="btns">${!sym.startsWith('^') ? `<button class="btn" data-f="play">🎮 ${playOn() ? 'Buy with play money' : 'Try it with play money'}</button>` : ''}<button class="btn light" data-f="tm">⏳ What if I had bought it?</button><button class="btn light" data-f="del">Stop watching</button></div>
     <div class="btns"><button class="btn light" data-f="cancel">Close</button></div>`, box => {
     playLook(box, sym);
@@ -3063,7 +3071,7 @@ document.getElementById('tabs').onclick = e => { const b = e.target.closest('but
 document.getElementById('refresh').onclick = () => updatePrices(false);
 document.getElementById('undo').onclick = () => undoAsk(false);
 document.getElementById('redo').onclick = () => undoAsk(true);
-document.addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.altKey) return; const k = e.key.toLowerCase();
+document.addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.altKey || !lockEl().hidden) return; const k = e.key.toLowerCase();
   if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;   /* typing keeps its own undo */
   if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoAsk(false); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); undoAsk(true); } });
 document.getElementById('eye').onclick = () => { PREFS.hideAmt = !PREFS.hideAmt; applyLook(); savePrefs(); toast(PREFS.hideAmt ? 'Amounts hidden' : 'Amounts shown'); };
@@ -3081,6 +3089,7 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('mouseup', e => { if (e.button === 3) { e.preventDefault(); goBack(); } });
 function goBack() {
+  { const L = lockEl(); if (!L.hidden) { const c = L.querySelector('[data-k=cancel]'); if (c) { c.click(); return true; } return false; } }   /* 3.31: nothing moves behind the passcode screen */
   const dl = document.getElementById('dlg'); if (!dl.hidden) { dl.querySelector('[data-n]').click(); return true; }
   if (!document.getElementById('sheet').hidden) { closeSheet(); return true; }
   if (state.sel) { endSel(); return true; }
@@ -3096,7 +3105,9 @@ function goBack() {
   if (state.tab !== 'overview') { navRoot(); state.tab = 'overview'; render(); return true; }
   return false;
 }
-window.__onBack = () => goBack();
+window.__onBack = () => { if (goBack()) return true;
+  if (db && APP_READY && (saveTimer || SAVEDIRTY || SAVING)) { saveNow().then(r => { if (!(r && r.error)) native('finishApp', {}); }); return true; }   /* 3.31: the last change is written before Android closes the app */
+  return false; };
 window.addEventListener('resize', () => { for (const [id, k] of [['cfS', 'cfPage']]) { const el = document.getElementById(id); if (el) fitSwipe(el, state[k] || 0); } });
 view().addEventListener('click', e => {
   { const td = e.target.closest('[data-tidy]'); if (td) { const [a, x] = td.dataset.tidy.split('|'); tidyDo(a, x); return; } }
@@ -3444,13 +3455,13 @@ async function unlockLoop(opening) {
   }
 }
 /* lock again after the app has been in the background (not while a file picker or fingerprint prompt is open) */
-let hiddenAt = null, nativeBusy = 0, unlocking = false;
+let hiddenAt = null, hiddenBusy = false, nativeBusy = 0, unlocking = false;
 document.addEventListener('visibilitychange', async () => {
-  if (!CRYPT || !db || nativeBusy) { hiddenAt = null; return; }
-  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!CRYPT || !db) { hiddenAt = null; return; }
+  if (document.hidden) { hiddenAt = Date.now(); hiddenBusy = nativeBusy > 0; return; }
   if (hiddenAt == null || unlocking) return;
   const away = Date.now() - hiddenAt; hiddenAt = null;
-  if (away >= (PREFS.lockAfter || 0) * 60000) { unlocking = true; try { await unlockLoop(null); } finally { unlocking = false; } }
+  if (away >= Math.max((PREFS.lockAfter || 0) * 60000, hiddenBusy ? 5 * 60000 : 0)) {   /* 3.31: with a file window or the camera open: 5 minutes at least, but it does lock */ unlocking = true; try { await unlockLoop(null); } finally { unlocking = false; } }
 });
 
 /* settings: turn on, change, turn off */
@@ -3472,19 +3483,44 @@ async function confirmCurrent() {
   }
   hideLock(); return false;
 }
+/* 3.31: turning the passcode on, off or changing it goes for every copy on this device: your other databases, the safety copies, the undo
+   steps and the archived sync copies, not only the open file. A copy locked with a passcode this device no longer knows is left as it is. */
+let REKEY = null;
+function rekeyKept(oldRaw) {
+  REKEY = (async () => { let fail = 0; try { await UNDO_W; } catch (e) {}
+    for (const area of ['', 'archive']) { const ls = await native('fileList', { prefix: '', area }); if (!ls || !Array.isArray(ls.files)) { fail++; continue; }
+      for (const f of ls.files) { if (f.name === 'undo.json' || (DBCUR && f.name === dbFile(DBCUR))) continue;
+        try { const r = await native('fileRead', { name: f.name, area }); if (!r || !r.b64) { if (r && r.error) fail++; continue; }
+          let b = b64ToBytes(r.b64); if (isEncrypted(b)) { const o = oldRaw ? await decryptWith(b, null, oldRaw) : null; if (!o) continue; b = o.plain; }
+          const w = await native('fileWrite', { name: f.name, area, b64: bytesToB64(await fileBytes(b)) }); if (!w || w.error) fail++;
+        } catch (e) { fail++; } } }
+    const l = await native('loadDb', { url: true }); if (!l || l.error) fail++;   /* the copy of the last start is made again from the file as it is now */
+    return fail; })().catch(() => 1).then(n => { REKEY = null; return n; });
+  return REKEY;
+}
+/* once, for a passcode turned on before 3.31 (or if the app was closed half way) */
+async function lockOldCopies() {
+  if (!CRYPT || DBCUR || REKEY || PREFS.keptLocked) return; const n = await rekeyKept(CRYPT.raw); if (n) return;
+  PREFS.keptLocked = 1; await savePrefs(); if (SYNC.on && !DBCUR) { setSetting('sync_wrote', '0'); save('auto'); }
+}
 async function securityAction(act) {
   if (!(window.crypto && crypto.subtle)) return toast('Encryption is not available on this device.');
+  if (/^pin-/.test(act)) { if (REKEY) await REKEY; if (DBCUR) { await switchDb(null); if (DBCUR) return; } }
   if (act === 'pin-on' || act === 'pin-change') {
     if (act === 'pin-change' && !await confirmCurrent()) return;
     const p = await newPasscodeFlow(); if (!p) return;
-    toast('Encrypting…'); await setPasscode(p); PREFS.pinLength = p.length; if (PREFS.lockAfter == null) PREFS.lockAfter = 1;
-    await savePrefs(); await saveNow(); native('secure', { on: true });
+    const old = CRYPT; toast('Encrypting…'); await setPasscode(p); PREFS.keptLocked = 0; PREFS.pinLength = p.length; if (PREFS.lockAfter == null) PREFS.lockAfter = 1;
+    if (SYNC.on) setSetting('sync_wrote', '0');   /* the file in the sync folder is written again, encrypted */
+    await savePrefs(); const sv = await saveNow(); native('secure', { on: true });
+    if (sv && sv.error) return toast('The passcode is set, but the encrypted file is not written yet: ' + sv.error);
+    const left = await rekeyKept(old && old.raw); if (!left) { PREFS.keptLocked = 1; await savePrefs(); }
     if (PREFS.bio) await native('bioEnable', { dek: bytesToB64(CRYPT.raw) });
-    toast(act === 'pin-on' ? 'Passcode on: your data file is now encrypted' : 'Passcode changed');
+    toast(left ? `Passcode on, but ${left} older ${left > 1 ? 'copies' : 'copy'} could not be encrypted yet: tried again at the next start` : act === 'pin-on' ? 'Passcode on: your data and its copies are now encrypted' : 'Passcode changed');
   } else if (act === 'pin-off') {
     if (!await confirmCurrent()) return;
     if (!await ask('Turn off the passcode? The data file will no longer be encrypted.', 'Turn off')) return;
-    CRYPT = null; PREFS.pinLength = null; PREFS.bio = false; await savePrefs(); await native('bioDisable', {}); await saveNow(); native('secure', { on: !!PREFS.noShots });
+    const old = CRYPT; CRYPT = null; const sv = await saveNow(); if (sv && sv.error) { CRYPT = old; return toast('Not turned off: ' + sv.error); }
+    PREFS.pinLength = null; PREFS.bio = false; PREFS.keptLocked = 0; await savePrefs(); await rekeyKept(old.raw); await native('bioDisable', {}); native('secure', { on: !!PREFS.noShots });
     toast('Passcode off');
   } else if (act === 'bio-on') {
     const r = await native('bioEnable', { dek: bytesToB64(CRYPT.raw) });
@@ -4547,12 +4583,12 @@ function advance(r) {
   else run('UPDATE recurring SET next_date=? WHERE id=?', [nd, r.id]);
 }
 function processRecurring() {   /* automatic ones are added by themselves; the others wait as reminders */
-  let added = 0;
+  let added = 0; const skip = new Set();   /* 3.31: one that cannot be added (a sealed account…) never holds up the others */
   for (let guard = 0; guard < 400; guard++) {
-    const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date<=? ORDER BY next_date LIMIT 1", [today()])[0];
+    const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date<=? ORDER BY next_date", [today()]).find(x => !skip.has(x.id));
     if (!r) break;
-    try { if(postRecurring(r,r.next_date)==null) { toast('Recurring payment not posted: account is sealed.'); break; } added++; }
-    catch(e) { toast('Recurring payment not posted: '+e.message); break; }
+    try { if(postRecurring(r,r.next_date)==null) { toast(`Repeating payment “${r.payee || 'no name'}” was not added: its account is sealed.`); skip.add(r.id); continue; } added++; }
+    catch(e) { toast(`Repeating payment “${r.payee || 'no name'}” was not added: ${e.message}`); skip.add(r.id); continue; }
   }
   if (added) { save('auto'); toast(added + ' recurring transaction' + (added > 1 ? 's' : '') + ' added'); }
   try { if (pinDivLinks()) save('auto'); } catch (e) { console.log('divlinks', e); }
@@ -6317,15 +6353,16 @@ function bankText(bytes) {
   return t.replace(/^﻿/, '');
 }
 function ofxDate(s) { const m = /^(\d{4})(\d{2})(\d{2})/.exec(s || ''); return m ? toIso(`${m[1]}-${m[2]}-${m[3]}`, false) : null; }   /* 2.3: a day the month does not have is refused */
-function ofxTag(block, tag) { const m = new RegExp('<' + tag + '>\\s*([^<\\r\\n]*)', 'i').exec(block); return m ? m[1].trim().replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>') : null; }
+function ofxTag(block, tag) { const m = new RegExp('<' + tag + '>\\s*([^<\\r\\n]*)', 'i').exec(block); return m ? m[1].trim().replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&(apos|#0*39);/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&') : null; }
+const ofxNum = (s, cur) => { const v = num(s); return Number.isNaN(v) ? moneyNum(s, cur || '?') : v; };   /* 3.31: 12,50 as well as 12.50 (both are allowed in these files) */
 function parseOfx(t) {
   const credit = /<CCSTMTRS>/i.test(t), out = { format: 'OFX', credit, txs: [] };
   out.acctId = ofxTag(t, 'ACCTID'); out.currency = ofxTag(t, 'CURDEF'); out.inst = ofxTag(t, 'BANKID') || ofxTag(t, 'ORG') || ofxTag(t, 'FID') || ''; out.rejected = [];   /* 2.3: the bank too, not only the account number */
   const lb = /<LEDGERBAL>([\s\S]*?)(<\/LEDGERBAL>|<AVAILBAL>|<\/STMTRS>|<\/CCSTMTRS>)/i.exec(t);
-  if (lb) { const v = num(ofxTag(lb[1], 'BALAMT')); if (v != null && !Number.isNaN(v)) { out.balance = v; out.balDate = ofxDate(ofxTag(lb[1], 'DTASOF')); } }
+  if (lb) { const v = ofxNum(ofxTag(lb[1], 'BALAMT'), out.currency); if (v != null && !Number.isNaN(v)) { out.balance = v; out.balDate = ofxDate(ofxTag(lb[1], 'DTASOF')); } }
   const re = /<STMTTRN>([\s\S]*?)(<\/STMTTRN>|(?=<STMTTRN>)|<\/BANKTRANLIST>)/gi; let m;
   while ((m = re.exec(t))) {
-    const b = m[1], amt = num(ofxTag(b, 'TRNAMT')), date = ofxDate(ofxTag(b, 'DTPOSTED') || ofxTag(b, 'DTUSER'));
+    const b = m[1], amt = ofxNum(ofxTag(b, 'TRNAMT'), out.currency), date = ofxDate(ofxTag(b, 'DTPOSTED') || ofxTag(b, 'DTUSER'));
     const name = ofxTag(b, 'NAME') || '', memo = ofxTag(b, 'MEMO') || '';
     if (amt == null || Number.isNaN(amt) || !date) { out.rejected.push({ date: ofxTag(b, 'DTPOSTED') || ofxTag(b, 'DTUSER') || '', amount: ofxTag(b, 'TRNAMT') || '', payee: name || memo, why: !date ? 'date not valid' : 'amount not valid' }); continue; }   /* 2.3: never dropped silently */
     out.txs.push({ date, amount: amt, payee: name || memo, memo: name && memo && memo !== name ? memo : '', ref: ofxTag(b, 'FITID'), line: m[0].slice(0, 2000), row: out.txs.length + out.rejected.length });
@@ -6380,7 +6417,7 @@ function moneyNum(s, cur) {   /* 2.9: cur = the account's currency (three-decima
   }
   const n = Number(t); return isFinite(n) ? (neg ? -n : n) : null;
 }
-function parseQif(t, acur) {   /* 3.6: acur = the account's currency, when known */
+function parseQif(t, acur, dayFirst) {   /* 3.6: acur = the account's currency, when known */
   const out = { format: 'QIF', txs: [], credit: /!Type:(CCard)/i.test(t) }, raw = [];
   let cur = {};
   for (const line of t.split(/\r?\n/)) {
@@ -6388,7 +6425,8 @@ function parseQif(t, acur) {   /* 3.6: acur = the account's currency, when known
     if (k === '^') { if (cur.D || cur.T != null || cur.P || cur.M) raw.push(cur); cur = {}; }   /* 2.9: every record, so one without an amount is listed as refused */
     else if (k === 'D') cur.D = v; else if (k === 'T' || k === 'U') cur.T = v; else if (k === 'P') cur.P = v; else if (k === 'M') cur.M = v; else if (k === 'N') cur.N = v;
   }
-  const df = guessDayFirst(raw.map(r => r.D));
+  const g = guessDayFirst(raw.map(r => r.D)), df = g == null && dayFirst != null ? dayFirst : g;
+  if (g == null && dayFirst == null) { const two = raw.map(r => r.D).find(d => { const p = dateParts(d); return p && !p.iso && p.a !== p.b; }); if (two) out.dateAmbiguous = two; }   /* 3.31: every date can be read two ways: you are asked */
   out.rejected = [];
   for (const r of raw) { const date = r.D ? toIso(r.D, df) : null, amount = r.T == null || r.T === '' ? null : moneyNum(r.T, acur || '?'); if (!date || amount == null) out.rejected.push({ date: r.D || '', amount: r.T == null ? '' : r.T, payee: r.P || r.M || '', why: !date ? (r.D ? 'date not valid' : 'no date') : (r.T == null || r.T === '' ? 'no amount' : 'amount not valid') }); if (date && amount != null) out.txs.push({ date, amount, payee: r.P || r.M || '', memo: [r.P && r.M ? r.M : '', r.N ? 'No. ' + r.N : ''].filter(Boolean).join(' · '), num: r.N || null }); }   /* 2.2: a cheque number can come back: it is not the bank's id */
   return out;
@@ -6875,7 +6913,11 @@ async function bankImport(accountId) {
     parts = parts.filter(p => p.txs.length || p.balance != null); if (!parts.length) return toast('No transactions found in this file.'); if (parts.length > 1) return multiReview(parts); parsed = parts[0]; }
   else if (/^:20:/m.test(t) && /^:6[012]/m.test(t)) { const parts = parseMt940(t); if (!parts.length) return toast('No transactions found in this file.'); if (parts.length > 1) return multiReview(parts); parsed = parts[0]; }   /* 1.60: MT940 */
   else if (/<OFX>|OFXHEADER/i.test(t)) { const parts = parseOfxAll(t).filter(p => p.txs.length || p.balance != null); if (parts.length > 1) return multiReview(parts); parsed = parts[0] || parseOfx(t); }
-  else if (/^\s*!Type:/i.test(t)) parsed = parseQif(t, accountId ? ((q('SELECT currency FROM accounts WHERE id=?', [accountId])[0] || {}).currency || home()) : null);
+  else if (/^\s*!Type:/i.test(t)) { const qc = accountId ? ((q('SELECT currency FROM accounts WHERE id=?', [accountId])[0] || {}).currency || home()) : null; parsed = parseQif(t, qc);
+    if (parsed.dateAmbiguous) { const D = parsed.dateAmbiguous, df = await new Promise(res => openSheet(`<h2>Which date is right?</h2><p class="sub">The file writes a date as <b>${esc(D)}</b>. Banks write this two ways; pick the one that matches your statement.</p>
+      <div class="btns"><button class="btn" data-f="m">${fmtDate(toIso(D, false))}</button><button class="btn" data-f="d">${fmtDate(toIso(D, true))}</button></div><div class="btns"><button class="btn light" data-f="cancel">Cancel</button></div>`,
+      box => { box.onclick = e => { const f = e.target.dataset.f; if (!f) return; closeSheet(); res(f === 'cancel' ? null : f === 'd'); }; }));
+      if (df == null) return; parsed = parseQif(t, qc, df); } }
   else { const rows = csvRows(t); if (rows.length < 1) return toast('This file has no transactions in it.'); return csvMapForm(rows, accountId); }
   if (!parsed.txs.length && parsed.balance == null && parsed.opening == null && !(parsed.rejected || []).length) return toast('No transactions found in this file.');   /* 2.4: a file with only a balance is fine */
   try { const d = await crypto.subtle.digest('SHA-256', bytes); parsed.digest = [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, '0')).join(''); } catch (e) {}   /* 2.4: the file's own fingerprint, kept with the import */
@@ -8194,7 +8236,7 @@ function mergeDb(rdb, firstTime) {
   return st;
 }
 /* opens a copy of the data (maybe encrypted) as a database, ready to merge */
-async function openCopy(bytes, who) {
+async function openCopy(bytes, who, adopt) {
   if (isEncrypted(bytes)) {
     let o = CRYPT ? await decryptWith(bytes, null, CRYPT.raw) : null;
     if (!o) {
@@ -8206,9 +8248,11 @@ async function openCopy(bytes, who) {
       }
       hideLock(); if (!o) return null;
       /* from now on this device uses the same key as your other devices, so it never asks again */
-      CRYPT = o.crypt; PREFS.pinLength = o.pass.length; await savePrefs(); native('secure', { on: true });
+      if (adopt !== false) {   /* 3.31: only for your sync folder; a file you combine once never changes this device's passcode */
+      const old = CRYPT; CRYPT = o.crypt; PREFS.pinLength = o.pass.length; PREFS.keptLocked = 0; await savePrefs(); native('secure', { on: true });
+      const sv = await saveNow(true); if (!(sv && sv.error) && !await rekeyKept(old && old.raw)) { PREFS.keptLocked = 1; await savePrefs(); }
       if (PREFS.bio) native('bioEnable', { dek: bytesToB64(CRYPT.raw) });
-      toast('From now on use that passcode on this device too');
+      toast('From now on use that passcode on this device too'); }
     }
     bytes = o.plain;
   }
@@ -8294,7 +8338,7 @@ async function syncStop() {
 /* ---- merging a file you pick (for example an export from another device) ---- */
 async function mergeFile() {
   const r = await native('importDb', {}); if (!r.b64) { if (r.error) toast('Could not open the file: ' + r.error); return; }
-  const c = await openCopy(b64ToBytes(r.b64), 'This file'); if (!c) return toast('That file is not a KJT Finance database.');
+  const c = await openCopy(b64ToBytes(r.b64), 'This file', false); if (!c) return toast('That file is not a KJT Finance database.');
   if (!await ask('Combine that file with the data here? Nothing is doubled: what is the same is recognised, and newer changes win.', 'Combine')) { c.close(); return; }
   const s = mergeDb(c, true); c.close(); markUser(); await saveNow(); syncSoon();
   toast(`Combined: ${s.added} added, ${s.updated} updated, ${s.deleted} removed`); render();
@@ -9870,6 +9914,7 @@ window.__updateStatus = msg => toast(msg);
     await loadPrefs();
     STARTT.app = performance.now(); let r = await native('loadDb', { url: true }), raw = null;
     if (r && r.url) { try { const res = await fetch(r.url, { cache: 'no-store' }); if (!res.ok) throw new Error(res.status); raw = new Uint8Array(await res.arrayBuffer()); if (r.size != null && raw.length !== r.size) throw new Error('short'); } catch (e) { raw = null; r = await native('loadDb', {}); } }   /* 3.24: straight from the file (Android); the old way if that fails */
+    if (!raw && (!r || r.error)) throw new Error('Your data file could not be read just now (' + ((r && r.error) || 'no answer') + '). It was not changed. Free some space on this device if it is full, then open the app again.');   /* 3.31: never start empty over data that could not be read */
     STARTT.file = performance.now(); STARTT.how = raw ? 'direct' : 'text';
     let opened = null, loadedPlain = null;
     if (raw || r.b64) {
@@ -9890,7 +9935,7 @@ window.__updateStatus = msg => toast(msg);
     /* 3.23: the file is written again only when opening it changed something (an upgrade, a repeating payment due): opening is faster */
     if (!opened || sig() !== sg0 || db.exec('SELECT total_changes()')[0].values[0][0] > 0) await saveNow();
     await loadUndo(loadedPlain);
-    STARTT.db = performance.now(); dbTabsRender(); render(); STARTT.page = performance.now(); APP_READY = true; setTimeout(autoCopy, 45000);
+    STARTT.db = performance.now(); dbTabsRender(); render(); STARTT.page = performance.now(); APP_READY = true; setTimeout(autoCopy, 45000); setTimeout(lockOldCopies, 6000);
     if (window.__quickPending) setTimeout(window.__quickAdd, 300);
     if (getSetting('auto_update', '1') === '1') setTimeout(() => checkUpdate(false), 3000);   /* every start */
     const last = getSetting('prices_updated');
@@ -10169,7 +10214,7 @@ async function refreshStock(sym, now) {
   for (const [src, x] of Object.entries(r)) run('INSERT OR REPLACE INTO source_quotes(source,kind,code,value,updated) VALUES(?,?,?,?,?)', [src, 'stock', sym, x.price, now]);
   run('INSERT INTO prices(symbol,price,currency,updated,source,prev) VALUES(?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET price=excluded.price, currency=excluded.currency, updated=excluded.updated, source=excluded.source, prev=excluded.prev',
     ['S:' + sym, pk.price, cur, now, pk.src, prev || null]);
-  run('INSERT OR REPLACE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', ['S:' + sym, now.slice(0, 10), pk.price, 'app (daily)']);
+  run('INSERT OR REPLACE INTO price_history(symbol,date,price,source) VALUES(?,?,?,?)', ['S:' + sym, localDay(now), pk.price, 'app (daily)']);
   if (cur) run('UPDATE investments SET currency=? WHERE symbol=? AND (currency IS NULL OR currency=\'\')', [cur, sym]);
   if (r.yahoo && r.yahoo.exch) run('UPDATE investments SET exchange=? WHERE symbol=? AND (exchange IS NULL OR exchange=\'\')', [r.yahoo.exch, sym]);
   await fetchLogo(sym);
@@ -10229,7 +10274,7 @@ function invGainHome(inv, a, b) {
 }
 function invPrice(inv) {
   const p = inv.symbol ? q('SELECT * FROM prices WHERE symbol=?', ['S:' + inv.symbol])[0] : null;
-  const feed = p && p.price > 0 && (p.updated || '').slice(0,10) <= today() ? { price: p.price, prev: p.prev, date: (p.updated || '').slice(0, 10), src: p.source, cur: p.currency } : null;
+  const feed = p && p.price > 0 && localDay(p.updated) <= today() ? { price: p.price, prev: p.prev, date: localDay(p.updated), src: p.source, cur: p.currency } : null;
   const own = inv.price > 0 && (!inv.price_date || inv.price_date <= today()) ? { price: inv.price, prev: null, date: inv.price_date || '', src: 'your price', cur: inv.currency } : null;
   if (own && (!feed || own.date > feed.date)) return own; return feed;
 }
@@ -10449,7 +10494,7 @@ function fixedForm(kind, id) {
       if (r == null || r < 0 || r > 50) return bad('The rate is a % between 0 and 50.'); if (!d.start_date) return bad('Choose the date.');
       if (d.maturity && d.maturity <= d.start_date) return bad('The maturity date comes after the start.'); if (!/^[A-Z]{3}$/.test(cur)) return bad('The currency is a 3-letter code.');
       const mp = isG ? null : num(d.price); if (mp != null && !(mp > 0 && mp < 300)) return bad('The market price is a % of face, like 98.75.');
-      const vals = [d.name.trim(), d.account, d.broker || null, P, r, d.start_date, d.maturity || null, isG ? d.comp : null, cur, mp, mp != null ? today() : null];
+      const vals = [d.name.trim(), d.account, d.broker || null, P, r, d.start_date, d.maturity || null, isG ? d.comp : null, cur, mp, i.closed || (mp != null && mp === i.price && i.price_date) ? i.price_date : mp != null ? today() : null];   /* 3.31: the day it was cashed, or the day of an unchanged price, stays */
       if (id) run('UPDATE investments SET name=?, account=?, broker=?, principal=?, rate=?, start_date=?, maturity=?, comp=?, currency=?, price=?, price_date=? WHERE id=?', [...vals, id]);
       else { run('INSERT INTO investments(name,account,broker,principal,rate,start_date,maturity,comp,currency,price,price_date,kind,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', [...vals, kind, Date.now()]); state.invId = q('SELECT MAX(id) id FROM investments')[0].id; }
       if (!isG) { const pd = num(d.paid); run("DELETE FROM inv_trades WHERE inv_id=? AND kind='buy'", [id || state.invId]); run("INSERT INTO inv_trades(inv_id,date,kind,qty,price,fees) VALUES(?,?,'buy',1,?,0)", [id || state.invId, d.start_date, pd > 0 ? pd : P]); }
@@ -10554,7 +10599,7 @@ function playCfg() {
 /* a price: today's (live), or the closing price on or before a past day (not more than 10 days before) */
 function playPx(sym, date) {
   const p = q('SELECT price, currency, updated FROM prices WHERE symbol=?', [pkey(sym)])[0], mc = isMetal(sym) ? 'USD' : null;
-  if ((!date || date >= today()) && p && p.price > 0) return { price: p.price, cur: mc || p.currency, date: (p.updated || '').slice(0, 10) };
+  if ((!date || date >= today()) && p && p.price > 0) return { price: p.price, cur: mc || p.currency, date: localDay(p.updated) };
   const d = date || today(), r = q('SELECT date, price FROM price_history WHERE symbol=? AND date<=? ORDER BY date DESC LIMIT 1', [pkey(sym), d])[0];
   if (!r || dnum(d) - dnum(r.date) > (dnum(today()) - dnum(d) > 1500 ? 40 : 10)) return null;   /* 1.57: far back, only monthly prices exist */
   return { price: r.price, cur: mc || (p && p.currency), date: r.date };

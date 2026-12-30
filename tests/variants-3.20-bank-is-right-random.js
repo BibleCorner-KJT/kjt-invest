@@ -7,7 +7,7 @@ await p.route(/^https:\/\/(?!localhost)/, r => r.abort()); await p.goto('http://
 const R = await p.evaluate(async (N) => { const res = []; const W = ms => new Promise(r => setTimeout(r, ms));
   setSetting('auto_update', '0'); setSetting('auto_prices', '0');
   const fresh = () => { db = new SQL.Database(); prepareDb(); clearCats(); loadFx(); BALC = {}; PFROM = {}; };
-  const T = today(), D = k => dstr(dnum(T) - k); let bad = 0;
+  const T = today(), D = k => dstr(dnum(T) - k); let bad = 0, used = 0, none = 0;
   for (let seed = 1; seed <= N; seed++) { let S = seed * 7919; const rnd = () => (S = (S * 16807) % 2147483647) / 2147483647, pick = A => A[Math.floor(rnd() * A.length)], amt = () => Math.round((5 + rnd() * 500) * 100) / 100;
     try { fresh(); run("INSERT INTO accounts(id,name,type,currency) VALUES(1,'Chq','chequing','CAD'),(2,'Sav','savings','CAD')");
       run("INSERT INTO account_balances(account_id,date,balance,note,created) VALUES(1,?,?,'Opening',1)", [D(90), amt() * 10]);
@@ -26,13 +26,14 @@ const R = await p.evaluate(async (N) => { const res = []; const W = ms => new Pr
       BALC = {}; PFROM = {}; const G = bankGaps([1]); if (!G.length) continue;
       closeSheet(); bankBalanceAsk([1]); await W(60); const box = document.querySelector('#sheet .sheet-box'); const shown = (box.querySelector('[data-aft="0"]') || {}).textContent;
       const kept = [...box.querySelectorAll('[data-od="0"]:not(:checked)')].map(e => +e.value);
-      const g = G[0], bankV = g.bank; box.querySelector('[data-f=ok]').click(); await W(60); BALC = {}; PFROM = {};
+      const g = G[0], bankV = g.bank;   /* 3.27: nothing is chosen for you; the bank's figure must be picked (when it can be used) */
+      const rb = box.querySelector('[name=g0][value=bank]'), prev = acctBalance(1).balance; if (rb.disabled) { box.querySelector('[data-f=ok]').click(); await W(60); BALC = {}; if (Math.abs(acctBalance(1).balance - prev) > 0.001) { bad++; res.push(`FAIL seed ${seed}: changed although the choice was not available`); } none++; continue; } used++;
+      rb.checked = true; box.querySelector('[data-f=ok]').click(); await W(60); BALC = {}; PFROM = {};
       const atDay = acctBalance(1, D(12)).balance, today_ = acctBalance(1).balance;
-      const keptSum = kept.map(id => q('SELECT * FROM transactions WHERE id=?', [id])[0]).filter(Boolean).filter(t => pendAt(t, 1, q('SELECT * FROM account_balances WHERE id=?', [g.chk.id])[0], txDay(t, 1))).reduce((s, t) => s + txEffect(t, 1, 'CAD'), 0);
-      const want = Math.round((bankV + keptSum) * 100) / 100, got = Math.round(atDay * 100) / 100;
-      if (Math.abs(want - got) > 0.01) { bad++; res.push(`FAIL seed ${seed}: on the bank's day ${got}, want bank ${bankV} + kept ${keptSum.toFixed(2)} = ${want}`); }
+      const P = q("SELECT amount, kind FROM transactions WHERE payee='Balance correction' AND note LIKE 'Explicit reconciliation%'"), corr = P.reduce((x, t) => x + (t.kind === 'in' ? t.amount : -t.amount), 0);
+      if (P.length !== 1 || Math.abs(today_ - prev - corr) > 0.001) { bad++; res.push(`FAIL seed ${seed}: today ${prev} → ${today_}, corrections ${P.length} of ${corr}`); }
       if (shown && Math.abs(num(shown.replace(/[^\d.,-]/g, '')) - today_) > 0.01) { bad++; res.push(`FAIL seed ${seed}: dialog said ${shown}, balance is ${today_}`); }
       if (bankGaps([1]).some(x => !x.onlyPend)) { bad++; res.push(`FAIL seed ${seed}: still differs after choosing the bank`); }
     } catch (e) { bad++; res.push(`FAIL seed ${seed} threw ${e.message}`); } }
-  res.push(`${N * 3 - bad}/${N * 3} passed`); return res; }, +(process.argv[2] || 60));
+  res.push(`${bad ? 'FAIL' : 'PASS'} ${used} reconciled with one correction each, ${none} not possible and left unchanged, ${bad} wrong`); return res; }, +(process.argv[2] || 60));
 console.log(R.slice(0, 15).join('\n')); if (R.length > 15) console.log(R[R.length - 1]); if (errs.length) console.log('PAGEERRORS', errs.slice(0, 3)); await b.close(); })();

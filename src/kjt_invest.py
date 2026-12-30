@@ -13,17 +13,20 @@ import hashlib
 import platform
 import json
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '3.30'
+VERSION = '3.31'
 HERE = os.path.dirname(os.path.abspath(__file__))
+HOME_URI = pathlib.Path(HERE).as_uri()   # 3.31: also right when the home folder's name has a space or an accent
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
 OLD_DIR = os.path.join(os.path.expanduser('~/.local/share'), 'investment-tracker')   # where 1.0-1.2 (Investment Tracker) kept the data
 IN_FLATPAK = os.path.exists('/.flatpak-info')
@@ -120,7 +123,7 @@ class Tracker:
         self.win.set_default_size(max(320, min(w, 7680)), max(400, min(h, 4320)))
         if ws.get('max'):
             self.win.maximize()
-        self.closing = False
+        self.closing = self.close_ok = False
         if GTK4:
             self.win.connect('close-request', self.on_close)
         else:
@@ -141,7 +144,7 @@ class Tracker:
         ucm.connect('script-message-received::native', self.on_message)
         self.view.connect('decide-policy', self.on_policy)
         self.view.connect('context-menu', lambda *a: True)
-        self.view.load_uri('file://' + os.path.join(HERE, 'www', 'index.html'))
+        self.view.load_uri(HOME_URI + '/www/index.html')
         if GTK4:
             self.win.set_child(self.view)
             self.win.present()
@@ -163,7 +166,7 @@ class Tracker:
         try:
             if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION:
                 uri = decision.get_navigation_action().get_request().get_uri()
-                if not uri.startswith('file://' + HERE):
+                if not uri.startswith((HOME_URI + '/', 'file://' + HERE + '/')):
                     decision.ignore()
                     return True
         except Exception:
@@ -197,13 +200,19 @@ class Tracker:
                 if os.path.exists(DB) and os.path.getsize(DB) > 0:
                     # a copy of the database as it was when the app opened: one step back if something goes wrong
                     with open(DB, 'rb') as f:
-                        write_private(os.path.join(DATA_DIR, 'portfolio.backup.sqlite'), f.read())
-                    with open(DB, 'rb') as f:
-                        out['b64'] = base64.b64encode(f.read()).decode()
+                        data = f.read()
+                    # 3.31: a full disk (no room for the copy) never stops your data from opening, and a damaged file never replaces the good copy
+                    if data.startswith((b'SQLite format 3', b'ITENC1')):
+                        try:
+                            write_private(os.path.join(DATA_DIR, 'portfolio.backup.sqlite'), data)
+                        except OSError:
+                            pass
+                    out['b64'] = base64.b64encode(data).decode()
                 self.reply(msg_id, out)
             elif cmd in ('fileWrite', 'fileRead', 'fileList', 'fileDelete'):
                 # 1.39: the app's own extra files (other databases, undo steps), in a folder of their own
-                kept = os.path.join(DATA_DIR, 'kept'); os.makedirs(kept, exist_ok=True); out = {}
+                arch = args.get('area') == 'archive'   # 3.31: the archived sync copies, so a passcode covers them too
+                kept = os.path.join(DATA_DIR, 'sync-archive' if arch else 'kept'); os.makedirs(kept, exist_ok=True); out = {}
                 if cmd == 'fileList':
                     pre = args.get('prefix') or ''
                     out['files'] = [{'name': n, 'size': os.path.getsize(os.path.join(kept, n)), 'mtime': int(os.path.getmtime(os.path.join(kept, n)) * 1000)}
@@ -211,7 +220,7 @@ class Tracker:
                 else:
                     name = args.get('name') or ''
                     import re
-                    if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', name) or name.startswith('.'):
+                    if not re.fullmatch(r'[A-Za-z0-9._ -]{1,160}' if arch else r'[A-Za-z0-9._-]{1,80}', name) or name.startswith('.'):
                         raise ValueError('bad file name')
                     f = os.path.join(kept, name)
                     if cmd == 'fileRead':
@@ -271,23 +280,7 @@ class Tracker:
             elif cmd in ('bioAvailable', 'bioEnable', 'bioUnlock', 'bioDisable'):
                 threading.Thread(target=self.bio, args=(msg_id, cmd, args), daemon=True).start()
             elif cmd == 'httpGetB64':
-                # 1.41: a small picture (an investment's logo), as base64
-                url = args.get('url') or ''
-                if not url.startswith('https://'):
-                    raise ValueError('only https')
-                out = {}
-                try:
-                    req = urllib.request.Request(url, headers={'User-Agent': args.get('ua') or 'Mozilla/5.0'})
-                    with urllib.request.urlopen(req, timeout=20) as resp:
-                        data = resp.read(300001)
-                        out['status'] = resp.status
-                        if len(data) <= 300000:
-                            out['b64'] = base64.b64encode(data).decode(); out['type'] = resp.headers.get('Content-Type', '')
-                except urllib.error.HTTPError as e:
-                    out['status'] = e.code
-                except Exception:
-                    out['status'] = 0
-                self.reply(msg_id, out)
+                threading.Thread(target=self.http_get_b64, args=(msg_id, args), daemon=True).start()   # 3.31: in the background, so the window never freezes
             elif cmd == 'httpGet':
                 threading.Thread(target=self.http_get, args=(msg_id, args.get('url', ''), args.get('ua')), daemon=True).start()
             elif cmd == 'exportDb':
@@ -313,11 +306,33 @@ class Tracker:
         except Exception as e:
             self.reply(msg_id, {'status': 0, 'body': '', 'error': str(e)})
 
+    def http_get_b64(self, msg_id, args):
+        # 1.41: a small picture (an investment's logo), as base64
+        url = args.get('url') or ''
+        if not url.startswith('https://'):
+            return self.reply(msg_id, {'error': 'only https'})
+        out = {}
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': args.get('ua') or 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = resp.read(300001)
+                out['status'] = resp.status
+                if len(data) <= 300000:
+                    out['b64'] = base64.b64encode(data).decode()
+                    out['type'] = resp.headers.get('Content-Type', '')
+        except urllib.error.HTTPError as e:
+            out['status'] = e.code
+        except Exception:
+            out['status'] = 0
+        self.reply(msg_id, out)
+
     def on_close(self, *a):
         # 2.0: closing waits until your last change is written (at most 5 seconds)
         self.keep_size()
-        if self.closing:
+        if self.close_ok:
             return False
+        if self.closing:
+            return True   # 3.31: a second click on X waits for the save too
         self.closing = True
         js = 'window.flushBeforeClose ? flushBeforeClose() : window.webkit.messageHandlers.native.postMessage(JSON.stringify({id: 0, cmd: "closeNow", args: {}}))'
         try:
@@ -331,7 +346,7 @@ class Tracker:
         return True
 
     def close_now(self):
-        self.closing = True
+        self.closing = self.close_ok = True
         self.close_timer = None
         try:
             self.win.close()
