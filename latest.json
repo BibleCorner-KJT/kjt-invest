@@ -1,25 +1,25 @@
 {
   "android": {
-    "version": "3.30",
+    "version": "3.31",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "34ee14cd5daf6ff9a33743f5f7443145a19c0eec7c024c5c4318f859441d1f0a",
-    "notes": "KJT Finance™, by Knowing Jesus Today. About now says where the real app comes from, and the app checks its own signature. No change to calculations or your data."
+    "sha256": "eb556230400417804eb65cafbc401887656da1e72619162a07114cb994e3ffb2",
+    "notes": "Safety repair. Your data is never replaced when it cannot be read. A passcode now covers all your databases and copies. Investments keep their price in the evening. A sealed account no longer stops other repeating payments. Your entries are not changed."
   },
   "linux": {
-    "version": "3.30",
+    "version": "3.31",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "KJT Finance™, by Knowing Jesus Today. About now says where the real app comes from. No change to calculations or your data.",
+    "notes": "Safety repair. Your data is never replaced when it cannot be read. A passcode now covers all your databases and copies. Investments keep their price in the evening. A sealed account no longer stops other repeating payments. Your entries are not changed.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "455f71eb6b14f94a024efdfc11938431fa814a8794b854ac7c137e512040fdf3"
+      "sha256": "432038081b448ef2ab3a823aa1c2840cf2b0e65044b00ba7b6aad8cd1f48cf73"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "0944b7e187ab61be909952acf96c745281efc1f9361f4e97a37aa201ce6b6627"
+      "sha256": "e3fc866004b949ea3b3b2aed6087041f72b4b14125692fc78ae681ad5615cf8c"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "01dbd273dcaa35ef377b2f8955f092997880ed935e81b0cc8b041d8931b3c186"
+      "sha256": "9d325efa594d021c2959bc6f1dfe4752e69da410b38c010a8ab7dd5efa97c04a"
     }
   }
 }
