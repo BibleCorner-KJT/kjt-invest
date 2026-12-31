@@ -24,7 +24,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   run("INSERT INTO investments(id,kind,name,currency,price,price_date) VALUES(1,'stock','Fund A','CAD',12,?)", [T]); run("INSERT INTO inv_trades(inv_id,date,kind,qty,price,amount) VALUES(1,'2024-01-10','buy',100,10,0),(1,?,'div',0,0,50)", [mAgo(2) + '-15']);
   BALC = {}; save(); await saveNow();
   state.tab = 'money'; state.msec = 'reports'; render(); await W(300);
-  ok('Reports shows the 12 reports', view().querySelectorAll('[data-act="rep-open"]').length === 12);
+  ok('Reports shows every report', view().querySelectorAll('[data-act="rep-open"]').length === REPORTS.length && REPORTS.length >= 16);
   for (const [k] of REPORTS) { let r; try { r = reportData(k, {}); } catch (e) { ok('Report opens: ' + k, false, e.message); continue; }
     ok('Report opens and has a table: ' + k, r.html.length > 50 && r.tables.length && r.tables.every(t => t.rows.every(row => row.length === t.cols.length)), r.tables.map(t => t.h + ':' + t.rows.length).join(', ')); }
   const sv = reportData('savings'); ok('Savings rate: income 6000, spending 1570 a month → 74%', /74%/.test(sv.html), sv.tables[0].rows[1].join(' '));

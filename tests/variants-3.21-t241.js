@@ -28,7 +28,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   for (const f of firsts) ok(f, false);
   ok('Every account now has one opening balance only (' + accts + ' converted)', accts > 50);
   // the account page shows the arithmetic
-  state.tab = 'accounts'; state.accountId = 1; render(); await W(200); const pr = view().querySelector('.proof');
+  state.tab = 'accounts'; state.accountId = 1; render(); await W(200); const PR = [...view().querySelectorAll('.proof')], pr = PR.find(x => /Opening .* = .*✓/.test(x.textContent)) || PR[0];
   ok('The account page shows: opening + in − out ± transfers ± corrections = balance ✓', pr && /Opening .* = .*✓/.test(pr.textContent), pr && pr.textContent);
   // typing a balance later: a check + one correction if you say yes
   db = new SQL.Database(); prepareDb(); clearCats(); loadFx(); BALC = {}; PFROM = {};

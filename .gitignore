@@ -5,3 +5,4 @@ dist/
 *pass*.txt
 .flatpak-builder/
 repo/
+__pycache__/

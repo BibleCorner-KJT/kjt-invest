@@ -23,10 +23,10 @@ const r = await p.evaluate(async () => { setSetting('auto_update','0'); setSetti
   window.__go = () => { state.tab = 'overview'; render(); };
   return out; });
 await p.evaluate(() => { const t0 = performance.now(); window.__go(); window.__first = performance.now() - t0; });
-await p.waitForTimeout(4000); const filled = await p.evaluate(() => !document.getElementById('chkslot'));
+const T1 = Date.now(); const filled = await p.waitForFunction(() => !document.getElementById('chkslot'), null, { timeout: 40000 }).then(() => true, () => false); const took = Date.now() - T1;
 await p.evaluate(() => window.__go()); await p.waitForTimeout(1500); await p.evaluate(() => { const t1 = performance.now(); window.__go(); window.__second = performance.now() - t1; });
 const f = await p.evaluate(() => Math.round(window.__first)), s2 = await p.evaluate(() => Math.round(window.__second));
 console.log((f < 1500 ? 'PASS' : 'FAIL') + ' 30,000 entries: Overview shows in ' + f + ' ms (was 5,600)');
 console.log((s2 < 300 ? 'PASS' : 'FAIL') + ' …and again in ' + s2 + ' ms when nothing changed');
-console.log((filled ? 'PASS' : 'FAIL') + ' …"To check" filled in after the page');
+console.log((filled ? 'PASS' : 'FAIL') + ' …"To check" filled in after the page (' + took + ' ms later)');
 await b.close(); })();

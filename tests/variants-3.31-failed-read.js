@@ -8,5 +8,5 @@ await p.evaluate(async()=>{run("INSERT INTO accounts(name,type,currency) VALUES(
 const p2=await c.newPage();await p2.route(/^https:\/\//,r=>r.abort());p2.on('pageerror',e=>console.log('ERR',e.message));
 await p2.addInitScript(()=>{window.LOG=[];window.AndroidNative={call(id,cmd,json){LOG.push(cmd);if(cmd==='loadDb')setTimeout(()=>window.__nativeReply(id,{error:'No space left on device'}),5);else browserNative(id,cmd,JSON.parse(json));}};});
 await p2.goto(`http://localhost:${PORT}/index.html`);await p2.waitForTimeout(2500);
-console.log(await p2.evaluate(()=>{const d=new SQL.Database(b64ToBytes(localStorage.getItem('it-db')));return JSON.stringify({left:d.exec("SELECT COUNT(*) FROM accounts")[0].values[0][0],LOG,screen:document.getElementById('view').innerText.slice(0,160)})}));
+const R=JSON.parse(await p2.evaluate(()=>{const d=new SQL.Database(b64ToBytes(localStorage.getItem('it-db')));return JSON.stringify({left:d.exec("SELECT COUNT(*) FROM accounts")[0].values[0][0],LOG,screen:document.getElementById('view').innerText.slice(0,160)})}));console.log((R.left===1&&!R.LOG.includes('saveDb')&&/could not be read/.test(R.screen)?'PASS':'FAIL')+' a data file that cannot be read is never replaced, and you are told',JSON.stringify(R));
 await b.close();})()

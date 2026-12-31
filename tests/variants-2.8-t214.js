@@ -36,7 +36,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   f = { acctId: '9', format: 'OFX', txs: [{ date: '2026-11-02', amount: -5, payee: 'X', ref: 'Z1' }, { date: '2026-11-03', amount: -6, payee: 'Y', ref: 'Z2' }] };
   const p3 = prepareImport(f, 1, {}); run("INSERT INTO transactions(account_id,date,kind,amount,import_id,created) VALUES(1,'2026-10-01','out',1,?,1)", [p3.rows[0].iid]);
   threw = null; let got = 0; try { got = commitImport(f, 1, p3); } catch (e) { threw = e.message; }
-  ok('A line the database refuses is skipped; the rest is imported', !threw && n("SELECT COUNT(*) n FROM transactions WHERE payee='Y'") === 1 && /not saved/.test(toastLater || ''), threw || toastLater);
-  ok('…and the import can still be undone cleanly', (() => { const ch = JSON.parse(q('SELECT changes FROM import_batches ORDER BY id DESC LIMIT 1')[0].changes); const u = undoBatch(ch); return u.done === 1 && n("SELECT COUNT(*) n FROM transactions WHERE payee='Y'") === 0; })());
+  ok('A line the database refuses: the whole import is taken back and you are told (3.27)', /rolled back/.test(threw || '') && n("SELECT COUNT(*) n FROM transactions WHERE payee IN ('X','Y')") === 0, threw);
+  ok('…and no import is left in the list', n('SELECT COUNT(*) n FROM import_batches') === 0);
   } catch (e) { res.push('FAIL threw: ' + (e.stack || e)); } return res; });
 console.log(R.join('\n')); if (errs.length) console.log('PAGEERRORS', errs.slice(0, 3)); const f = R.filter(x => x.startsWith('FAIL')).length; console.log(`${R.length - f}/${R.length} passed`); await b.close(); })();

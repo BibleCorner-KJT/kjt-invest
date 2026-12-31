@@ -28,7 +28,7 @@ let bad = 0, n = 0;
 for (const id in before) before[id].forEach((r, i) => { const s = after[id][i]; n++;
   const eq = (x, y) => (x == null && y == null) || (x != null && y != null && Math.abs(x - y) < 0.0101);
   if (!eq(r[0], s[0]) || !eq(r[1], s[1]) || r[2] !== s[2] || r[3] !== s[3]) { bad++; if (bad < 12) console.log('DIFF acct', id, dates[i], JSON.stringify(r), JSON.stringify(s)); } });
-console.log(`compared ${n} balances: ${bad} differ`);
+console.log(`${bad ? 'FAIL' : 'PASS'} compared ${n} balances: ${bad} differ`);
 const J = await neu.evaluate(ds => { BALC = {}; const B = booksCheck(); let n = 0, off = [];
   for (const a of q('SELECT * FROM accounts')) for (const d of ds) { const x = (acctBalance(a.id, d) || {}).balance ?? null, y = jBalance(a.id, d); n++; if (!((x == null && y == null) || (x != null && y != null && Math.abs(x - y) < 0.005))) off.push([a.id, d, x, y]); }
   const dd = q("SELECT p.amt, p.cur, j.ref FROM postings p JOIN journal j ON j.id=p.jid WHERE p.acct='D' LIMIT 4").map(x => [x, q('SELECT kind, amount, to_amount, account_id, to_account_id, (SELECT currency FROM accounts WHERE id=account_id) c1, (SELECT currency FROM accounts WHERE id=to_account_id) c2 FROM transactions WHERE uid=?', [x.ref])[0]]);

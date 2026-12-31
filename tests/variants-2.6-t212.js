@@ -28,6 +28,6 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   ok('New transaction starts in the last account used', sel && sel.value === '3', sel && sel.value); closeSheet();
   setSetting('tx_acct_def', '2'); txForm(); sel = document.querySelector('#sheet select[name=account_id]');
   ok('…or in the account chosen in Settings', sel && sel.value === '2', sel && sel.value);
-  ok('The field is called Payee', /Payee/.test(document.querySelector('#sheet').textContent) && !/Paid to \/ received from/.test(document.querySelector('#sheet').textContent)); closeSheet();
+  ok('The field is called Paid to (2.7: was Payee)', /Paid to/.test(document.querySelector('#sheet').textContent) && !/Paid to \/ received from/.test(document.querySelector('#sheet').textContent)); closeSheet();
   } catch (e) { res.push('FAIL threw: ' + (e.stack || e)); } return res; });
 console.log(R.join('\n')); if (errs.length) console.log('PAGEERRORS', errs.slice(0, 3)); const f = R.filter(x => x.startsWith('FAIL')).length; console.log(`${R.length - f}/${R.length} passed`); await b.close(); })();

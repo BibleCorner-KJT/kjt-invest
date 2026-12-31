@@ -2239,7 +2239,7 @@ function accountForm(id, copyOf) {
       const bl = box.querySelector('#bal-wrap span'); if (bl) bl.textContent = cr ? 'Opening balance: what you owed' : ts.value === 'cash' ? 'Opening balance: cash you had' : lc ? 'Opening balance (minus if you owed)' : 'Opening balance';
       const ir = box.querySelector('[name=interest_rate]').closest('label').querySelector('span'); ir.textContent = cr ? 'Interest % a year (optional)' : 'Interest % a year (optional)'; };
     ts.onchange = sync; sync();
-    box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
+    box.onclick = async e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'opening') { closeSheet(); return setTimeout(() => openingSheet(id), 250); }
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return accountForm(null, cp); }
@@ -2251,6 +2251,9 @@ function accountForm(id, copyOf) {
       if (Number.isNaN(rate) || Number.isNaN(bal)) return bad('Check the amounts.');
       const sh = readShare(d); if (!sh) return bad('Your share is a percentage from 1 to 100.');
       const lim = ['credit', 'loc', 'chequing'].includes(d.type) ? num(d.credit_limit) : null; if (Number.isNaN(lim)) return bad('Check the limit.');
+      if (id && (a.currency || home()) !== d.currency) { const n = q('SELECT COUNT(*) n FROM transactions WHERE account_id=? OR to_account_id=?', [id, id])[0].n + q('SELECT COUNT(*) n FROM account_balances WHERE account_id=?', [id])[0].n;   /* 3.32 */
+        if (a.sealed) return bad('This account is sealed: its currency cannot be changed.');
+        if (n && !await ask(`This account has ${n} entries and balances in ${a.currency || home()}. The numbers stay as they are and become ${d.currency}: 100 ${a.currency || home()} becomes 100 ${d.currency}. Do this only if the currency was wrong from the start. To hold another currency, add another account.`, 'The currency was wrong: change it')) return; }
       const vals = [d.name.trim(), d.type, d.institution.trim(), d.currency, rate, sh[1], d.notes.trim(), sh[0], sh[2], lim];
       const exp = d.type === 'credit' && /^\d{4}-\d{2}$/.test(d.expires || '') ? d.expires : null;
       if (id) { run('UPDATE accounts SET name=?,type=?,institution=?,currency=?,interest_rate=?,owners=?,notes=?,share_pct=?,co_owners=?,credit_limit=? WHERE id=?', vals.concat([id]));
@@ -2267,7 +2270,7 @@ function accountForm(id, copyOf) {
   });
 }
 function balanceForm(accountId, balId) {
-  const a = q('SELECT * FROM accounts WHERE id=?', [accountId])[0]; if (!a) return;
+  const a = q('SELECT * FROM accounts WHERE id=?', [accountId])[0]; if (!a) return; if (a.sealed) return bad('This account is sealed. Unseal it first.');   /* 3.32 */
   const r = balId ? q('SELECT * FROM account_balances WHERE id=?', [balId])[0] : { date: today() };
   openSheet(`<h2>${esc(a.name)}: ${a.type === 'cash' ? (balId ? 'edit the count' : 'count your cash') : (balId ? 'edit' : 'new') + ' balance'}</h2>
     <div class="f2">${field('date', 'Date', r.date, 'type="date"')}${field('balance', (a.type === 'credit' ? 'What you owe (' : a.type === 'cash' ? 'Cash you have (' : 'Balance (') + (a.currency || home()) + ', whole account)', a.type === 'credit' && r.balance != null ? Math.abs(r.balance) : r.balance)}</div>
@@ -4469,8 +4472,8 @@ function txLock(t) {
 }
 const isCleared = (t, acc) => t.clr === 'c' || t.clr === 'r' || !!t.bank_ok || !!legConf(t, acc);
 function lockedMsg(e) { return /locked entry/.test(String(e && e.message || e)); }
-window.addEventListener('error', e => { if (lockedMsg(e.error || e.message)) { e.preventDefault(); bad('That entry is locked (reconciled, archived, or in a sealed account), so nothing was changed. Unlock it first.'); } });
-window.addEventListener('unhandledrejection', e => { if (lockedMsg(e.reason)) { e.preventDefault(); bad('That entry is locked (reconciled, archived, or in a sealed account), so nothing was changed. Unlock it first.'); } });
+window.addEventListener('error', e => { if (lockedMsg(e.error || e.message)) { e.preventDefault(); try { db.exec('ROLLBACK'); } catch (x) {} BALC = {}; bad('That entry is locked (reconciled, archived, or in a sealed account). It was not changed. Unlock it first.'); } });
+window.addEventListener('unhandledrejection', e => { if (lockedMsg(e.reason)) { e.preventDefault(); try { db.exec('ROLLBACK'); } catch (x) {} BALC = {}; bad('That entry is locked (reconciled, archived, or in a sealed account). It was not changed. Unlock it first.'); } });
 function withUnlock(fn) { run('INSERT INTO lock_off VALUES (1)'); try { return fn(); } finally { run('DELETE FROM lock_off'); } }
 /* Reconcile with a statement (My Expenses' "Balance"): the cleared entries up to its date become reconciled and locked */
 function reconLockSheet(id) {
@@ -4619,7 +4622,7 @@ function advance(r) {
 function processRecurring() {   /* automatic ones are added by themselves; the others wait as reminders */
   let added = 0; const skip = new Set();   /* 3.31: one that cannot be added (a sealed account…) never holds up the others */
   for (let guard = 0; guard < 400; guard++) {
-    const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date<=? AND (end_date IS NULL OR end_date='' OR next_date<=end_date) ORDER BY next_date", [today()]).find(x => !skip.has(x.id));
+    const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date>='1900' AND next_date<=? AND (end_date IS NULL OR end_date='' OR next_date<=end_date) ORDER BY next_date", [today()]).find(x => !skip.has(x.id));
     if (!r) break;
     try { if(postRecurring(r,r.next_date)==null) { toast(`Repeating payment “${r.payee || 'no name'}” was not added: its account is sealed.`); skip.add(r.id); continue; } added++; }
     catch(e) { toast(`Repeating payment “${r.payee || 'no name'}” was not added: ${e.message}`); skip.add(r.id); continue; }
@@ -5061,7 +5064,7 @@ function txForm(id, copyOf, preset) {
         if (pd && d.date < pd) return bad(`This is dated ${fmtDate(d.date)}, before you bought ${linkLabel(d.link).split(' › ')[0]} (${fmtDate(pd)}): it cannot belong to it. Change the date or the link.`); }
       const vals = [+d.account_id, d.date, kind, amt, kind === 'transfer' ? null : (+d.category_id || null), kind === 'transfer' ? (t.payee || null) : (d.payee || '').trim(), (d.note || '').trim(), kind === 'transfer' ? +d.to_account_id : null, d.link || null];
       /* remember this payee for next time: its category, or (an ATM withdrawal made into a transfer) the account it goes to */
-      if (vals[5]) { if (kind === 'transfer') { if (t.kind !== 'transfer' && t.payee) learnRule(t.payee, null, vals[7]); } else if (vals[4] && vals[4] !== t.category_id) learnRule(vals[5], vals[4], null); }
+      const remember = () => { if (vals[5]) { if (kind === 'transfer') { if (t.kind !== 'transfer' && t.payee) learnRule(t.payee, null, vals[7]); } else if (vals[4] && vals[4] !== t.category_id) learnRule(vals[5], vals[4], null); } };
       /* 1.27: between two currencies, what arrived (when given) */
       const cuOf = x => ((accts.find(a => a.id === x) || {}).currency || home()), ta0 = num(d.to_amount);
       if (kind === 'transfer' && d.to_account_id === 'new') return bad('Create the new account first (or choose an account).');
@@ -5085,6 +5088,7 @@ function txForm(id, copyOf, preset) {
         for (const x of P) { if (x.l.startsWith('cat:')) continue; const pd = (x.l.startsWith('property:') ? q('SELECT purchase_date d FROM properties WHERE id=?', [+x.l.split(':')[1]])[0] : null) || {}; if (pd.d && d.date < pd.d) return bad(`${linkLabel(x.l).split(' › ')[0]} was bought on ${fmtDate(pd.d)}, after this payment.`); }
         if (d.freq) return bad('A repeating payment cannot be split yet: save it without repeating, or link it to one place.');
         spl = JSON.stringify(P.map(x => ({ l: x.l, a: roundCurrency(x.a,scur) }))); }
+      if (!changeAll(() => { remember();   /* 3.32: all of it, or nothing (an archived day, a sealed account) */
       if (id) { run('UPDATE transactions SET account_id=?,date=?,kind=?,amount=?,category_id=?,payee=?,note=?,to_account_id=?,link=? WHERE id=?', vals.concat([id])); run('UPDATE transactions SET to_amount=?, to_est=?, nobal=?, link_split=?, fee=?, fee_side=? WHERE id=?', [toAmount, toEst, nb0, spl, feeV, feeSide, id]);
         const sc = box.querySelector('[name=clr]'); if (sc) { const v = sc.value, was = t.clr;   /* 3.23: the status */
           if (v === 'v') run("UPDATE transactions SET clr='v', nobal=1 WHERE id=?", [id]);
@@ -5102,14 +5106,15 @@ function txForm(id, copyOf, preset) {
       }
       { const tid = id || q('SELECT MAX(id) i FROM transactions')[0].i, fm = /:(payout|rent)$/.test(d.link || '') && /^\d{4}-\d{2}$/.test(d.for_month || '') ? d.for_month : null;   /* 3.11: kept only when it differs from what the app would work out */
         run('UPDATE transactions SET method=?, tags=? WHERE id=?', [d.method || null, tagNorm(d.tags) || null, tid]);   /* 3.24 */
-        { const u = (q('SELECT uid FROM transactions WHERE id=?', [tid])[0] || {}).uid; for (const x of PENDATT.splice(0)) run('INSERT INTO attachments(tx_uid, name, mime, b64, created) VALUES(?,?,?,?,?)', [u, x.name, x.mime, x.b64, Date.now()]); }
+        { const u = (q('SELECT uid FROM transactions WHERE id=?', [tid])[0] || {}).uid; for (const x of PENDATT) run('INSERT INTO attachments(tx_uid, name, mime, b64, created) VALUES(?,?,?,?,?)', [u, x.name, x.mime, x.b64, Date.now()]); }
         const cur = q('SELECT * FROM transactions WHERE id=?', [tid])[0]; if (cur) { const auto = payMonth(Object.assign({}, cur, { for_month: null })); run('UPDATE transactions SET for_month=? WHERE id=?', [fm && fm !== auto ? fm : null, tid]); } }
+      })) return; PENDATT = [];
       oweLinkFix(); save(); closeSheet(); render();
       /* sorting one transaction can sort the others from the same payee */
       const cat = vals[4], py = vals[5];
       if (cat && py) { const others = q("SELECT id, payee FROM transactions WHERE category_id IS NULL AND kind<>'transfer' AND payee<>'' AND id<>?", [id || -1]).filter(o => firstWord(o.payee) === firstWord(py) && firstWord(py));
         if (others.length) ask(`Put the ${others.length} other transaction${others.length > 1 ? 's' : ''} from ${py} in ${cats().label(cat)} too?`, 'Yes, sort them').then(y => {
-          if (!y) return; for (const o of others) run('UPDATE transactions SET category_id=? WHERE id=?', [cat, o.id]); save(); toast(others.length + ' more sorted'); render(); }); } };
+          if (!y || !changeAll(() => { for (const o of others) run('UPDATE transactions SET category_id=? WHERE id=?', [cat, o.id]); })) return; save(); toast(others.length + ' more sorted'); render(); }); } };
   });
 }
 /* ---- recurring list ---- */
@@ -5183,9 +5188,11 @@ function recForm(id) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'stop' || f === 'resume') { run('UPDATE recurring SET active=? WHERE id=?', [f === 'resume' ? 1 : 0, id]); save(); closeSheet(); render(); return; }
-      if (f === 'delete') { ask('Delete this repeat? The transactions already added stay.').then(y => { if (!y) return; run('UPDATE transactions SET recurring_id=NULL WHERE recurring_id=?', [id]); run('DELETE FROM recurring WHERE id=?', [id]); save(); closeSheet(); render(); }); return; }
+      if (f === 'delete') { ask('Delete this repeat? The transactions already added stay.').then(y => { if (!y || !removeThing(() => { run('UPDATE transactions SET recurring_id=NULL WHERE recurring_id=?', [id]); run('DELETE FROM recurring WHERE id=?', [id]); })) return; save(); closeSheet(); render(); }); return; }
       const d = formData(box), amt = num(d.amount);
       if (!(amt > 0)) return bad('Enter the amount.');
+      if (!d.next_date || toIso(d.next_date, false) !== d.next_date) return bad('Enter the next date.');   /* 3.32 */
+      if (d.end_date && d.end_date < d.next_date) return bad('The last day is before the next date. To stop it, use the Stop button.');
       const lastDay = box.querySelector('[name=lastday]') && box.querySelector('[name=lastday]').checked;
       run('UPDATE recurring SET amount=?,freq=?,next_date=?,end_date=?,auto=?,day=? WHERE id=?', [amt, d.freq, d.next_date, d.end_date || null, +d.auto, lastDay ? 31 : +String(d.next_date).slice(8, 10) || null, id]);
       save(); closeSheet(); render(); };
@@ -5267,10 +5274,11 @@ function catForm(id, parentId, kind) {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return;
       if (f === 'cancel') return closeSheet();
       if (f === 'delete') { ask('Delete this category?').then(y => { if (!y) return;
-        for (const tb of ['transactions', 'recurring']) run(`UPDATE ${tb} SET category_id=? WHERE category_id=?`, [c.parent_id || null, id]);
+        if (!removeThing(() => {
+        for (const tb of ['transactions', 'recurring', 'payee_rules']) run(`UPDATE ${tb} SET category_id=? WHERE category_id=?`, [c.parent_id || null, id]);
         relink('cat:' + id, c.parent_id ? 'cat:' + c.parent_id : null);
         run('UPDATE categories SET parent_id=NULL WHERE parent_id=?', [id]);   /* 1.57: its subcategories stay, as main categories, with their transactions */
-        run('DELETE FROM categories WHERE id=?', [id]); clearCats(); save(); closeSheet(); render(); }); return; }
+        run('DELETE FROM categories WHERE id=?', [id]); })) return; clearCats(); save(); closeSheet(); render(); }); return; }
       const fd = formData(box), name = (fd.name || '').trim(); if (!name) return bad('Enter a name.');
       const icon = (fd.icon2 || '').trim() || (box.querySelector('[name=icon]:checked') || {}).value || null, color = (box.querySelector('[name=color]:checked') || {}).value || null;
       if (id) run('UPDATE categories SET name=?, icon=?, color=? WHERE id=?', [name, icon, color, id]);
@@ -7135,7 +7143,8 @@ function breakdownHtml(a, b) {
 }
 document.addEventListener('change', e => { const el = e.target.closest && e.target.closest('select[data-bd]'); if (!el) return; state[el.dataset.bd] = el.value; const st = view().scrollTop; render(); view().scrollTop = st; });
 /* ---------------- 1.21 ---------------- */
-function mergeCat(id, into) {   /* everything in one category (and its subcategories) moves into another */
+function mergeCat(id, into) { return withUnlock(() => mergeCat0(id, into)); }   /* 3.32: a category is no amount: also on locked entries */
+function mergeCat0(id, into) {   /* everything in one category (and its subcategories) moves into another */
   const C = cats(), target = C.byId[into], subs = C.rows.filter(x => x.parent_id === id); if (!target || id === into) return;
   db.exec('BEGIN');
   try {
@@ -9258,7 +9267,8 @@ function catFilter() {
     else { subs.forEach(x => x.hidden = false); if (box) box.hidden = r.hidden || !open.has(id); } });
 }
 /* move a category under another main one (its own subcategories come along; same names are joined), or make it a main one */
-function moveCatUnder(id, into) {
+function moveCatUnder(id, into) { return withUnlock(() => moveCatUnder0(id, into)); }
+function moveCatUnder0(id, into) {
   const C = cats(), c = C.byId[id], T = into ? C.byId[into] : null; if (!c || id === into) return;
   db.exec('BEGIN');
   try {
@@ -9590,7 +9600,7 @@ function rentAuto() {
   /* 2.0: amounts are in the property's currency: put into the account's currency (no rate yet: it waits and is added later) */
   const inAcct = (v, p, a) => { const c = conv(v, p.currency || home(), a.currency || home()); return c == null ? null : roundCurrency(c, a.currency || home()); };
   for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL')) {
-    const per = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date', [p.id]), k = shareOf(p), caretaker = k < 1 && p.rent_mode !== 'mine', link = 'property:' + p.id + ':rent';
+    const per = q('SELECT * FROM rent_periods WHERE property_id=? ORDER BY start_date, id', [p.id]), k = shareOf(p), caretaker = k < 1 && p.rent_mode !== 'mine', link = 'property:' + p.id + ':rent';
     /* rent (the whole rent when you manage it for all the owners; your share otherwise) */
     const ra = !p.main_home ? acctOf(p.rent_account) : null;
     /* 3.10: the other owner takes care of it: each month, on the day they pay you, YOUR SHARE of what is left (rent less costs) is
@@ -9615,7 +9625,7 @@ function rentAuto() {
       let ym = p.rent_last && p.rent_last >= p.rent_from.slice(0, 7) ? nextYm(p.rent_last) : p.rent_from.slice(0, 7), last = p.rent_last;
       for (let g = 0; g < 240 && ym <= T.slice(0, 7); g++, ym = nextYm(ym)) {
         const d = dueIn(ym, p.rent_day); if (d > T) break; if (d < p.rent_from) { last = ym; continue; }
-        const rp = per.find(r => r.start_date <= d && (!r.end_date || r.end_date >= d)); if (!rp || !(rp.monthly_rent > 0)) { last = ym; continue; }
+        const rp = per.filter(r => r.start_date <= d && (!r.end_date || r.end_date >= d)).pop();   /* 3.32: two at once (the first was never ended): the one that started last, as in the property's figures */ if (!rp || !(rp.monthly_rent > 0)) { last = ym; continue; }
         const amt = inAcct(rp.monthly_rent * (k < 1 && !caretaker ? k : 1), p, ra), iid = 'rent:' + p.id + ':' + ym; if (amt == null) break; last = ym;
         if (!have(iid) && !q("SELECT * FROM transactions WHERE link=? AND kind='in' AND (nobal IS NULL OR nobal=0)", [link]).some(x => payMonth(x) === ym)) {   /* 3.15: paid for that month, even late */
           run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,'in',?,?,?,?,?,?,1,?)",
