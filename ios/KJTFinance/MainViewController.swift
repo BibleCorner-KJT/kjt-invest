@@ -319,6 +319,7 @@ enum SelfTest {
     static func start(_ v: WKWebView) {
         let e = ProcessInfo.processInfo.environment
         guard let f = e["KJT_TEST"], let out = e["KJT_TEST_OUT"], let js = try? String(contentsOfFile: f, encoding: .utf8) else { return }
+        if let s = e["KJT_TEST_SYNC"] { try? Store.syncSet(URL(fileURLWithPath: s, isDirectory: true)) }
         v.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r in
             var t = ""
             switch r { case .success(let x): t = "\(x)"; case .failure(let e): t = "FAIL the test itself: \((e as NSError).userInfo)" }

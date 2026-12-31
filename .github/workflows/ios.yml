@@ -4,7 +4,7 @@
 # No key and no Apple account is used here; nothing is published.
 name: Build and try the iPhone app
 on: { push: { branches: ['ios-try*'] } }
-permissions: { contents: read }
+permissions: { contents: write }   # only to write the branch ios-result
 jobs:
   ios:
     runs-on: macos-latest
@@ -22,14 +22,14 @@ jobs:
           grep -hE "swift:[0-9]+.*warning:" sim.txt dev.txt | sort -u | head -20 || true
           mkdir -p out/Payload; cp -R "dd/Build/Products/Release-iphoneos/KJT Finance.app" out/Payload/; (cd out && zip -qry kjt-finance-ios-unsigned.ipa Payload && rm -rf Payload)
           B="dd/Build/Products/Release-iphoneos/KJT Finance.app/KJT Finance"; ! strings "$B" | grep -q KJT_TEST; echo "PASS the real app holds no test code"; lipo -info "$B"; shasum -a 256 out/*.ipa src/www/app.js
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: app, path: out/*.ipa, retention-days: 7 }
       - name: Try it on a simulated iPhone and iPad
         run: |
-          xcrun simctl list devices available | grep -E "iOS|iPhone|iPad" | head -40
-          ok=1; for k in "iPhone 1[0-9] Pro \(|iPhone 1[0-9] \(|iPhone SE" "iPad"; do U=$(xcrun simctl list devices available | grep -E "$k" | head -1 | grep -oE "[0-9A-F-]{36}"); n=$(echo "$k" | cut -c1-6 | tr -d ' ')
+          ok=1; for k in "iPhone 1[0-9] Pro \\(|iPhone 1[0-9] \\(|iPhone SE" "iPad"; do U=$(xcrun simctl list devices available | grep -E "$k" | head -1 | grep -oE "[0-9A-F-]{36}"); n=$(echo "$k" | cut -c1-6 | tr -d ' ')
             xcrun simctl list devices | grep "$U"; xcrun simctl boot $U; xcrun simctl bootstatus $U -b >/dev/null; sleep 20
             python3 tests/ios/phone.py $U "dd/Build/Products/Debug-iphonesimulator/KJT Finance.app" tests/android-phone/data.sqlite shots/$n 2>&1 | tee log-$n.txt; grep -q "RESULT all passed" log-$n.txt || ok=0; xcrun simctl shutdown $U; done; [ $ok = 1 ]
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: pictures, path: shots/**/*.png, retention-days: 7 }
+      - name: Put the results in a branch of their own
+        if: always()
+        env: { T: '${{ github.token }}' }
+        run: |
+          mkdir r; cp out/*.ipa log-*.txt r/ || true; for f in shots/*/*.png; do d=r/$(dirname $f); mkdir -p $d; sips -Z 1100 -s format jpeg $f --out $d/$(basename ${f%.png}).jpg >/dev/null; done
+          cd r; git init -q; git add -A; git -c user.name=test -c user.email=test@localhost commit -qm "Results of $GITHUB_REF_NAME $GITHUB_RUN_NUMBER"; git push -qf "https://x-access-token:$T@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/ios-result

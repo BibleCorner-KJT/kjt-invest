@@ -10,12 +10,13 @@ def sim(*a, env=None, ok=True):
 def ck(n, c, i=''): print('PASS' if c else 'FAIL', n, i, flush=True); None if c else bad.append(n)
 def shot(n): sim('io', U, 'screenshot', f'{OUT}/{n}.png')
 def stop(): sim('terminate', U, ID, ok=False); time.sleep(1)
-def go(js=None, wait=0, during=None):
+def go(js=None, wait=0, during=None, sync=None):
     """opens the app; js runs inside it; returns what it answers"""
     stop(); ans = f'{OUT}/answer.txt'; env = {}
     if os.path.exists(ans): os.remove(ans)
     if js:
         open(f'{OUT}/run.js', 'w').write(js); env = {'SIMCTL_CHILD_KJT_TEST': f'{OUT}/run.js', 'SIMCTL_CHILD_KJT_TEST_OUT': ans}
+        if sync: env['SIMCTL_CHILD_KJT_TEST_SYNC'] = sync
     sim('launch', U, ID, env=env); end = time.time() + 150
     if during: during()
     if not js: time.sleep(wait or 12); return ''
@@ -41,10 +42,15 @@ for i, (n, js) in enumerate([('overview', "state.tab='overview';render();"), ('a
 go(READY + "PREFS.theme='light'; await savePrefs(); const a=q('SELECT id FROM accounts WHERE sealed IS NULL OR sealed=0 ORDER BY id LIMIT 1')[0].id; run(\"INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(?,?,'out',12.34,'Left at once',1)\",[a,today()]); BALC={}; save(); return 'ok'")
 sim('launch', U, 'com.apple.Preferences'); time.sleep(6); stop(); c = sqlite3.connect(DB); ck('an entry made just before leaving the app is saved', c.execute("SELECT COUNT(*) FROM transactions WHERE payee='Left at once'").fetchone()[0] == 1); c.close()
 # phone windows
-for n, js in [('import', "native('importDb',{});"), ('receipt', "native('importDb',{filter:'image',title:'Choose a photo or PDF of the receipt'});"), ('export', "native('exportDb',{b64:bytesToB64(db.export()),name:'kjt-finance-backup.sqlite'});"), ('sync-folder', "native('syncPick',{});"), ('print', "document.getElementById('print').innerHTML='<h1>Test report</h1><table><tr><td>One</td><td>1.00</td></tr></table>'; native('print',{title:'Test'});")]:
-    r = go(READY + "let back=null; const N=native; window.__p=" + js.replace("native(", "N(", 1).rstrip(';') + "; window.__p.then(x=>back=x); await W(5000); const two = await native('exportDb',{b64:'QQ==',name:'x'}); return JSON.stringify({back, two})"); time.sleep(2); shot(f'03-{n}')
+for n, js in [('import', "native('importDb',{});"), ('receipt', "native('importDb',{filter:'image',title:'Choose a photo or PDF of the receipt'});"), ('export', "native('exportDb',{b64:bytesToB64(db.export()),name:'kjt-finance-backup.sqlite'});"), ('sync-folder', "native('syncPick',{});"), ('print', "0; document.getElementById('print').innerHTML='<h1>Test report</h1><table><tr><td>One</td><td>1.00</td></tr></table>'; native('print',{title:'Test'});")]:
+    r = go(READY + "let back=null; const N=native; const G=(c,a)=>N(c,a).then(x=>{back=x;}); " + js.replace("native(", "G(", 1) + " await W(5000); const two = await native('exportDb',{b64:'QQ==',name:'x'}); return JSON.stringify({back, two})"); time.sleep(2); shot(f'03-{n}')
     ck(f'the window opens: {n}', '"back":null' in r and ('still open' in r or n == 'print'), r[:200])
 r = go(READY + "return JSON.stringify(await native('captureReceipt',{}))"); ck('no camera: said so', 'Could not open the camera' in r, r)
+# a sync folder, with another device's file in it
+S = D + '/../../../Documents/Sync'; os.makedirs(S, exist_ok=True); S = os.path.realpath(S)
+r = go(READY + "SYNC.on=true; await syncInit(); await syncNow(); await W(4000); const L=(await native('syncList',{})).files.map(f=>f.name); const w=await native('syncWrite',{name:'other device.txt',b64:'QUJD'}), g=await native('syncRead',{name:'other device.txt'}), x=await native('syncDelete',{name:'other device.txt'}), gone=await native('syncRead',{name:'other device.txt'}), arch=(await native('fileList',{area:'archive'})).files.map(f=>f.name), esc=await native('syncRead',{name:'../x'}); return JSON.stringify({set:(await native('syncInfo',{})),L,w,g:g.b64,x,gone,arch,esc:esc.error})", sync=S)
+print(r); ck('sync folder: the app writes its copy there; write, read and delete work, and what is deleted is archived', '"set":true' in r and '"g":"QUJD"' in r and '"missing":true' in r and 'other device.txt"]' in r and '"esc":"bad file name"' in r and any(open(os.path.join(S, f), 'rb').read(6) == b'SQLite' for f in os.listdir(S)), os.listdir(S))
+r = go(READY + "const i=await native('syncInfo',{}); await native('syncForget',{}); return JSON.stringify([i,await native('syncInfo',{})])"); ck('the folder is remembered, and forgotten when asked', '"set":true' in r and '"set":false' in r, r)
 # a file that cannot be read is never replaced
 stop(); os.rename(DB, DB + '.keep'); os.mkdir(DB); go(wait=10); shot('04-unreadable'); ck('a data file that cannot be read is not replaced', os.path.isdir(DB)); stop(); os.rmdir(DB); os.rename(DB + '.keep', DB)
 # passcode
