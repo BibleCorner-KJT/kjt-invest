@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The iPhone and iPad app, on a branch "ios-try…": built on a Mac, tried on a simulated iPhone and iPad, and made into an UNSIGNED file.
+# No key and no Apple account is used here; nothing is published.
+name: Build and try the iPhone app
+on: { push: { branches: ['ios-try*'] } }
+permissions: { contents: read }
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Build
+        run: |
+          set -eo pipefail; xcodebuild -version; python3 ios/make_project.py; git diff --exit-code ios/KJTFinance.xcodeproj
+          plutil -lint ios/KJTFinance.xcodeproj/project.pbxproj ios/KJTFinance/Info.plist ios/KJTFinance/PrivacyInfo.xcprivacy
+          X="xcodebuild -project ios/KJTFinance.xcodeproj -scheme KJT\ Finance -derivedDataPath dd"
+          eval "$X -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build" > sim.txt 2>&1 || { grep -E "error|warning:" sim.txt | sort -u | head -40; tail -20 sim.txt; exit 1; }
+          eval "$X -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build" > dev.txt 2>&1 || { grep -E "error" dev.txt | sort -u | head -40; exit 1; }
+          grep -hE "swift:[0-9]+.*warning:" sim.txt dev.txt | sort -u | head -20 || true
+          mkdir -p out/Payload; cp -R "dd/Build/Products/Release-iphoneos/KJT Finance.app" out/Payload/; (cd out && zip -qry kjt-finance-ios-unsigned.ipa Payload && rm -rf Payload)
+          B="dd/Build/Products/Release-iphoneos/KJT Finance.app/KJT Finance"; ! strings "$B" | grep -q KJT_TEST; echo "PASS the real app holds no test code"; lipo -info "$B"; shasum -a 256 out/*.ipa src/www/app.js
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: app, path: out/*.ipa, retention-days: 7 }
+      - name: Try it on a simulated iPhone and iPad
+        run: |
+          xcrun simctl list devices available | grep -E "iOS|iPhone|iPad" | head -40
+          ok=1; for k in "iPhone 1[0-9] Pro \(|iPhone 1[0-9] \(|iPhone SE" "iPad"; do U=$(xcrun simctl list devices available | grep -E "$k" | head -1 | grep -oE "[0-9A-F-]{36}"); n=$(echo "$k" | cut -c1-6 | tr -d ' ')
+            xcrun simctl list devices | grep "$U"; xcrun simctl boot $U; xcrun simctl bootstatus $U -b >/dev/null; sleep 20
+            python3 tests/ios/phone.py $U "dd/Build/Products/Debug-iphonesimulator/KJT Finance.app" tests/android-phone/data.sqlite shots/$n 2>&1 | tee log-$n.txt; grep -q "RESULT all passed" log-$n.txt || ok=0; xcrun simctl shutdown $U; done; [ $ok = 1 ]
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: pictures, path: shots/**/*.png, retention-days: 7 }
