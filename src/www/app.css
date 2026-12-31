@@ -221,7 +221,7 @@ svg.chart .dot2 { fill: var(--c2); stroke: var(--card); stroke-width: 2; }
 #lock[hidden] { display: none; }
 #lock h2 { margin: 0; font-size: 1.2rem; font-weight: 650; text-align: center; }
 #lock .msg { min-height: 1.4em; font-size: .92rem; opacity: .9; text-align: center; }
-.dots { display: flex; gap: 14px; }
+.dots { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; max-width: 300px; }
 .dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; }
 .dots i.on { background: currentColor; }
 .keypad { display: grid; grid-template-columns: repeat(3, 76px); gap: 14px; }

@@ -11,7 +11,7 @@ const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) =>
   const fresh = () => { db = new SQL.Database(); prepareDb(); clearCats(); loadFx(); BALC = {}; };
   const acct = (id, type = 'chequing', cur = 'CAD') => run('INSERT INTO accounts(id,name,type,currency) VALUES(?,?,?,?)', [id, 'A' + id, type, cur]);
   // amounts
-  const M = [['1,234.56', 1234.56], ['1 234,56', 1234.56], ['1.234,56', 1234.56], ['12,50', 12.5], ['(12.50)', -12.5], ['12.50-', -12.5], ['1,234', null], ['1.234', 1.234], ['1.234.567', 1234567], ['12,5', 12.5], ['abc', null], ['1,23,4', null], ['$-5.00', -5], ['-1,234.50 CR', -1234.5], ['12.50 DR', -12.5], ['1 234,56', 1234.56]];
+  const M = [['1,234.56', 1234.56], ['1 234,56', 1234.56], ['1.234,56', 1234.56], ['12,50', 12.5], ['(12.50)', -12.5], ['12.50-', -12.5], ['1,234', null], ['1.234', null], ['1.234.567', 1234567], ['12,5', 12.5], ['abc', null], ['1,23,4', null], ['$-5.00', -5], ['-1,234.50 CR', -1234.5], ['12.50 DR', -12.5], ['1 234,56', 1234.56]];
   const mbad = M.filter(([s0, v]) => moneyNum(s0) !== v).map(([s0, v]) => s0 + '→' + moneyNum(s0) + ' (want ' + v + ')');
   ok('Amounts in every common style, or refused', !mbad.length, mbad.join('; '));
   const D = [['2024-02-29', null, '2024-02-29'], ['2023-02-29', null, null], ['31/04/2026', true, null], ['30/04/2026', true, '2026-04-30'], ['04/31/2026', false, null], ['20261131', null, null]];

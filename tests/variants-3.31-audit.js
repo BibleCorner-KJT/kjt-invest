@@ -26,10 +26,10 @@ const pinUI=`window.typePin=async(s)=>{for(const d of s){for(let i=0;i<100;i++){
 // 2 passcode off / on with a second database
 {const p=await mk({init:pinUI});const r=await p.evaluate(async()=>{const R={};await native('fileWrite',{name:'db-x1.kjtdb',b64:bytesToB64(await fileBytes())});await native('fileWrite',{name:'auto-2026-12-01.sqlite',b64:bytesToB64(await fileBytes())});PREFS.dbs=[{id:'x1',name:'Biz'}];
  localStorage.setItem('fs-on','1');SYNC.on=true;await syncNow(true);
- let a=securityAction('pin-on');await W(200);await typePin('1234');document.querySelector('#lock [data-k=ok]').click();await W(200);await typePin('1234');await a;await W(6000);
+ let a=securityAction('pin-on');await W(200);await typePin('739184');document.querySelector('#lock [data-k=ok]').click();await W(200);await typePin('739184');await a;await W(6000);
  const enc=async n=>isEncrypted(b64ToBytes((await native('fileRead',{name:n})).b64));R.dbEnc=await enc('db-x1.kjtdb');R.copyEnc=await enc('auto-2026-12-01.sqlite');R.syncEnc=isEncrypted(b64ToBytes((await native('syncRead',{name:SYNC_FILE})).b64));
  SYNC.on=false;await switchDb('x1');await switchDb(null);R.mid=DBCUR;
- a=securityAction('pin-off');await W(300);await typePin('1234');await W(1500);const y=document.querySelector('#dlg [data-y]');y.click();await a;await W(500);
+ a=securityAction('pin-off');await W(300);await typePin('739184');await W(1500);const y=document.querySelector('#dlg [data-y]');y.click();await a;await W(500);
  await switchDb('x1');R.afterOff=DBCUR;return R;});
  out('2a passcode on: other databases encrypted',r.dbEnc,r.dbEnc);out('2b passcode on: safety copies encrypted',r.copyEnc,r.copyEnc);out('2c passcode on: file in the sync folder encrypted',r.syncEnc,r.syncEnc);out('2d passcode off: the other database still opens',r.afterOff==='x1',r.afterOff);}
 // 3 merging a file changes passcode

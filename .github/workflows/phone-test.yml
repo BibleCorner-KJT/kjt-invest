@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Before a version is published: push a branch "try-<version>" that also holds the signed app as new.apk (and probe.apk).
+# It updates the published app to the new one on simulated Android phones and checks that nothing is lost. No key is used here.
+name: Try the Android app on simulated phones
+on: { push: { branches: ['try-*'] } }
+permissions: { contents: read }
+jobs:
+  phone:
+    strategy: { fail-fast: false, matrix: { api: [34, 35, 36] } }
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"; BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          curl -sSLo old.apk https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk
+          keytool -genkeypair -keystore t.jks -storepass throwaway -keypass throwaway -alias t -keyalg RSA -validity 30 -dname CN=Somebody-else 2>/dev/null
+          cp new.apk fake.apk; for f in fake probe; do $BT/apksigner sign --ks t.jks --ks-pass pass:throwaway $f.apk 2>/dev/null; done
+          I="system-images;android-${{ matrix.api }};google_apis;x86_64"; yes | sdkmanager --licenses >/dev/null || true; sdkmanager emulator platform-tools "$I" >/dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; echo no | avdmanager create avd -n t -k "$I" -d pixel_5 >/dev/null
+          boot() { nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 >emu.txt 2>&1 & 
+            timeout 200 adb wait-for-device; timeout 400 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'; sleep 60; }
+          for try in 1 2 3; do boot; python3 tests/android-phone/emulator.py old.apk new.apk fake.apk tests/android-phone/data.sqlite out probe.apk > log.txt 2>&1 || true; cat log.txt
+            grep -q "no devices/emulators found\|device offline" log.txt || break; echo "the simulated phone stopped: again"; tail -5 emu.txt; pkill -f qemu-system || true; sleep 10; adb kill-server; done
+          grep -q "RESULT all passed" log.txt

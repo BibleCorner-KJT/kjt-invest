@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* KJT Finance 3.31 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
+/* KJT Finance 3.32 (Knowing Jesus Today) - one screen code for the Android and Linux apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.31';
+const APP_VERSION = '3.32';
 const SCHEMA = 11;
 const OZT_G = 31.1034768;
 const METALS = [
@@ -524,6 +524,7 @@ async function flushBeforeClose() {   /* Linux: the window waits for this before
 window.flushBeforeClose = flushBeforeClose;
 window.addEventListener('pagehide', () => { if (saveTimer || SAVEDIRTY) saveNow(); });
 async function saveOnce(noStep) {
+  try { db.exec('COMMIT'); } catch (e) {}   /* 3.32: normally nothing is open here; a group of changes left open would be lost with everything entered after it */
   const plain = db.export(), target = DBCUR ? dbFile(DBCUR) : null, slow = setTimeout(() => saveState('busy', 'Saving…'), 700);
   let pushed = null;
   if (USERCH && !noStep && BASE) { pushed = { b: BASE, a: plain }; UNDO.push(pushed); for (const r0 of REDO.splice(0)) dropUndoFile(r0); let tot = 0;   /* steps share copies: after of one = before of the next */
@@ -1362,7 +1363,7 @@ function renderOverview() {
       <div class="btns"><button class="btn light" data-act="app-import">Bring my data from MMEX, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget or Grisbi</button><button class="btn light" data-act="merge-file">From my other device (file)</button></div>${moodVerse('start')}</div>`;
   }
   const M = mcur(), mGain = t.metalsPaidM - t.metalsCostM;
-  h += remindersCard() + lazyCard('budslot', budgetBars, () => BALC.__ready_bud);
+  h += backupCard() + remindersCard() + lazyCard('budslot', budgetBars, () => BALC.__ready_bud);
   if (q('SELECT COUNT(*) n FROM transactions')[0].n) h += lazyCard('monslot', monthCard, () => BALC.__ie);
   const cards = {};
   cards.metals = `<div class="card tap ocard${cardFolded('metals') ? ' folded' : ''}" data-go="metals"><div class="phead"><span class="pbadge">${metalIcon('XAU', 'bar', 28)}</span><h2 style="margin:0">Precious metals${M !== H ? ' (' + M + ')' : ''}</h2>${foldBits('metals', whole(t.metals, H))}</div>
@@ -1513,7 +1514,7 @@ function assetForm(id, copyOf) {
       if (f === 'cancel') return closeSheet();
       if (f === 'dup') { const cp = Object.assign({}, a); delete cp.id; cp.name = a.name + ' (copy)'; return assetForm(null, cp); }
       if (f === 'delete') { ask('Delete this asset and its value history?').then(y => { if (!y) return;
-        run('DELETE FROM asset_values WHERE asset_id=?', [id]); run('DELETE FROM other_assets WHERE id=?', [id]); relink('asset:' + id, null); state.assetId = null; save(); closeSheet(); render(); }); return; }
+        if (!removeThing(() => { run('DELETE FROM asset_values WHERE asset_id=?', [id]); run('DELETE FROM other_assets WHERE id=?', [id]); relink('asset:' + id, null); })) return; state.assetId = null; save(); closeSheet(); render(); }); return; }
       const d = formData(box), pp = num(d.purchase_price), v = id ? null : num(d.value), gp = readGrowth(d.growth_pct);
       if (!d.name.trim()) return bad('Give it a name.');
       if (gp === false) return bad('The yearly % is a number between −90 and 100.');
@@ -2012,7 +2013,7 @@ function itemForm(propertyId, itemId, copyOf) {
       if (a === 'cancel') return closeSheet();
       if (a === 'dup') { const cp = Object.assign({}, it); delete cp.id; return itemForm(propertyId, null, cp); }
       if (a === 'newamt') return itemNewAmount(p, it);
-      if (a === 'delete') { ask('Delete this item?').then(y => { if (!y) return; run('DELETE FROM property_items WHERE id=?', [itemId]); save(); closeSheet(); render(); }); return; }
+      if (a === 'delete') { ask('Delete this item?').then(y => { if (!y) return; if (!removeThing(() => { run('DELETE FROM property_items WHERE id=?', [itemId]); dropAuto('pitem:' + itemId + ':'); })) return; save(); closeSheet(); render(); }); return; }
       const d = formData(box), amt = num(d.amount);
       if (!d.freq) return bad('Choose how often it is paid: every month, every year or once.');
       if (!(amt > 0)) return bad('Enter the amount.');
@@ -2556,6 +2557,7 @@ function renderMore() {
     <p class="sub">Everything is kept in one SQLite database file on this device. Export it to back it up or to move it to another phone or computer; import it there.</p>
     <div class="btns"><button class="btn" data-act="export">Export database</button><button class="btn light" data-act="import-ask">Import a database file…</button><button class="btn light" data-act="acct-backup">Back up some accounts…</button><button class="btn light" data-act="copies">Safety copies…</button><button class="btn light" data-act="trash">Deleted entries…</button></div>
     <p class="sub" style="margin-top:4px">Import asks first: merge the file into your data, or replace everything with it. A backup of some accounts brings back only those, and you choose for each one (replace it, or keep both). <b>Safety copies</b>: a copy of everything from each of the last 7 days, kept on this device.</p>
+    <label class="f"><span>Remind me to back up${PREFS.lastExport ? ' (last: ' + fmtDate(PREFS.lastExport) + ')' : ''}</span><select id="set-backup">${[[7, 'Every week'], [14, 'Every 2 weeks'], [30, 'Every month'], [0, 'Never']].map(([v, l]) => `<option value="${v}"${v === backupEvery() ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <h3 class="ieh">From another money program</h3><p class="sub">Choose the file from <b>Money Manager Ex</b> (.mmb), <b>GnuCash</b> (.gnucash, XML or SQLite), <b>KMyMoney</b> (.kmy), <b>HomeBank</b> (.xhb), <b>YNAB</b> (the register CSV, or Budget.yfull of YNAB 4), <b>Actual Budget</b> (the export .zip, or its db.sqlite) or <b>Grisbi</b> (.gsb). The app sees which program it comes from. Accounts, categories, payees and every transaction come in; from Money Manager Ex also scheduled bills and assets. Import the same file again later and only what is new is added.</p>
     <div class="btns"><button class="btn" data-act="app-import">Import from MMEX, GnuCash, KMyMoney, HomeBank, YNAB, Actual Budget or Grisbi</button>${getSetting('mmex_backup') && !DBCUR ? '<button class="btn light" data-act="mmex-undo">Go back to before the last import</button>' : ''}</div>
     <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF, CSV, CAMT.053 or MT940), or use a spreadsheet (Excel or LibreOffice), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
@@ -2676,7 +2678,7 @@ function metalForm(id, copyOf) {
     box.onclick = e => { const a = e.target.dataset.f; if (!a) return;
       if (a === 'cancel') return closeSheet();
       if (a === 'dup') { const cp = Object.assign({}, x); delete cp.id; return metalForm(null, cp); }
-      if (a === 'delete') { ask('Delete this holding?').then(y => { if (!y) return; run('DELETE FROM metal_holdings WHERE id=?', [id]); relink('metal:' + id, null); save(); closeSheet(); render(); }); return; }
+      if (a === 'delete') { ask('Delete this holding?').then(y => { if (!y) return; if (!removeThing(() => { run('DELETE FROM metal_holdings WHERE id=?', [id]); relink('metal:' + id, null); })) return; save(); closeSheet(); render(); }); return; }
       const d = formData(box), qn = num(d.quantity), w = num(d.weight), pu = num(d.purity), cost = num(d.cost);
       if (!(qn > 0) || !(w > 0)) return bad('Enter how many and the weight.');
       if (!(pu > 0 && pu <= 1)) return bad('Purity is a number between 0 and 1, e.g. 0.9999.');
@@ -2714,8 +2716,9 @@ function propertyForm(id) {
     box.onclick = e => { const a = e.target.dataset.f; if (!a) return;
       if (a === 'cancel') return closeSheet();
       if (a === 'delete') { ask('Delete this property and all its years?').then(y => { if (!y) return;
-        for (const tb of ['property_years', 'rent_periods', 'property_items', 'property_values']) run(`DELETE FROM ${tb} WHERE property_id=?`, [id]);
-        run('DELETE FROM properties WHERE id=?', [id]); relink('property:' + id, null);
+        if (!removeThing(() => { dropAuto('rent:' + id + ':', 'coown:' + id + ':', ...q('SELECT id FROM property_items WHERE property_id=?', [id]).map(i => 'pitem:' + i.id + ':'));
+          for (const tb of ['property_years', 'rent_periods', 'property_items', 'property_values']) run(`DELETE FROM ${tb} WHERE property_id=?`, [id]);
+          run('DELETE FROM properties WHERE id=?', [id]); relink('property:' + id, null); })) return;
         state.propertyId = null; save(); closeSheet(); render(); }); return; }
       const d = formData(box), pp = num(d.purchase_price), pc = num(d.purchase_costs), cv = id ? null : num(d.current_value), gp = readGrowth(d.growth_pct);
       if (!d.name.trim()) return bad('Give the property a name.');
@@ -2800,10 +2803,22 @@ function fxForm(cur) {
 }
 
 /* ---------------- export / import ---------------- */
+/* 3.32: a backup outside this device: a quiet card on the Overview when the last one is older than you chose (a week, unless changed) */
+const backupEvery = () => PREFS.backupEvery == null ? 7 : +PREFS.backupEvery;
+function backupCard() {
+  const ev = backupEvery(); if (!ev || DBCUR || !db) return ''; const T = dnum(today());
+  if (PREFS.backupLater && T < dnum(PREFS.backupLater)) return '';
+  const last = PREFS.lastExport || null; if (last && T - dnum(last) < ev) return '';
+  if (q('SELECT COUNT(*) n FROM transactions')[0].n < 10 && !q('SELECT 1 FROM properties LIMIT 1').length) return '';
+  return `<div class="card" id="backup-card"><b>💾 ${last ? `Last backup: ${T - dnum(last)} days ago` : 'No backup outside this device yet'}</b>
+    <p class="sub" style="margin:4px 0 0">If this device is lost or broken, only an exported file brings your data back. Keep it on another device or a USB stick.${CRYPT ? '' : ' Without a passcode, anyone who has the file can read it.'}</p>
+    <div class="btns"><button class="btn small" data-act="backup-now">Back up now</button><button class="btn light small" data-act="backup-later">Later</button></div></div>`;
+}
+document.addEventListener('change', e => { if (e.target.id === 'set-backup') { PREFS.backupEvery = +e.target.value; PREFS.backupLater = null; savePrefs(); toast('Saved'); } });
 async function exportDb() {
   await saveNow();
   const r = await native('exportDb', { b64: bytesToB64(await fileBytes()), name: 'kjt-finance-' + today() + (CRYPT ? '-encrypted.itdb' : '.sqlite') });
-  if (r.ok) toast('Exported' + (r.where ? ' to ' + r.where : ''));
+  if (r.ok) { if (!DBCUR) { PREFS.lastExport = today(); PREFS.backupLater = null; await savePrefs(); const c = document.getElementById('backup-card'); if (c) c.remove(); } toast('Exported' + (r.where ? ' to ' + r.where : '')); }
   else if (r.error) toast('Export failed: ' + r.error);
 }
 /* 1.39: one Import button. It asks first what to do with the file: merge it into your data (recommended), or replace
@@ -2961,7 +2976,10 @@ function acctRestoreRun(c, plan) {
   const rows = t => { try { return qd(c, `SELECT * FROM ${t}`); } catch (e) { return []; } };
   const conv = (r, o, a, b) => {   /* a transfer whose other account is not here (nor in the file): it stays on this side as money in or out */
     const gone = { to_account_id: null, to_date: null, to_amount: null, to_est: null, transit: null, category_id: XC || null, note: ((r.note ? r.note + ' · ' : '') + (a == null ? 'from ' : 'to ') + pname(a == null ? r.account_id : r.to_account_id)).slice(0, 200) };
-    if (a == null) return Object.assign(o, gone, { account_id: b, kind: 'in', amount: r.to_amount > 0 && !r.to_est ? r.to_amount : r.amount, date: r.to_date || r.date, import_id: r.import_id2 || null, import_id2: null });
+    const cur = i => ((F.find(x => x.id === i) || P.find(x => x.id === i) || {}).currency || home()), known = r.to_amount > 0 && !r.to_est;
+    if (a == null && !known && cur(r.account_id) !== cur(r.to_account_id)) return Object.assign(o, gone, { account_id: b, kind: 'in', date: r.to_date || r.date, nobal: 1, import_id: r.import_id2 || null, import_id2: null,   /* 3.32: what arrived was never known: kept, never counted as if it were in this currency */
+      note: `Not counted: ${moneyTxt(r.amount, cur(r.account_id))} ${cur(r.account_id)} sent, what arrived is not known · ${gone.note}`.slice(0, 200) });
+    if (a == null) return Object.assign(o, gone, { account_id: b, kind: 'in', amount: known ? r.to_amount : r.amount, date: r.to_date || r.date, import_id: r.import_id2 || null, import_id2: null });
     return Object.assign(o, gone, { account_id: a, kind: 'out', import_id2: null }); };
   /* 2. what belongs to them */
   restore('account_balances', rows('account_balances').filter(r => restored.has(r.account_id)), scope('account_balances'), r => Object.assign({}, r, { id: undefined, account_id: amap.get(r.account_id) }));
@@ -3312,19 +3330,20 @@ view().addEventListener('click', e => {
     case 'add-pvalue': propertyValueForm(+d.id); break;
     case 'update': updatePrices(false); break;
     case 'history': toast('Loading price history…'); loadHistory(false); break;
-    case 'export': exportDb(); break;
+    case 'export': case 'backup-now': exportDb(); break;
+    case 'backup-later': { PREFS.backupLater = dstr(dnum(today()) + 2); savePrefs(); const c = document.getElementById('backup-card'); if (c) c.remove(); break; }
     case 'import': importDb(); break;
   }
 });
 
 /* ---------------- passcode, encryption and fingerprint ----------------
    With a passcode the database file is encrypted (AES-256-GCM). The data key is random; it is kept
-   in the file wrapped with a key made from the passcode (PBKDF2-SHA-256, 310,000 rounds).
+   in the file wrapped with a key made from the passcode (PBKDF2-SHA-256, 600,000 rounds).
    Fingerprint / face unlock keeps a copy of the data key that only the phone's biometric hardware
    (Android Keystore) or the desktop keyring + fingerprint reader (Linux) can release.
    File: "ITENC1" | version 1 | rounds (4) | salt (16) | wrap iv (12) | wrapped key (48) | data iv (12) | data */
 const ENC_MAGIC = [73, 84, 69, 78, 67, 49];   // "ITENC1"
-const ENC_ROUNDS = 310000;
+const ENC_ROUNDS = 600000, PIN_MAX = 16, PIN_MIN = 6;   /* 3.32: was 310,000 rounds and 4 to 8 digits; files made before still open (each file says its own rounds) */
 let CRYPT = null;      // { dek: CryptoKey, raw: Uint8Array, salt, wrapIv, wrapped, rounds }
 let PREFS = {};        // small settings readable before unlocking: theme, size, passcode length, fingerprint, lock delay
 const rnd = n => crypto.getRandomValues(new Uint8Array(n));
@@ -3403,8 +3422,8 @@ function pad(o) {
       if (k === 'del') val = val.slice(0, -1);
       else if (k === 'cancel') return done(null);
       else if (k === 'bio') return done('BIO');
-      else if (k === 'ok') { if (val.length >= 4) return done(val); msg('Use 4 to 8 digits'); }
-      else if (/^\d$/.test(k) && val.length < (o.length || 8)) val += k;
+      else if (k === 'ok') { if (val.length >= (o.min || 4)) return done(val); msg(`Use ${o.min || 4} to ${PIN_MAX} digits`); }
+      else if (/^\d$/.test(k) && val.length < (o.length || PIN_MAX)) val += k;
       dots();
       if (o.length && val.length === o.length) setTimeout(() => done(val), 120);
     };
@@ -3467,8 +3486,9 @@ document.addEventListener('visibilitychange', async () => {
 /* settings: turn on, change, turn off */
 async function newPasscodeFlow(title) {
   for (;;) {
-    const a = await pad({ title: title || 'Choose a passcode (4 to 8 digits)', cancel: true });
+    const a = await pad({ title: title || `Choose a passcode (${PIN_MIN} to ${PIN_MAX} digits)`, cancel: true, min: PIN_MIN, msg: '10 digits or more is much safer' });
     if (a == null) { hideLock(); return null; }
+    if (/^(\d)\1+$/.test(a) || '01234567890123456789'.includes(a) || '98765432109876543210'.includes(a)) { title = 'Too easy to guess. Choose another passcode'; continue; }
     const b = await pad({ title: 'Enter it again', length: a.length, cancel: true });
     if (b == null) { hideLock(); return null; }
     if (a === b) { hideLock(); return a; }
@@ -3532,7 +3552,7 @@ async function securityCard() {
   const bio = CRYPT ? await bioAvailable() : null;
   const on = !!CRYPT, la = PREFS.lockAfter == null ? 1 : PREFS.lockAfter;
   return `<div class="card"><h2>Security</h2>
-    ${on ? `<p class="sub">Passcode on: the data file on this device and your exports are encrypted.</p>
+    ${on ? `<p class="sub">Passcode on: the data on this device, its copies and your exports are encrypted.</p>${PREFS.pinLength && PREFS.pinLength < 8 ? `<p class="sub warn-t">Your passcode has only ${PREFS.pinLength} digits. If someone copies your file, a short one can be guessed. Change it to 10 digits or more (up to ${PIN_MAX}). If you sync, update the app on all your devices first.</p>` : ''}
       ${bio ? `<div class="switch"><span>Unlock with ${bio}</span><input type="checkbox" id="set-bio"${PREFS.bio ? ' checked' : ''}></div>` : ''}
       <label class="f"><span>Lock again after leaving the app</span><select id="set-lock">${[[0, 'Immediately'], [0.5, 'After 30 seconds'], [1, 'After 1 minute'], [2, 'After 2 minutes'], [5, 'After 5 minutes'], [15, 'After 15 minutes']].map(([v, l]) => `<option value="${v}"${v === la ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="btns"><button class="btn light" data-act="pin-change">Change passcode</button><button class="btn danger" data-act="pin-off">Turn off</button></div>`
@@ -4263,6 +4283,7 @@ function deleteAccountRun(id, how) {
   run('DELETE FROM account_balances WHERE account_id=?', [id]); run('DELETE FROM transactions WHERE account_id=? OR to_account_id=?', [id, id]);
   run('DELETE FROM recurring WHERE account_id=? OR to_account_id=?', [id, id]); run('DELETE FROM payee_rules WHERE to_account_id=?', [id]);
   try { run('UPDATE properties SET rent_account=NULL WHERE rent_account=?', [id]); run('UPDATE property_items SET auto_account=NULL WHERE auto_account=?', [id]); } catch (e) {}
+  run("UPDATE loan_payments SET account_id=NULL, tx_uid=COALESCE(tx_uid,'account deleted') WHERE account_id=?", [id]);   /* 3.32: account numbers are used again: a repayment never lands in the next new account */
   run('DELETE FROM bank_lines WHERE account_id=?', [id]); run('DELETE FROM accounts WHERE id=?', [id]);
 }
 function deleteAccountSheet(id) {
@@ -4561,6 +4582,19 @@ function financeAtomic(name, fn) {
   try { const v=fn(); db.exec('RELEASE '+name); return v; }
   catch(e) { db.exec('ROLLBACK TO '+name); db.exec('RELEASE '+name); BALC={}; clearCats(); throw e; }
 }
+/* 3.32: several changes as one: all of them, or (when one is refused, a sealed account for instance) none, and you are told */
+function changeAll(fn) {
+  try { financeAtomic('change_all', fn); return true; }
+  catch (e) { bad(lockedMsg(e) ? 'Nothing was changed: one of these entries is reconciled, or in a sealed or archived account. Unlock it first.' : 'Nothing was changed: ' + e.message); return false; }
+}
+/* deleting something you own: also its links on locked entries (no amount, date or account changes) */
+const removeThing = fn => changeAll(() => withUnlock(fn));
+/* its automatic entries: those still only expected go to the bin; the real ones stay, and lose the number of what is deleted (numbers are used again) */
+function dropAuto(...pre) {
+  for (const p of pre) { const like = p.replace(/[%_]/g, '') + '%';
+    run("DELETE FROM transactions WHERE import_id LIKE ? AND nobal=1 AND COALESCE(note,'') NOT LIKE 'Forgiven%'", [like]);
+    run('UPDATE transactions SET import_id=NULL WHERE import_id LIKE ?', [like]); run('UPDATE transactions SET import_id2=NULL WHERE import_id2 LIKE ?', [like]); }
+}
 function addFromRecurring(r, date) {
   if (q('SELECT 1 FROM accounts WHERE sealed=1 AND id IN (?, ?)', [r.account_id, r.to_account_id || 0]).length) return null;   /* 3.23: a sealed account takes nothing new */
   run('INSERT INTO transactions(account_id,date,kind,amount,category_id,payee,note,to_account_id,link,recurring_id,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -4585,7 +4619,7 @@ function advance(r) {
 function processRecurring() {   /* automatic ones are added by themselves; the others wait as reminders */
   let added = 0; const skip = new Set();   /* 3.31: one that cannot be added (a sealed account…) never holds up the others */
   for (let guard = 0; guard < 400; guard++) {
-    const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date<=? ORDER BY next_date", [today()]).find(x => !skip.has(x.id));
+    const r = q("SELECT * FROM recurring WHERE active=1 AND auto=1 AND next_date<=? AND (end_date IS NULL OR end_date='' OR next_date<=end_date) ORDER BY next_date", [today()]).find(x => !skip.has(x.id));
     if (!r) break;
     try { if(postRecurring(r,r.next_date)==null) { toast(`Repeating payment “${r.payee || 'no name'}” was not added: its account is sealed.`); skip.add(r.id); continue; } added++; }
     catch(e) { toast(`Repeating payment “${r.payee || 'no name'}” was not added: ${e.message}`); skip.add(r.id); continue; }
@@ -5407,18 +5441,18 @@ function reportData(key, o) {
   }
 
   if (key === 'fixed') {
-    const a1 = dstr(dnum(now) - 364), ev = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend' && e.cash), F = fixedSet();   /* 3.8: a loss with no money moving is not a cost to pay */
+    const a1 = dstr(dnum(now) - 364), MEf = moneyEvents(a1, now), unk = MEf.missing.length > 0, ev = MEf.ev.filter(e => e.cls === 'spend' && e.cash), F = fixedSet();   /* 3.32: an amount without an exchange rate: the totals are not known */   /* 3.8: a loss with no money moving is not a cost to pay */
     const isFixed = e => !!(e.t && e.t.recurring_id) || !!e.prop || F.has(e.group);
     const fx = ev.filter(isFixed).reduce((x, e) => x + e.v, 0), fl = ev.filter(e => !isFixed(e)).reduce((x, e) => x + e.v, 0), I = lastMonths(12).reduce((x, ym) => x == null || inc(ym) == null ? null : x + inc(ym), 0);
     /* 3.8: each category's fixed part and flexible part apart: a category with both shows twice */
     const groups = {}; for (const e of ev) { const fxd = isFixed(e), g = groups[e.group] = groups[e.group] || { v: 0, fv: 0, lv: 0, f: F.has(e.group), rec: 0 }; g.v += e.v; if (fxd) g.fv += e.v; else g.lv += e.v; if (e.t && e.t.recurring_id) g.rec++; }
     const G = Object.entries(groups).sort((x, y) => y[1].v - x[1].v);
     R.title = 'Fixed and flexible costs'; R.sub = `Last 12 months · ${H}`;
-    R.html = `<div class="ie3"><div class="stat"><div class="k">Fixed, a month</div><div class="v down">${M(fx / 12)}</div></div><div class="stat"><div class="k">Flexible, a month</div><div class="v down">${M(fl / 12)}</div></div><div class="stat"><div class="k">Fixed ÷ income</div><div class="v">${pctTxt(I ? fx / I : null)}</div></div></div>
+    R.html = `<div class="ie3"><div class="stat"><div class="k">Fixed, a month</div><div class="v down">${M(unk ? null : fx / 12)}</div></div><div class="stat"><div class="k">Flexible, a month</div><div class="v down">${M(unk ? null : fl / 12)}</div></div><div class="stat"><div class="k">Fixed ÷ income</div><div class="v">${pctTxt(I && !unk ? fx / I : null)}</div></div></div>${unk ? '<p class="sub down">⚠ An amount has no exchange rate: these totals are not known, and the list below is without it (press ↻ when online).</p>' : ''}
       <div class="stack" style="margin:10px 0"><i class="cat-l" style="width:${(fx / ((fx + fl) || 1) * 100).toFixed(1)}%"></i><i class="cat-c" style="width:${(fl / ((fx + fl) || 1) * 100).toFixed(1)}%"></i></div>
       <p class="sub">Fixed: scheduled entries, property costs, and the categories you tick. Tick or untick a category to move it.</p>
       <div class="alloc">${G.map(([k, g]) => `<label class="arow ie fxrow"><span class="al"><input type="checkbox" data-fixed="${esc(k)}"${g.f ? ' checked' : ''}> ${esc(k)}${!g.f && g.fv > 0.5 && g.lv > 0.5 ? `<span class="sub"><br>scheduled ${M(g.fv / 12)} fixed · the rest ${M(g.lv / 12)} flexible</span>` : ''}</span><span class="av down">${M(g.v / 12)}</span><span class="ap">${g.fv > 0.5 && g.lv > 0.5 ? 'mixed' : g.fv > 0.5 ? 'fixed' : ''}</span></label>`).join('')}</div>`;
-    R.tables.push({ h: 'A month (12-month average)', cols: ['Category', 'Fixed?', 'A month', '12 months'], num: [2, 3], rows: G.flatMap(([k, g]) => [g.fv > 0.5 ? [k, 'fixed', T(g.fv / 12), T(g.fv)] : null, g.lv > 0.5 || g.fv <= 0.5 ? [k, 'flexible', T(g.lv / 12), T(g.lv)] : null].filter(Boolean)).concat([Object.assign(['Fixed', '', T(fx / 12), T(fx)], { tot: 1 }), Object.assign(['Flexible', '', T(fl / 12), T(fl)], { tot: 1 })]) });
+    R.tables.push({ h: 'A month (12-month average)', cols: ['Category', 'Fixed?', 'A month', '12 months'], num: [2, 3], rows: G.flatMap(([k, g]) => [g.fv > 0.5 ? [k, 'fixed', T(g.fv / 12), T(g.fv)] : null, g.lv > 0.5 || g.fv <= 0.5 ? [k, 'flexible', T(g.lv / 12), T(g.lv)] : null].filter(Boolean)).concat([Object.assign(['Fixed', '', T(unk ? NaN : fx / 12), T(unk ? NaN : fx)], { tot: 1 }), Object.assign(['Flexible', '', T(unk ? NaN : fl / 12), T(unk ? NaN : fl)], { tot: 1 })]) });
   }
 
   if (key === 'runway') {   /* 3.8: cash you can use now (open chequing, savings and cash accounts, without deposits still pending), and the money
@@ -5438,7 +5472,7 @@ function reportData(key, o) {
         if (t.kind === 'out') o += cv(t.amount); else if (t.kind === 'in' && top && top.kind !== 'in') o -= cv(t.amount); }
       return nk ? null : o / months; };
     const s6 = burn(183, 6), s12 = burn(365, 12), a1 = dstr(dnum(now) - 364), F = fixedSet();
-    const fixedM = moneyEvents(a1, now).ev.filter(e => e.cls === 'spend' && e.cash && ((e.t && e.t.recurring_id) || e.prop || F.has(e.group))).reduce((x, e) => x + e.v, 0) / 12;
+    const MEr = moneyEvents(a1, now), fixedM = MEr.missing.length ? null : MEr.ev.filter(e => e.cls === 'spend' && e.cash && ((e.t && e.t.recurring_id) || e.prop || F.has(e.group))).reduce((x, e) => x + e.v, 0) / 12;
     const mo = v => cash != null && v != null && v > 0 ? cash / v : null, f1 = v => v == null ? '—' : v >= 120 ? '10+ years' : v >= 24 ? (v / 12).toFixed(1) + ' years' : v.toFixed(1) + ' months';
     R.title = 'Runway'; R.sub = 'If your income stopped today';
     R.html = `<div class="ie3"><div class="stat"><div class="k">Cash you can use</div><div class="v">${M(cash)}</div></div><div class="stat"><div class="k">At your usual spending</div><div class="v">${f1(mo(s6))}</div></div><div class="stat"><div class="k">Fixed costs only</div><div class="v">${f1(mo(fixedM))}</div></div></div>
@@ -5446,7 +5480,7 @@ function reportData(key, o) {
       <div class="alloc">${rRow('Money out a month, last 6 months', M(s6), 'down', f1(mo(s6)))}${rRow('Money out a month, last 12 months', M(s12), 'down', f1(mo(s12)))}${rRow('Fixed costs a month', M(fixedM), 'down', f1(mo(fixedM)))}</div>
       <p class="sub">Cash: open chequing, savings and cash accounts (your share), less deposits still pending. Money out: what left those accounts (spending, and payments to cards and lines of credit), less refunds; moves between your own accounts, savings and investments are left out. Three to six months is a common safety cushion.</p>
       <div class="alloc">${lines.sort((x, y) => y[1] - x[1]).map(([n, v]) => rRow(esc(n), M(v))).join('')}</div>`;
-    R.tables.push({ h: 'Runway', cols: ['', 'Amount', 'Lasts'], num: [1], rows: [['Cash you can use', T(cash), ''], ['Spending a month (6 months)', T(s6), f1(mo(s6))], ['Spending a month (12 months)', T(s12), f1(mo(s12))], ['Fixed costs a month', T(fixedM), f1(mo(fixedM))]] });
+    R.tables.push({ h: 'Runway', cols: ['', 'Amount', 'Lasts'], num: [1], rows: [['Cash you can use', T(cash ?? NaN), ''], ['Spending a month (6 months)', T(s6 ?? NaN), f1(mo(s6))], ['Spending a month (12 months)', T(s12 ?? NaN), f1(mo(s12))], ['Fixed costs a month', T(fixedM ?? NaN), f1(mo(fixedM))]] });
   }
 
   if (key === 'debt') {
@@ -6206,7 +6240,7 @@ function loanForm(id, dir) {
         run('UPDATE loans SET written_off=?, closed=1 WHERE id=?', [today(), id]); save(); closeSheet(); render(); }); return; }
       if (f === 'unwrite') { run('UPDATE loans SET written_off=NULL, closed=0 WHERE id=?', [id]); save(); closeSheet(); render(); return; }
       if (f === 'delete') { ask('Delete this loan and its repayments? Transactions already in your accounts stay.').then(y => { if (!y) return;
-        run('DELETE FROM loan_payments WHERE loan_id=?', [id]); run('DELETE FROM loans WHERE id=?', [id]); relink('loan:' + id, null);
+        if (!removeThing(() => { run('DELETE FROM loan_payments WHERE loan_id=?', [id]); run('DELETE FROM loans WHERE id=?', [id]); relink('loan:' + id, null); })) return;
         state.loanId = null; save(); closeSheet(); render(); }); return; }
       const d = formData(box), amt = num(d.amount), rate = num(d.rate), profit = O ? null : num(d.profit), payment = O ? num(d.payment) : null;
       if (Number.isNaN(profit) || profit < 0) return bad('Check the profit.');
@@ -6398,6 +6432,7 @@ function moneyNum(s, cur) {   /* 2.9: cur = the account's currency (three-decima
     core = core.replace(/^([+-])\s*[$€£¥₹₩]\s*/, '$1').replace(/^[$€£¥₹₩]\s*([+-])/, '$1');
     if (!/^[+-]?[\d][\d.,\s\u00a0\u202f']*[+-]?$/.test(core) && !/^[+-]?[.,]\d+[+-]?$/.test(core)) return null;
     if (/^[+-].*[+-]$/.test(core) || /\d[\s\u00a0\u202f']*[+-][\s\u00a0\u202f']*\d/.test(core)) return null;
+    if (!(cur && cur !== '?' && minorOf(cur) === 1000) && /^[+-]?[1-9]\d{0,2}\.\d{3}[+-]?$/.test(core)) return null;   /* 3.32: 1.234 is 1234 for many banks, and no amount in cents: refused and shown, never read as 1.23 */
     if (cur && (cur === '?' || minorOf(cur) === 1000) && /^[+-]?\d{1,3},\d{3}[+-]?$/.test(core)) return null; }   /* 3.6: '?' = currency not known yet: 1,234 has two meanings */
   const neg = /^\(.*\)$/.test(t) || /-$/.test(t) || /^-/.test(t.replace(/^[^\d-]*/, '')) || /\bDR\b/i.test(t);
   /* 2.4: only a currency sign or code, CR/DR, brackets and a sign may be around the number: "12x34" is not a number */
@@ -7104,6 +7139,7 @@ function mergeCat(id, into) {   /* everything in one category (and its subcatego
   const C = cats(), target = C.byId[into], subs = C.rows.filter(x => x.parent_id === id); if (!target || id === into) return;
   db.exec('BEGIN');
   try {
+    if (target.parent_id === id) { run('UPDATE categories SET parent_id=NULL WHERE id=?', [into]); target.parent_id = null; }   /* 3.32: into its own subcategory: that one takes its place as a main category */
     for (const tb of ['transactions', 'recurring', 'payee_rules']) run(`UPDATE ${tb} SET category_id=? WHERE category_id=?`, [into, id]); relink('cat:' + id, 'cat:' + into);
     for (const sb of subs) {
       if (!target.parent_id && sb.id !== into) { const twin = C.rows.find(x => x.parent_id === into && low(x.name) === low(sb.name));
@@ -7189,7 +7225,7 @@ async function tidyDo(act, arg) {
     const pat = '=' + exactKey(r.payee), ex = q('SELECT id FROM payee_rules WHERE pattern=?', [pat])[0];
     if (ex) run('UPDATE payee_rules SET link=? WHERE id=?', [link, ex.id]); else run('INSERT INTO payee_rules(pattern,link,created) VALUES(?,?,?)', [pat, link, Date.now()]);
     save(); toast('Linked to ' + linkLabel(link)); return render(); }
-  if (act === 'unused') { if (!await ask(`Remove ${F.unused.length} categories nothing uses?`, 'Remove')) return; db.exec('BEGIN'); for (const c of F.unused.filter(c => c.parent_id)) run('DELETE FROM categories WHERE id=?', [c.id]); for (const c of F.unused.filter(c => !c.parent_id)) if (!q('SELECT 1 FROM categories WHERE parent_id=?', [c.id]).length) run('DELETE FROM categories WHERE id=?', [c.id]); db.exec('COMMIT'); clearCats(); save(); toast('Removed'); return render(); }
+  if (act === 'unused') { if (!await ask(`Remove ${F.unused.length} categories nothing uses?`, 'Remove')) return; if (!changeAll(() => { for (const c of F.unused.filter(c => c.parent_id)) run('DELETE FROM categories WHERE id=?', [c.id]); for (const c of F.unused.filter(c => !c.parent_id)) if (!q('SELECT 1 FROM categories WHERE parent_id=?', [c.id]).length) run('DELETE FROM categories WHERE id=?', [c.id]); })) return; clearCats(); save(); toast('Removed'); return render(); }
   if (act === 'rare') { const id = +arg; openSheet(`<h2>Move ${esc(C.label(id))}</h2><p class="sub">Its transactions, repeats and remembered payees move into the category you choose, and it is removed.</p>
       <label class="f"><span>Into</span><select name="into">${catOptions((C.byId[id] || {}).kind || 'any', null)}</select></label><div class="btns"><button class="btn" data-f="go">Move</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
       box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet(); const into = +formData(box).into; if (!into || into === id) return bad('Choose another category.');
@@ -7957,14 +7993,14 @@ function multiEditForm(ids) {
       if (d.date) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return bad('Check the date.'); sets.push('date=?'); vals.push(d.date); }
       if (d.link !== 'keep') { sets.push('link=?'); vals.push(d.link === 'none' ? null : d.link); sets.push('link_split=?'); vals.push(null); }
       if (!sets.length) return bad('Choose what to change.');
-      db.exec('BEGIN');
+      if (!changeAll(() => {
       for (const id of ids) { const t = q('SELECT kind, to_account_id FROM transactions WHERE id=?', [id])[0]; if (!t) continue;
         /* transfers have no category or payee; a transfer cannot go to the account it comes from */
         const s2 = [], v2 = [];
         sets.forEach((s, i) => { if (t.kind === 'transfer' && /category_id|payee/.test(s)) return; if (/account_id/.test(s) && t.kind === 'transfer' && vals[i] === t.to_account_id) return; s2.push(s); v2.push(vals[i]); });
         if (s2.length) run(`UPDATE transactions SET ${s2.join(',')} WHERE id=?`, v2.concat([id])); }
       if (d.cat !== 'keep' && d.cat !== 'none') for (const id of ids) { const t = q('SELECT payee, kind FROM transactions WHERE id=?', [id])[0]; if (t && t.kind !== 'transfer' && t.payee) learnRule(t.payee, +d.cat, null); }
-      db.exec('COMMIT'); oweLinkFix(); save(); closeSheet(); toast(ids.length + ' changed · remembered for next time'); endSel(); };
+      })) return; oweLinkFix(); save(); closeSheet(); toast(ids.length + ' changed · remembered for next time'); endSel(); };
   });
 }
 /* a long press on a transaction starts choosing several; 1.51: a right-click (mouse) opens a small menu */
@@ -8072,8 +8108,7 @@ function enhanceView() {
      same day, same account or category name…), so nothing is doubled.
    The sync folder is any folder your devices share, for example with Syncthing: the app keeps one file there,
    "KJT Finance data.kjtf" (encrypted when you use a passcode), and merges the copies other devices write. */
-const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', 'other_assets', 'loans', 'investments', 'recurring', 'transactions',
-  'account_balances', 'rent_periods', 'property_items', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades', 'div_links', 'import_batches', 'bank_lines', 'tx_sources', 'bank_files', 'attachments'];   /* 3.11: and the import history    /* 2.4: the bank lines and joined entries go to every device too */
+const SYNC_TABLES = ['categories', 'accounts', 'properties', 'metal_holdings', 'other_assets', 'loans', 'investments', 'recurring', 'property_items', 'transactions', 'account_balances', 'rent_periods', 'property_values', 'property_years', 'asset_values', 'loan_payments', 'inv_trades', 'payee_rules', 'play_trades', 'div_links', 'import_batches', 'bank_lines', 'tx_sources', 'bank_files', 'attachments'];   /* 3.11: and the import history    /* 2.4: the bank lines and joined entries go to every device too */
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const NOT_BUSY = 'NOT EXISTS (SELECT 1 FROM sync_busy)';
 const SYNC_SETTINGS = /^(type_colors|sec_colors|tx_templates|home_currency|metal_currency|fav_currencies|fx_source|metal_source|fold_totals|neg_red|auto_prices|play_.*|watchlist|src_off|stock_source|csvmap:.*)$/;
@@ -8180,6 +8215,9 @@ function mergeDb(rdb, firstTime) {
             if(P2.length) r.link_split=JSON.stringify(P2); else {r.link=null;r.link_split=null;}
           } else r.link=remap(r.link);
         }
+        /* 3.32: automatic rent, costs and shares carry the number of their property (or cost) on the other device: here it has its own */
+        if (t === 'transactions') for (const c of ['import_id', 'import_id2']) { const m = /^(rent|coown|pitem):(\d+):(.*)$/.exec(r[c] || ''); if (!m) continue;
+          const own = m[1] !== 'pitem' && /^property:(\d+)/.exec(r0.link || ''), n = (idmap[m[1] === 'pitem' ? 'property_items' : 'properties'] || {})[own ? own[1] : m[2]]; r[c] = n == null ? null : `${m[1]}:${n}:${m[3]}`; }
         if (skip) continue;
         let loc = byUid.get(r0.uid), adopt = null;
         if (!loc) for (const a of keys(spec.always, r)) if (alwaysMap.has(a)) { loc = alwaysMap.get(a); break; }
@@ -9156,13 +9194,13 @@ function payeeForm(name) {
       if (f === 'props') { closeSheet(); return payeeProps(name); }
       if (f === 'forget') { run('DELETE FROM payee_rules WHERE id=?', [r.rule.id]); save(); closeSheet(); render(); return; }
       const d = formData(box), nn = (d.name || '').trim(), cat = +d.cat || null; if (!nn) return bad('Enter a name.');
-      db.exec('BEGIN');
+      if (!changeAll(() => {
       if (nn !== name) { run('UPDATE transactions SET payee=? WHERE payee=?', [nn, name]); run('UPDATE recurring SET payee=? WHERE payee=?', [nn, name]);
         if (r.rule && r.rule.pattern === normPayee(name)) run('DELETE FROM payee_rules WHERE id=?', [r.rule.id]); }
       if (cat) { learnRule(nn, cat, null);
         if (box.querySelector('[name=all]').checked) run("UPDATE transactions SET category_id=? WHERE payee=? AND kind<>'transfer'", [cat, nn]);
         else if (box.querySelector('[name=fill]').checked) run("UPDATE transactions SET category_id=? WHERE payee=? AND category_id IS NULL AND kind<>'transfer'", [cat, nn]); }
-      db.exec('COMMIT'); save(); closeSheet(); toast(nn !== name ? 'Renamed' + (others.includes(nn) ? ' and merged' : '') : 'Saved'); render(); };
+      })) return; save(); closeSheet(); toast(nn !== name ? 'Renamed' + (others.includes(nn) ? ' and merged' : '') : 'Saved'); render(); };
   });
 }
 function payeeMergeForm(names) {
@@ -9172,7 +9210,7 @@ function payeeMergeForm(names) {
     <div class="btns"><button class="btn" data-f="go">Merge</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       const nn = (formData(box).name || '').trim(); if (!nn) return bad('Enter a name.');
-      db.exec('BEGIN'); for (const n of names) { run('UPDATE transactions SET payee=? WHERE payee=?', [nn, n]); run('UPDATE recurring SET payee=? WHERE payee=?', [nn, n]); } db.exec('COMMIT');
+      if (!changeAll(() => { for (const n of names) { run('UPDATE transactions SET payee=? WHERE payee=?', [nn, n]); run('UPDATE recurring SET payee=? WHERE payee=?', [nn, n]); } })) return;
       state.psel = new Set(); save(); closeSheet(); toast('Merged'); render(); };
   });
 }
@@ -9183,7 +9221,7 @@ function payeeCatForm(names) {
     <div class="btns"><button class="btn" data-f="go">Save</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
       const cat = +formData(box).cat; if (!cat) return bad('Choose a category.');
-      db.exec('BEGIN'); for (const n of names) { learnRule(n, cat, null); if (box.querySelector('[name=all]').checked) run("UPDATE transactions SET category_id=? WHERE payee=? AND kind<>'transfer'", [cat, n]); } db.exec('COMMIT');
+      if (!changeAll(() => { for (const n of names) { learnRule(n, cat, null); if (box.querySelector('[name=all]').checked) run("UPDATE transactions SET category_id=? WHERE payee=? AND kind<>'transfer'", [cat, n]); } })) return;
       state.psel = new Set(); save(); closeSheet(); toast('Saved'); render(); };
   });
 }
@@ -9533,8 +9571,18 @@ function rentCat() { let c = cats().rows.find(x => x.kind === 'in' && !x.parent_
 function propCat(name, inc) { const top = inc ? 'Property income' : 'Property costs', kind = inc ? 'in' : 'out'; let C = cats(), t = C.rows.find(x => !x.parent_id && x.kind === kind && x.name === top);
   if (!t) { run('INSERT INTO categories(name,kind) VALUES(?,?)', [top, kind]); clearCats(); C = cats(); t = C.rows.find(x => !x.parent_id && x.kind === kind && x.name === top); }
   let c = C.rows.find(x => x.parent_id === t.id && low(x.name) === low(name)); if (!c) { run('INSERT INTO categories(name,kind,parent_id) VALUES(?,?,?)', [name, kind, t.id]); clearCats(); c = cats().rows.find(x => x.parent_id === t.id && low(x.name) === low(name)); } return c.id; }
+/* 3.32: entries that came by sync before 3.32 can carry the other device's property number: the link says which property it really is */
+function rentIds() {
+  let n = 0;
+  for (const t of q("SELECT id, import_id, link, nobal FROM transactions WHERE (import_id LIKE 'rent:%' OR import_id LIKE 'coown:%') AND link LIKE 'property:%'")) {
+    const a = t.import_id.split(':'), pid = t.link.split(':')[1]; if (a[1] === pid || !/^\d+$/.test(pid) || a.length !== 3) continue;
+    const iid = `${a[0]}:${pid}:${a[2]}`, dup = q('SELECT 1 FROM transactions WHERE id<>? AND (import_id=? OR import_id2=?)', [t.id, iid, iid]).length;
+    try { if (!dup) run('UPDATE transactions SET import_id=? WHERE id=?', [iid, t.id]); else if (t.nobal) run('DELETE FROM transactions WHERE id=?', [t.id]); else run('UPDATE transactions SET import_id=NULL WHERE id=?', [t.id]); n++; } catch (e) {}
+  }
+  return n;
+}
 function rentAuto() {
-  let made = 0; const T = today();
+  let made = rentIds(); const T = today();
   const nextYm = ym => { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
   const dueIn = (ym, day) => { const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate(); return ym + '-' + String(Math.min(day || 1, dim)).padStart(2, '0'); };
   const have = iid => q('SELECT 1 FROM transactions WHERE import_id=? OR import_id2=?', [iid, iid]).length > 0;
@@ -9599,8 +9647,10 @@ function rentAuto() {
         const iid = 'coown:' + p.id + ':' + ym, v = inAcct(Math.abs(f.net) * (1 - k), p, ra); if (v == null) return;
         const kind = f.net >= 0 ? 'out' : 'in', ex = q('SELECT * FROM transactions WHERE import_id=? OR import_id2=?', [iid, iid])[0];
         const note = f.net >= 0 ? `Expected: the other owner's share (${+((1 - k) * 100).toFixed(2)}%) of what is left for ${p.name} in ${MONTHS[m]} (rent less costs)` : `Expected: the other owner's part (${+((1 - k) * 100).toFixed(2)}%) of the costs for ${p.name} in ${MONTHS[m]} (costs were more than the rent)`;
-        if (!ex) { if (v < 0.005) return;
+        const paid = () => q('SELECT * FROM transactions WHERE link=? AND kind=? AND id<>? AND (nobal IS NULL OR nobal=0)', [plink, kind, ex ? ex.id : 0]).some(x => payMonth(x) === ym && x.account_id === ra.id && Math.abs(x.amount - v) <= Math.max(1, v * 0.02));   /* 3.32: already paid that month, about that amount (from a bank file, or typed) */
+        if (!ex) { if (v < 0.005 || paid()) return;
           run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,?,?,?,?,?,?,?,1,?)", [ra.id, d, kind, v, p.coowner || 'Other owner', propCat(kind === 'out' ? "Other owner's share" : "Other owner's part of costs", kind === 'in'), note, plink, iid, Date.now() + 3]); made++; }
+        else if (isExpRent(ex) && ex.amount > 0 && paid()) { run('DELETE FROM transactions WHERE id=?', [ex.id]); made++; }
         else if (ex.nobal && ex.amount > 0 && (Math.abs(ex.amount - v) >= 0.005 || ex.kind !== kind)) run('UPDATE transactions SET amount=?, kind=?, note=?, category_id=? WHERE id=?', [v, kind, note, propCat(kind === 'out' ? "Other owner's share" : "Other owner's part of costs", kind === 'in'), ex.id]);
       });
     }
