@@ -5,11 +5,20 @@ import Foundation
 struct AppError: LocalizedError { let text: String; init(_ t: String) { text = t }; var errorDescription: String? { text } }
 
 /// The app's own files. They stay in the app's private folder, are encrypted by the iPhone while it is locked,
-/// and are left out of iCloud and computer backups (as on Android).
+/// and are left out of iCloud and computer backups (as on Android). On a Mac only your own user can read them, and your Time Machine keeps them.
 enum Store {
+    #if targetEnvironment(macCatalyst)
+    static let mac = true
+    private static let guarded: Data.WritingOptions = [], attrs: [FileAttributeKey: Any] = [.posixPermissions: 0o700]   // a Mac protects its whole disk (FileVault)
+    #else
+    static let mac = false
+    private static let guarded: Data.WritingOptions = .completeFileProtectionUnlessOpen, attrs: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUnlessOpen]
+    #endif
+
     static let dir: URL = {
         var d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("kjt-invest", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true, attributes: attrs)
+        if mac { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: d.path); return d }
         var v = URLResourceValues(); v.isExcludedFromBackup = true
         try? d.setResourceValues(v)
         return d
@@ -19,7 +28,7 @@ enum Store {
 
     static func sub(_ name: String) throws -> URL {
         let d = dir.appendingPathComponent(name, isDirectory: true)
-        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true, attributes: attrs)
         return d
     }
 
@@ -27,7 +36,8 @@ enum Store {
     static func write(_ data: Data, to u: URL) throws {
         let tmp = u.deletingLastPathComponent().appendingPathComponent(u.lastPathComponent + ".tmp")
         do {
-            try data.write(to: tmp, options: .completeFileProtectionUnlessOpen)
+            try data.write(to: tmp, options: guarded)
+            if mac { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp.path) }
             let h = try FileHandle(forWritingTo: tmp)
             try h.synchronize()
             try h.close()

@@ -7,7 +7,7 @@
 
 const APP_VERSION = '3.32';
 const SCHEMA = 11;
-const IOS = !!window.KJT_IOS, BIO_NAME = IOS ? 'Face ID / Touch ID' : 'Fingerprint';   /* iPhone and iPad */
+const IOS = !!window.KJT_IOS, MAC = window.KJT_IOS === 'mac', BIO_NAME = MAC ? 'Touch ID' : IOS ? 'Face ID / Touch ID' : 'Fingerprint';   /* Apple: iPhone, iPad and Mac */
 const OZT_G = 31.1034768;
 const METALS = [
   { sym: 'XAU', name: 'Gold', purity: 0.9999 },
@@ -2567,13 +2567,13 @@ function renderMore() {
     <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF, CSV, CAMT.053 or MT940), or use a spreadsheet (Excel or LibreOffice), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
     <div class="btns"><button class="btn" data-act="bank-import">Import bank file</button></div>
     ${importsHtml()}
-    <h3 class="ieh">Printable report</h3><p class="sub">A clean summary on paper: net worth, every holding, income & expenses, bills coming. Print it, or ${IOS ? 'press Share on the print screen to keep a PDF.' : 'choose "Save as PDF" (Android) / "Print to File" (Linux) to keep a PDF.'}</p>
+    <h3 class="ieh">Printable report</h3><p class="sub">A clean summary on paper: net worth, every holding, income & expenses, bills coming. Print it, or ${MAC ? 'choose "Save as PDF" in the print window to keep a PDF.' : IOS ? 'press Share on the print screen to keep a PDF.' : 'choose "Save as PDF" (Android) / "Print to File" (Linux) to keep a PDF.'}</p>
     <div class="btns"><button class="btn" data-act="print-report">Print or save as PDF</button></div>
     <h3 class="ieh">For a spreadsheet (CSV)</h3><p class="sub">Opens in LibreOffice Calc, Excel or Google Sheets. Amounts in each item's own currency, with your share.</p>
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
   h += `<div class="card"><h3 class="ieh" style="margin-top:0">Start fresh</h3><p class="sub">Erases everything on this device (accounts, transactions, assets, loans…) so you can import again cleanly. Your settings stay. Export a backup first.</p>
     <div class="btns"><button class="btn light" data-act="bal-check">Are my balances right?</button><button class="btn light" data-act="books">The books (double entry)</button><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
-  if (IOS) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION} for iPhone and iPad. Apple does not let an app update itself: updates come from where you installed it. Your data stays.</p></div>`;
+  if (IOS) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION} for ${MAC ? 'Mac. To update, put the new app in Applications in place of the old one.' : 'iPhone and iPad. Apple does not let an app update itself: updates come from where you installed it.'} Your data stays.</p></div>`;
   else if (appInfo && appInfo.flathub) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION}, installed from Flathub. Software (or <code>flatpak update</code>) keeps it up to date.</p></div>`;
   else h += `<h2 class="sect">Updates</h2><div class="card">
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
@@ -3467,7 +3467,7 @@ async function unlockLoop(opening) {
         if (opening) { const o = await decryptWith(opening, null, raw); if (o) { hideLock(); return o; } }
         else if (CRYPT && raw.every((x, i) => x === CRYPT.raw[i])) { hideLock(); return true; }
         msg = BIO_NAME + ' unlock needs setting up again (More › Security)';
-      } else msg = r.error === 'changed' ? (IOS ? 'Your face or fingers changed on this iPhone: use your passcode, then turn it on again in Security' : 'Fingerprints changed: use your passcode, then turn fingerprint on again') : (r.error ? '' : '');
+      } else msg = r.error === 'changed' ? (IOS ? 'Your face or fingers changed on this device: use your passcode, then turn it on again in Security' : 'Fingerprints changed: use your passcode, then turn fingerprint on again') : (r.error ? '' : '');
       continue;
     }
     if (v == null) continue;
@@ -3563,8 +3563,8 @@ async function securityCard() {
       <div class="btns"><button class="btn light" data-act="pin-change">Change passcode</button><button class="btn danger" data-act="pin-off">Turn off</button></div>`
     : `<p class="sub">Protect the app with a number passcode. Your data file is then encrypted, and so are your exports. If you forget the passcode, nobody can open the data, so keep an exported backup and remember the passcode.</p>
       <div class="btns"><button class="btn" data-act="pin-on">Turn on passcode</button></div>`}
-    <div class="switch"><span>${IOS ? 'Hide the app in the list of open apps' : 'Block screenshots and screen recording'}${on ? ' (always on with a passcode)' : ''}</span><input type="checkbox" id="set-shots"${on || PREFS.noShots ? ' checked' : ''}${on ? ' disabled' : ''}></div>
-    <p class="sub" style="margin:4px 0 0">${IOS ? 'An iPhone does not let an app stop screenshots.' : "Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots."}</p></div>`;
+    ${MAC ? '' : `<div class="switch"><span>${IOS ? 'Hide the app in the list of open apps' : 'Block screenshots and screen recording'}${on ? ' (always on with a passcode)' : ''}</span><input type="checkbox" id="set-shots"${on || PREFS.noShots ? ' checked' : ''}${on ? ' disabled' : ''}></div>
+    <p class="sub" style="margin:4px 0 0">${IOS ? 'An iPhone does not let an app stop screenshots.' : "Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots."}</p>`}</div>`;
 }
 function bindSecurity() {
   const b = document.getElementById('set-bio'); if (b) b.onchange = () => securityAction(b.checked ? 'bio-on' : 'bio-off');
@@ -4935,7 +4935,7 @@ function txForm(id, copyOf, preset) {
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
     <div class="f2"><label class="f"><span>Payment method</span><select name="method">${Object.entries(METHODS).map(([k, l]) => `<option value="${k}"${(t.method || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Tags (optional)</span><input name="tags" value="${esc(t.tags || '')}" list="tagl" autocomplete="off" placeholder="e.g. trip 2026, tax"></label></div><datalist id="tagl">${allTags().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
-    <div class="attbox"><div class="attlist">${id ? attachRows(t0.uid) : ''}</div><button type="button" class="btn light small" data-f="attach">📎 Add a photo or PDF of the receipt</button>${window.AndroidNative || IOS ? ' <button type="button" class="btn light small" data-f="attach-camera">📷 Take receipt photo</button>' : ''}</div>
+    <div class="attbox"><div class="attlist">${id ? attachRows(t0.uid) : ''}</div><button type="button" class="btn light small" data-f="attach">📎 Add a photo or PDF of the receipt</button>${window.AndroidNative || (IOS && !MAC) ? ' <button type="button" class="btn light small" data-f="attach-camera">📷 Take receipt photo</button>' : ''}</div>
     <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link && t.link !== 'split' ? t.link : '').replace('</select>', '')}<option value="split"${t.link === 'split' ? ' selected' : ''}>➗ Split between categories or places…</option></select></label>
     <label class="f" id="formonth-wrap"${/:(payout|rent)$/.test(t.link || '') ? '' : ' hidden'}><span>For the month of (a late or early payment)</span><input type="month" name="for_month" value="${esc(t.date ? payMonth(t) : '')}"></label>
     <div class="splitbox" hidden><p class="sub" style="margin:0 0 6px">Divide this payment between properties (or their costs). Only how it is counted changes: the amount and the balance stay as they are.</p><div class="splrows"></div>
@@ -7563,7 +7563,7 @@ const SET_GROUPS = [['general', '⚙️', 'General', 'Account for new transactio
   ['look', '🎨', 'Look and feel', 'Colours and themes', ['Look']],
   ['data', '💾', 'Data and backups', 'Export, import, safety copies, backups of accounts, bank files', ['Your data']],
   ['sync', '🔄', 'Sync and databases', 'Your other devices, other databases', ['Databases', 'Sync between your devices']],
-  ['security', '🔒', 'Security', 'Passcode and fingerprint', ['Security']],
+  ['security', '🔒', 'Security', MAC ? 'Passcode and Touch ID' : IOS ? 'Passcode, Face ID or Touch ID' : 'Passcode and fingerprint', ['Security']],
   ['prices', '📈', 'Prices', 'Where prices and rates come from, price history', ['Price sources', 'Price history']],
   ['stewards', '✝️', 'Stewards', 'Bible verses and reflections', ['Stewards']],
   ['updates', '⬆️', 'Updates', 'Version and updates', ['Updates']],
@@ -9888,7 +9888,7 @@ function newerThan(a, b) { const x = String(a).split('.').map(Number), y = Strin
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; }
 async function checkUpdate(manual) {
   appInfo = appInfo || await native('appInfo', {});
-  if (IOS) { if (manual) toast('On an iPhone or iPad, updates come from where you installed the app.'); return; }
+  if (IOS) { if (manual) toast(MAC ? 'On a Mac, put the new app in Applications in place of the old one.' : 'On an iPhone or iPad, updates come from where you installed the app.'); return; }
   if (appInfo.flathub) { if (manual) toast('This copy comes from Flathub: Software keeps it up to date.'); return; }   /* 1.60: Flathub updates its apps itself */
   const plat = appInfo.platform || 'browser';
   const r = await native('httpGet', { url: UPDATE_URL + '?t=' + Math.floor(Date.now() / 600000) });

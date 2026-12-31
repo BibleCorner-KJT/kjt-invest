@@ -7,11 +7,15 @@ import Security
 /// Face ID / Touch ID: a copy of the data key in this iPhone's keychain, released only after the owner's face or finger.
 /// It never leaves the device, and iOS itself removes it when a face or finger is added or the phone's code is turned off.
 enum Bio {
-    private static let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "today.knowingjesus.invest", kSecAttrAccount as String: "unlock"]
+    private static let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "today.knowingjesus.invest", kSecAttrAccount as String: "unlock", kSecUseDataProtectionKeychain as String: true]
 
     static func available() -> [String: Any] {
-        let c = LAContext(), ok = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        let c = LAContext(), ok = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) && allowed()
         return ["available": ok, "kind": c.biometryType == .faceID ? "Face ID" : c.biometryType == .touchID ? "Touch ID" : "Face or finger"]
+    }
+    /// The protected keychain needs an app signed with an Apple account: without that the choice is not offered at all.
+    private static func allowed() -> Bool {
+        SecItemCopyMatching(q.merging([kSecUseAuthenticationUI as String: kSecUseAuthenticationUISkip]) { $1 } as CFDictionary, nil) != errSecMissingEntitlement
     }
     static func disable() { SecItemDelete(q as CFDictionary) }
 

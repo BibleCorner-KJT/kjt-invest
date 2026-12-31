@@ -11,17 +11,25 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         c.delegateClass = SceneDelegate.self
         return c
     }
+    func applicationWillTerminate(_ application: UIApplication) {
+        guard Store.mac else { return }
+        for case let s as SceneDelegate in application.connectedScenes.map(\.delegate) { s.main?.saveBeforeQuit() }
+    }
 }
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    private var main: MainViewController? { window?.rootViewController as? MainViewController }
+    fileprivate var main: MainViewController? { window?.rootViewController as? MainViewController }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
         let w = UIWindow(windowScene: ws), m = MainViewController()
         w.rootViewController = m
         window = w
+        #if targetEnvironment(macCatalyst)
+        ws.title = "KJT Finance"
+        ws.sizeRestrictions?.minimumSize = CGSize(width: 380, height: 520)
+        #endif
         w.makeKeyAndVisible()
         if options.shortcutItem != nil { m.quickAddWhenReady() }
     }
@@ -32,5 +40,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     func sceneWillResignActive(_ scene: UIScene) { main?.cover(true) }
     func sceneDidBecomeActive(_ scene: UIScene) { main?.cover(false) }
+    /* Mac: closing the window closes the app, once the last change is written (as on Linux) */
+    func sceneDidDisconnect(_ scene: UIScene) {
+        guard Store.mac else { return }
+        main?.saveBeforeQuit()
+        exit(0)
+    }
     func sceneDidEnterBackground(_ scene: UIScene) { main?.saveInBackground() }
 }

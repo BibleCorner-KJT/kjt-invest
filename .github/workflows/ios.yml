@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The iPhone and iPad app, on a branch "ios-try…": built on a Mac, tried on a simulated iPhone and iPad, and made into an UNSIGNED file.
+# The iPhone, iPad and Mac app, on a branch "ios-try…": built on a Mac, tried on a simulated iPhone and iPad, and made into an UNSIGNED file.
 # No key and no Apple account is used here; nothing is published.
-name: Build and try the iPhone app
+name: Build and try the iPhone, iPad and Mac apps
 on: { push: { branches: ['ios-try*'] } }
 permissions: { contents: write }   # only to write the branch ios-result
 jobs:
@@ -33,3 +33,27 @@ jobs:
         run: |
           mkdir r; cp out/*.ipa log-*.txt r/ || true; for f in shots/*/*.png; do d=r/$(dirname $f); mkdir -p $d; sips -Z 1100 -s format jpeg $f --out $d/$(basename ${f%.png}).jpg >/dev/null; done
           cd r; git init -q; git add -A; git -c user.name=test -c user.email=test@localhost commit -qm "Results of $GITHUB_REF_NAME $GITHUB_RUN_NUMBER"; git push -qf "https://x-access-token:$T@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/ios-result
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Build
+        run: |
+          set -eo pipefail
+          for c in Debug Release; do xcodebuild -project ios/KJTFinance.xcodeproj -scheme "KJT Finance" -derivedDataPath dd -configuration $c -destination 'generic/platform=macOS,variant=Mac Catalyst' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build > $c.txt 2>&1 || { grep -E "error" $c.txt | sort -u | head -40; tail -20 $c.txt; exit 1; }; done
+          grep -hE "swift:[0-9]+.*warning:" Debug.txt Release.txt | sort -u | head -20 || true
+          mkdir -p out/dmg; cp -R "dd/Build/Products/Release-maccatalyst/KJT Finance.app" out/dmg/; A="out/dmg/KJT Finance.app"; ln -s /Applications out/dmg/Applications
+          codesign --verify --deep --strict --verbose=2 "$A"; codesign -d --entitlements - "$A"; lipo -info "$A/Contents/MacOS/KJT Finance"; ! strings "$A/Contents/MacOS/KJT Finance" | grep -q KJT_TEST; echo "PASS the real app holds no test code"
+          plutil -p "$A/Contents/Info.plist" | grep -E "Version|Identifier"; V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$A/Contents/Info.plist")
+          hdiutil create -quiet -volname "KJT Finance $V" -srcfolder out/dmg -format UDZO "out/kjt-finance-mac-$V.dmg"; hdiutil verify -quiet "out/kjt-finance-mac-$V.dmg"; shasum -a 256 out/*.dmg
+      - name: Try it
+        run: |
+          sw_vers; python3 tests/ios/mac.py "dd/Build/Products/Debug-maccatalyst/KJT Finance.app" "out/dmg/KJT Finance.app" tests/android-phone/data.sqlite shots/Mac 2>&1 | tee log-Mac.txt; tail -5 shots/Mac/err.txt; grep -q "RESULT all passed" log-Mac.txt
+      - name: Put the results in a branch of their own
+        if: always()
+        env: { T: '${{ github.token }}' }
+        run: |
+          mkdir r; cp out/*.dmg log-*.txt r/ || true; for f in shots/*/*.png; do d=r/$(dirname $f); mkdir -p $d; sips -Z 1300 -s format jpeg $f --out $d/$(basename ${f%.png}).jpg >/dev/null; done
+          cd r; git init -q; git add -A; git -c user.name=test -c user.email=test@localhost commit -qm "Results of $GITHUB_REF_NAME $GITHUB_RUN_NUMBER"; git push -qf "https://x-access-token:$T@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/mac-result

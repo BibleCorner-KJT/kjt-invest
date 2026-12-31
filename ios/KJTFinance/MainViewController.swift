@@ -66,7 +66,7 @@ final class MainViewController: UIViewController {
         c.dataDetectorTypes = []
         c.allowsInlineMediaPlayback = true
         /* the page knows it is on an iPhone or iPad; typing in a field does not zoom the page */
-        let js = "window.KJT_IOS=true;document.addEventListener('DOMContentLoaded',()=>{const m=document.querySelector('meta[name=viewport]');if(m)m.content+=', maximum-scale=1';});"
+        let js = "window.KJT_IOS='\(Store.mac ? "mac" : "ios")';document.addEventListener('DOMContentLoaded',()=>{const m=document.querySelector('meta[name=viewport]');if(m)m.content+=', maximum-scale=1';});"
         c.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: view.bounds, configuration: c)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -95,7 +95,7 @@ final class MainViewController: UIViewController {
     /// With a passcode, the amounts are hidden in the list of open apps.
     func cover(_ on: Bool) {
         if !on { shade?.removeFromSuperview(); shade = nil; return }
-        guard hidesContent, shade == nil, let w = view.window else { return }
+        guard !Store.mac, hidesContent, shade == nil, let w = view.window else { return }
         let s = UIView(frame: w.bounds), i = UIImageView(image: UIImage(named: "Cover"))
         s.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         s.backgroundColor = UIColor(named: "Launch")
@@ -114,12 +114,21 @@ final class MainViewController: UIViewController {
         web.callAsyncJavaScript("if (typeof db !== 'undefined' && db && (saveTimer || SAVEDIRTY || SAVING)) { await saveNow(); if (SAVING) await SAVING; } return true;", arguments: [:], in: nil, in: .page) { _ in end() }
     }
 
+    /// Mac: before the app quits or its window closes, the last change is written (at most 8 seconds).
+    func saveBeforeQuit() {
+        guard ready else { return }
+        var done = false; let end = Date().addingTimeInterval(8)
+        web.callAsyncJavaScript("if (typeof db !== 'undefined' && db && (saveTimer || SAVEDIRTY || SAVING)) { await saveNow(); if (SAVING) await SAVING; } return true;", arguments: [:], in: nil, in: .page) { _ in done = true }
+        while !done, Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+    }
+
     // ---------- what the page asks ----------
     private func reply(_ id: String, _ o: [String: Any]) {
-        DispatchQueue.main.async { [self] in
+        RunLoop.main.perform(inModes: [.common]) { [self] in
             guard let d = try? JSONSerialization.data(withJSONObject: o), let s = String(data: d, encoding: .utf8) else { return }
             web.callAsyncJavaScript("window.__nativeReply(id, data)", arguments: ["id": id, "data": s], in: nil, in: .page, completionHandler: nil)
         }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
     private func fail(_ id: String, _ e: Error) { reply(id, ["error": e.localizedDescription]) }
     private func onDisk(_ id: String, _ f: @escaping () throws -> [String: Any]) {
@@ -144,7 +153,7 @@ final class MainViewController: UIViewController {
         case "getPrefs":
             onDisk(id) { let f = Store.dir.appendingPathComponent("prefs.json"); return ["json": Store.exists(f) ? String(decoding: try Data(contentsOf: f), as: UTF8.self) : "{}"] }
         case "setPrefs": onDisk(id) { try Store.write(Data((a["json"] as? String ?? "{}").utf8), to: Store.dir.appendingPathComponent("prefs.json")); return ["ok": true] }
-        case "appInfo": reply(id, ["platform": "ios", "version": VERSION])
+        case "appInfo": reply(id, ["platform": Store.mac ? "mac" : "ios", "version": VERSION])
         case "httpGet": get(id, a, "KJTFinance/" + VERSION) { r, d in ["status": r.statusCode, "body": String(decoding: d, as: UTF8.self)] }
         case "httpGetB64":
             get(id, a, "Mozilla/5.0") { r, d in
