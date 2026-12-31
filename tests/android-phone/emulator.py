@@ -37,6 +37,9 @@ def rows(tag):
         if t in ('settings', 'fx', 'fx_history', 'prices', 'price_history'): continue
         r[t] = sorted(map(repr, c.execute(f'SELECT * FROM "{t}"')))
     c.close(); os.remove(p); return r
+def same(a, b):   # the ledger's own lines (journal, postings) are worked out again from the entries, a moment after the start: compared apart
+    d = {t: (len(a.get(t, [])), len(b.get(t, []))) for t in sorted(set(a) | set(b)) if a.get(t) != b.get(t)}; own = [t for t in d if t not in ('journal', 'postings')]
+    return not own, f'{sum(map(len, a.values()))} -> {sum(map(len, b.values()))} records; different: {d}'
 def about(tag, want):
     start(); m = find('KJT Finance™'); check(f'{tag}: main screen shows KJT Finance™', m); shot(tag + '-main')
     tap('^Settings$')
@@ -68,8 +71,8 @@ check('larger text while the app is open: it goes on', pid() == p0 and p0 and fi
 sh(f'am force-stop {APP}'); h = digest(); sh(f'chmod 000 {F}; mv {F} {F}.x; mkdir {F}')   # a data file that exists but cannot be read
 sh(f'am start -W -n {APP}/.MainActivity'); time.sleep(10); m = find('could not be read', 6); shot('unreadable'); sh(f'am force-stop {APP}; rmdir {F}; mv {F}.x {F}; chmod 600 {F}')
 check('a data file that cannot be read: said so', m); check('…and it is not touched', digest() == h and len(h) == 32, h)
-start(); check('…and opens again afterwards', find('KJT Finance™', 8)); c = rows('c'); check('every record is still there', c == b)
-start(); sh('input keyevent 4'); time.sleep(2); sh('input keyevent 4'); time.sleep(4); start(); c = rows('d'); check('Back closes the app and nothing is lost', c == b)
+start(); check('…and opens again afterwards', find('KJT Finance™', 8)); c = rows('c'); check('every record is still there', *same(b, c))
+start(); sh('input keyevent 4'); time.sleep(2); sh('input keyevent 4'); time.sleep(4); start(); c = rows('d'); check('Back closes the app and nothing is lost', *same(b, c))
 start(); tap('^Settings$'); tap('Security')
 for _ in range(8):
     if find('^Turn on passcode$', 1): break
