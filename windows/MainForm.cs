@@ -42,8 +42,9 @@ namespace KJTFinance {
 
         static JavaScriptSerializer Json => new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
-        public MainForm(bool add) {
+        public MainForm(bool add, bool front) {
             wantsAdd = add;
+            if (front) Shown += (s, e) => { TopMost = true; Activate(); TopMost = false; };   // opened again after an update: in front, where it was
             Text = "KJT Finance"; BackColor = Purple; AutoScaleMode = AutoScaleMode.Dpi;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             MinimumSize = new Size(380, 520); ClientSize = new Size(1100, 780); StartPosition = FormStartPosition.CenterScreen;
@@ -194,7 +195,7 @@ namespace KJTFinance {
         static string Safe(string n) { foreach (var c in Path.GetInvalidFileNameChars()) n = n.Replace(c, '-'); n = n.TrimEnd('.', ' '); return n == "" || n.StartsWith(".") ? "KJT" + n : n; }
         void Export(string id, Map a) {
             var d = Store.Bytes(a); var n = Safe(Str(a, "name") == "" ? "kjt-finance.sqlite" : Str(a, "name")); var x = Path.GetExtension(n);
-            using (var w = new SaveFileDialog { FileName = n, OverwritePrompt = true, AddExtension = false, RestoreDirectory = true, InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Filter = (x == "" ? "" : x.TrimStart('.').ToUpperInvariant() + " file (*" + x + ")|*" + x + "|") + "All files (*.*)|*.*" }) {
+            using (var w = new SaveFileDialog { FileName = n, OverwritePrompt = true, AddExtension = x != "", DefaultExt = x.TrimStart('.'), RestoreDirectory = true, InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Filter = (x == "" ? "" : x.TrimStart('.').ToUpperInvariant() + " file (*" + x + ")|*" + x + "|") + "All files (*.*)|*.*" }) {
                 if (w.ShowDialog(this) != DialogResult.OK) { Reply(id, new Map()); return; }
                 var f = w.FileName; if (x != "" && Path.GetExtension(f) == "") f += x;
                 OnDisk(id, () => { Store.Write(f, d); return new Map { ["ok"] = true, ["where"] = Path.GetFileName(f) }; });

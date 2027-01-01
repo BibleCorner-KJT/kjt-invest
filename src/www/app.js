@@ -3573,7 +3573,7 @@ async function securityCard() {
     : `<p class="sub">Protect the app with a number passcode. Your data file is then encrypted, and so are your exports. If you forget the passcode, nobody can open the data, so keep an exported backup and remember the passcode.</p>
       <div class="btns"><button class="btn" data-act="pin-on">Turn on passcode</button></div>`}
     ${MAC ? '' : `<div class="switch"><span>Block screenshots and screen recording${on ? ' (always on with a passcode)' : ''}</span><input type="checkbox" id="set-shots"${on || PREFS.noShots ? ' checked' : ''}${on ? ' disabled' : ''}></div>
-    <p class="sub" style="margin:4px 0 0">${WIN ? 'The window is black in screenshots, recordings and shared screens.' : "Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots."}</p>`}</div>`;
+    <p class="sub" style="margin:4px 0 0">${WIN ? 'The window is hidden in screenshots, recordings and shared screens.' : "Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots."}</p>`}</div>`;
 }
 function bindSecurity() {
   const b = document.getElementById('set-bio'); if (b) b.onchange = () => securityAction(b.checked ? 'bio-on' : 'bio-off');

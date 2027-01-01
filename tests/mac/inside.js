@@ -24,7 +24,7 @@ const sums = q('SELECT id FROM accounts ORDER BY id').map(a => { const b = acctB
 /* what fits the screen */
 const T = ['overview', 'assetsgroup', 'money', 'markets', 'stewardship', 'more']; const wide = []; for (const t of T) { state.tab = t; render(); await W(700); if (document.documentElement.scrollWidth > innerWidth + 1) wide.push(t); } ck('every page fits the screen', !wide.length, [innerWidth, wide]);
 const cs = getComputedStyle(document.documentElement), top = document.getElementById('top').getBoundingClientRect(), bt = document.getElementById('settings').getBoundingClientRect(); ck('the top bar keeps clear of the notch', bt.top > 5, bt.top);
-ck('Settings speak of this computer', (WIN ? /installed when you press Restart/ : /for Mac/).test(document.getElementById('view').textContent)); const sec = await securityCard(); ck('…and Security too', (MAC || /black in screenshots/.test(sec)) && !/list of open apps/.test(sec) && !/Works on Android/.test(sec));
+ck('Settings speak of this computer', (WIN ? /installed when you press Restart/ : /for Mac/).test(document.getElementById('view').textContent)); const sec = await securityCard(); ck('…and Security too', (MAC || /hidden in screenshots/.test(sec)) && !/list of open apps/.test(sec) && !/Works on Android/.test(sec));
 state.tab = 'overview'; render();
 } catch (e) { R.push('FAIL threw ' + (e.stack || e)); }
 return R.join('\n');

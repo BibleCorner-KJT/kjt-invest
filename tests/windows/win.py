@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2027 The KJT team, Knowing Jesus Today
 # SPDX-License-Identifier: GPL-2.0-or-later
 """On a Windows build machine whose own data does not matter. Usage: win.py TESTFOLDER SETUP.EXE DATABASE.sqlite OUTDIR   (needs pillow, cryptography)"""
-import base64, ctypes, hashlib, json, os, shutil, sqlite3, subprocess, sys, time
+import base64, ctypes, hashlib, json, os, platform, shutil, sqlite3, subprocess, sys, threading, time
 from ctypes import wintypes
 from PIL import ImageGrab
 TEST, SETUP, DATA, OUT = map(os.path.abspath, sys.argv[1:5]); HERE = os.path.dirname(os.path.abspath(__file__)); os.makedirs(OUT, exist_ok=True); bad = []; P = None; EXE = 'KJT Finance.exe'
@@ -41,6 +41,7 @@ def rows(p):
 def count(name): c = sqlite3.connect(DB); n = c.execute('SELECT COUNT(*) FROM transactions WHERE payee=?', [name]).fetchone()[0]; c.close(); return n
 def setup(*a): return subprocess.run([SETUP, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', f'/LOG={OUT}\\setup.txt', *a], timeout=180).returncode
 READY = "for (let i=0;i<80 && !APP_READY;i++) await new Promise(r=>setTimeout(r,500)); const W=ms=>new Promise(r=>setTimeout(r,ms)); "
+print(platform.platform(), platform.machine(), os.environ.get('PROCESSOR_ARCHITECTURE'), sys.getwindowsversion().product_type, flush=True)
 # ---- the installer and the real app
 ck('it installs without an administrator', setup() == 0 and os.path.exists(APP + '\\' + EXE)); ck('only what the app needs is installed', not [f for f in os.listdir(APP) if f.endswith(('.pdb', '.xml'))], sorted(os.listdir(APP)))
 ck('no test code in the real app', b'KJT_TEST' not in open(APP + '\\' + EXE, 'rb').read().replace(b'\0', b''))
@@ -55,6 +56,8 @@ r = go(READY + "const u=new Uint8Array(40e6); for(let i=0;i<u.length;i+=65536)cr
 acl = subprocess.run(['icacls', D], capture_output=True, text=True).stdout; ck('no other user can open the data', not any(x in acl for x in ('Everyone', r'BUILTIN\Users', 'Authenticated Users')), acl.replace('\n', ' ')[:300])
 for n, js in [('overview', "state.tab='overview';render();"), ('assets', "document.querySelector('[data-tab=assetsgroup]').click();"), ('cash-flow', "state.tab='money';render();"), ('stewards', "state.tab='stewardship';render();"), ('settings', "state.tab='more';render();"), ('new-entry', "txForm();")]: go(READY + js + " await W(1200); return 'ok'"); shot(f'02-{n}')
 # ---- leaving the app
+def away(): h = windows()[0][0]; U.ShowWindow(h, 6); time.sleep(2); U.ShowWindow(h, 9)
+threading.Timer(12, away).start(); r = go(READY + "const v=[]; document.addEventListener('visibilitychange',()=>v.push(document.hidden)); await setPasscode('4826153907'); PREFS.pinLength=10; PREFS.lockAfter=0; for(let i=0;i<80&&v.length<2;i++)await W(300); await W(1500); const t=document.body.innerText; return JSON.stringify([v,/Enter your passcode/.test(t),/107,/.test(t)&&!/Enter your passcode/.test(t)])"); ck('minimised with a passcode: it is locked when it comes back', r == '[[true,false],true,false]', r); stop(); shutil.copy(DATA, DB); [os.remove(D + x) for x in ('\\prefs.json', '\\portfolio.backup.sqlite') if os.path.exists(D + x)]
 ENTRY = lambda name: READY + f"const a=q('SELECT id FROM accounts WHERE sealed IS NULL OR sealed=0 ORDER BY id LIMIT 1')[0].id; run(\"INSERT INTO transactions(account_id,date,kind,amount,payee,created) VALUES(?,?,'out',1.5,'{name}',1)\",[a,today()]); BALC={{}}; save(); return 'ok'"
 go(ENTRY('Window closed at once')); U.PostMessageW(windows()[0][0], 0x10, 0, 0); g = until(lambda: P.poll() is not None, 12); stop(); ck('Window closed at once: the last entry is saved', g and count('Window closed at once') == 1, [g])
 go(ENTRY('Windows shuts down')); h = windows()[0][0]; res = ctypes.c_size_t(); t0 = time.time(); U.SendMessageTimeoutW(h, 0x11, 0, 0, 0, 20000, ctypes.byref(res)); n = count('Windows shuts down'); ck('Windows shuts down: it waits, and the last entry is saved', res.value == 1 and n == 1, [res.value, n, round(time.time() - t0, 1)]); stop()
@@ -85,6 +88,7 @@ os.remove(APP + '\\www\\app.css'); go(READY + f"const r=await native('installUpd
 # ---- what must never go wrong
 stop(); os.rename(DB, DB + '.keep'); os.mkdir(DB); go(wait=8); shot('04-unreadable'); stop(); ck('a data file that cannot be read is not replaced', os.path.isdir(DB)); os.rmdir(DB); os.rename(DB + '.keep', DB)
 go(READY + "newPasscodeFlow=async()=>'4826153907'; await securityAction('pin-on'); await saveNow(); return 'ok'"); time.sleep(1); shot('05-secure-window'); stop()
+def away(): h = windows()[0][0]; U.ShowWindow(h, 6); time.sleep(2); U.ShowWindow(h, 9)
 E2 = {f: open(os.path.join(q, f), 'rb').read(6) for q, _, fs in os.walk(D) if 'webview' not in q for f in fs if not f.endswith(('.json', '.txt'))}; ck('passcode on: the data and every copy are encrypted', len(E2) >= 2 and all(v == b'ITENC1' for v in E2.values()), E2)
 go(app=APP, wait=8); shot('05-passcode'); stop()
 keep = open(DB, 'rb').read(); un = [f for f in os.listdir(APP) if f.startswith('unins') and f.endswith('.exe')][0]; subprocess.run([APP + '\\' + un, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART']); ok = until(lambda: not os.path.exists(APP + '\\' + EXE), 40); time.sleep(1); ck('removing the app keeps your data', ok and open(DB, 'rb').read() == keep and not os.path.exists(SM), [ok, os.listdir(D)])

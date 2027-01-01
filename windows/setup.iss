@@ -45,7 +45,7 @@ Name: "{autodesktop}\KJT Finance"; Filename: "{app}\KJT Finance.exe"; AppUserMod
 
 [Run]
 Filename: "{app}\KJT Finance.exe"; Description: "Open KJT Finance"; Flags: postinstall nowait skipifsilent
-Filename: "{app}\KJT Finance.exe"; Flags: nowait; Check: Reopen
+Filename: "{app}\KJT Finance.exe"; Parameters: "--front"; Flags: nowait; Check: Reopen
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\kjt-invest\webview"

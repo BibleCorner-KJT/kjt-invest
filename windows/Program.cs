@@ -31,7 +31,7 @@ namespace KJTFinance {
                 Application.SetCompatibleTextRenderingDefault(false);
                 if (!HasWebView()) { one.ReleaseMutex(); return; }
                 Updater.Clean();
-                var f = new MainForm(add);
+                var f = new MainForm(add, Array.IndexOf(args, "--front") >= 0);
                 Application.Run(f);
                 one.ReleaseMutex();
                 if (!f.Ending) Updater.Run(f.Reopen);

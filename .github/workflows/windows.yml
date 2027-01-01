@@ -7,7 +7,8 @@ on: { push: { branches: ['win-try*'] } }
 permissions: { contents: write }   # only to write the branch win-result
 jobs:
   windows:
-    runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { include: [{ os: windows-latest, to: win-result }, { os: windows-11-arm, to: win-arm-result }] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { shell: bash } }
     steps:
@@ -30,4 +31,4 @@ jobs:
         env: { T: '${{ github.token }}' }
         run: |
           mkdir r; cp out/setup/*.exe log-*.txt r/ || true; mkdir -p r/shots; cp shots/Windows/*.png shots/Windows/setup.txt r/shots/ || true
-          cd r; git init -q; git add -A; git -c user.name=test -c user.email=test@localhost commit -qm "Results of $GITHUB_REF_NAME $GITHUB_RUN_NUMBER"; git push -qf "https://x-access-token:$T@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/win-result
+          cd r; git init -q; git add -A; git -c user.name=test -c user.email=test@localhost commit -qm "Results of $GITHUB_REF_NAME $GITHUB_RUN_NUMBER"; git push -qf "https://x-access-token:$T@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/${{ matrix.to }}
