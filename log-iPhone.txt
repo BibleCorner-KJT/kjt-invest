@@ -1,0 +1,39 @@
+PASS a first start makes its data file 50 s
+PASS every record of the older app is there 61 -> 555 []
+PASS the app opened  "Net worth (CAD)\n$107,484.24\nYou own $107,814.24 · you owe $330.00 on cards and loans\nGain on holdings with known cost: $"
+PASS fast database engine
+PASS the file is read directly  {"app":200,"file":212,"how":"direct","db":545,"page":614}
+PASS encryption is there
+PASS it knows it is an iPhone
+PASS own files: write, read, list, delete
+PASS a wrong file name is refused  ["bad file name","bad file name","bad file name","bad file name","bad file name","bad file name"]
+PASS damaged data is never written
+PASS only https
+PASS the internet is reached  200
+PASS no answer is said, not guessed
+PASS the page cannot read other files  [false,false,false,false]
+PASS small settings
+PASS sync folder: none chosen yet
+PASS an unknown wish is refused
+PASS the books add up
+SUMS [820,750,-130,125]
+PASS every page fits the screen  [402,[]]
+PASS the top bar keeps clear of the notch  68
+PASS Settings speak of the iPhone
+PASS …and Security too
+PASS …and unchanged after all that []
+PASS the copy of the last start is kept 
+PASS an entry made just before leaving the app is saved 
+PASS the window opens: import {"back":null,"two":{"error":"Another window is still open."}}
+PASS the window opens: receipt {"back":null,"two":{"error":"Another window is still open."}}
+PASS the window opens: export {"back":null,"two":{"error":"Another window is still open."}}
+PASS the window opens: sync-folder {"back":null,"two":{"error":"Another window is still open."}}
+PASS the window opens: print {"back":null,"two":{"error":"Another window is still open."}}
+PASS no camera: said so {"error":"Could not open the camera. Use Add a photo or PDF instead."}
+{"set":{"label":"Sync","set":true},"L":["KJT Finance data.kjtf"],"w":{"ok":true},"g":"QUJD","x":{"ok":true},"gone":{"missing":true},"arch":["20270101-165650-other device.txt"],"esc":"bad file name"}
+PASS sync folder: the app writes its copy there; write, read and delete work, and what is deleted is archived ['KJT Finance data.kjtf']
+PASS the folder is remembered, and forgotten when asked [{"label":"Sync","set":true},{"label":"","set":false}]
+PASS a data file that cannot be read is not replaced 
+PASS passcode on: the data and every copy are encrypted [true,10] {'portfolio.backup.sqlite': b'ITENC1', 'portfolio.sqlite': b'ITENC1', 'auto-2027-01-01.sqlite': b'ITENC1'}
+PASS the app asks for the passcode true
+PASS a wrong one does not open it, the right one does {"asks":true,"wrong":true,"open":true,"n":7}
