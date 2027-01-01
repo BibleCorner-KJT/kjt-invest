@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* KJT Finance 3.33 (Knowing Jesus Today) - one screen code for the Android, Linux and iPhone apps.
+/* KJT Finance 3.34 (Knowing Jesus Today) - one screen code for the Android, Linux and iPhone apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.33';
+const APP_VERSION = '3.34';
 const SCHEMA = 11;
 const IOS = !!window.KJT_IOS, MAC = window.KJT_IOS === 'mac', BIO_NAME = MAC ? 'Touch ID' : IOS ? 'Face ID / Touch ID' : 'Fingerprint';   /* Apple: iPhone, iPad and Mac */
 const OZT_G = 31.1034768;
@@ -763,10 +763,10 @@ function propertyStats(p, opts) {
      property and get multiplied by your share, so your own payments are divided by it first. */
   /* 2.0: when you manage it for all the owners (the caretaker), what goes through your accounts is for the whole
      property: nothing is divided. Payments to (or from) the other owner are their share being settled: not income or cost. */
-  const caretaker = share < 1 && p.rent_mode !== 'mine', div = caretaker ? 1 : (share || 1), lkP = {}, lkS = {};
+  const caretaker = share < 1 && p.rent_mode !== 'mine', lkP = {}, lkS = {};
   const lk = {}, lkK = {}, kFirst = {}, lkR = {};   /* 1.56: rent received through your accounts (property:ID:rent) */   /* 1.39: a payment linked to the property and to one of its costs ("Condo › Condo fees") */
-  for (const t of linkedRows("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id", 'property:' + p.id, " AND t.kind<>'transfer' AND t.date<='" + today() + "' AND (t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE kind='save'))")) {   /* 3.6: an expected entry, or one dated later, has not been received: the plan stays */
-    const v0 = convOn(t.amount, t.acur || home(), p.currency || home(), t.date), v = (v0 == null ? NaN : v0) / div, kind = t.link.split(':')[2];   /* 3.29: at the rate of its day; 3.33: no rate = not known, never 0 */
+  for (const t of linkedRows("SELECT t.*, a.currency acur, a.share_pct, a.owners FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id", 'property:' + p.id, " AND t.kind<>'transfer' AND t.date<='" + today() + "' AND (t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE kind='save'))")) {   /* 3.6: an expected entry, or one dated later, has not been received: the plan stays */
+    const v0 = convOn(t.amount, t.acur || home(), p.currency || home(), t.date), v = (v0 == null ? NaN : v0) / (t.link.split(':')[2] === 'payout' ? 1 : ownVia(p, t)), kind = t.link.split(':')[2];   /* 3.29: at the rate of its day; 3.33: no rate = not known, never 0 */
     const key = kind === 'rent' || kind === 'payout' ? payMonth(t) : t.date.slice(0, 7);   /* 3.33: rent and the other owner's share count in the month they are FOR (January's rent paid on December 30 is January's) */
     if (p.purchase_date && t.date < p.purchase_date) continue;   /* 1.56: nothing before you bought it belongs to it */
     if (kind === 'payout') { const s = t.kind === 'out' ? v : -v, open = (t.nobal && !/^Forgiven/.test(t.note || '')) || t.clr === 'p';   /* 3.33: only what was really paid (or forgiven) settles; expected is shown apart */
@@ -842,6 +842,12 @@ function shareOf(r) { if (r && r.share_pct > 0 && r.share_pct <= 100) return r.s
 /* 3.10: who takes care of a property you own with others: 'me' (all rent and costs through your accounts, you pay the other owner
    their share), 'each' (each owner gets and pays their own share), 'other' (the other owner gets the rent, pays the costs and pays you your share) */
 const pmode = p => !p || shareOf(p) >= 1 ? 'me' : p.rent_mode === 'mine' ? 'each' : p.rent_mode === 'other' ? 'other' : 'me';
+/* 3.34: one rule for property money that goes through an account, used by every page, report and expected entry:
+   the PROPERTY's share says how much of its rent and costs is yours; the ACCOUNT's share says how much of the cash is yours.
+   ownVia = how much of the whole rent or cost goes through this account: all of it, unless each owner gets and pays only their own
+   share (then just that share; but an account shared in the same way, like a joint account of the owners, sees the whole amount). */
+function ownVia(p, a) { const k = shareOf(p), sh = shareOf(a); return pmode(p) !== 'each' || (a && sh < 1 && Math.abs(sh - k) < 0.005) ? 1 : k; }
+const shareBal = (b, a) => !b || b.balance == null ? null : b.balance * shareOf(a);   /* 3.34: a balance that is not known stays not known, never 0 */
 function shareLbl(r) { return +(shareOf(r) * 100).toFixed(2) + '%'; }
 function shareFields(r) {
   return `<div class="f2">${field('share_pct', 'Your share (%)', r && r.share_pct ? +(+r.share_pct).toFixed(4) : (r && r.owners > 1 ? +(100 / r.owners).toFixed(4) : 100), 'inputmode="decimal"')}
@@ -1407,7 +1413,7 @@ function oweHtml(t) {
     const c = a.currency || H, hv = conv(-mine, c, H), bi = borrowInfo(a, b), lim = a.type === 'credit' ? a.credit_limit : bi && bi.lim;
     const mo = a.interest_rate ? -mine * a.interest_rate / 100 / 12 : null;
     rows.push({ a, c, owed: -mine, hv, lim, mo }); }
-  for (const l of q("SELECT * FROM loans WHERE dir='owe' AND closed=0")) { const s = loanStats(l), c = l.currency || H, mine = s.owed * shareOf(l); if (mine < 0.005) continue;
+  for (const l of q("SELECT * FROM loans WHERE dir='owe' AND COALESCE(closed,0)=0")) { const s = loanStats(l), c = l.currency || H, mine = s.owed * shareOf(l); if (mine < 0.005) continue;
     const pm = payoffMonths(s.owed, l.rate, l.payment); rows.push({ loan: l, c, owed: mine, hv: conv(mine, c, H), mo: l.rate ? mine * l.rate / 100 / 12 : null, pm }); }
   const own = knownAdd(t.total,t.debt + (t.borrowed || 0)), owe = t.debt + (t.borrowed || 0), net = t.total, pOwn = own > 0 ? Math.min(100, owe / own * 100) : 0;
   let h = `<h2 class="sect" data-ftot="${esc(owe > 0.005 ? '−' + money(owe, H) : money(0, H))}">What you owe</h2><div class="card owec">
@@ -2047,8 +2053,8 @@ function itemNewAmount(p, it) {
       const nid = q('SELECT last_insert_rowid() id')[0].id;
       /* expected entries already added from that date (not confirmed yet) take the new amount */
       let n = 0;
-      for (const t of q("SELECT t.id, t.import_id, t.amount, a.currency cur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.import_id LIKE ? AND t.nobal=1 AND t.amount>0 AND t.date>=? AND (t.clr IS NULL OR t.clr<>'v')", ['pitem:' + it.id + ':%', d.from])) {
-        const v1 = conv(amt * (pmode(p) === 'each' ? k : 1), c, t.cur || home());   /* 3.29: as when it was added: in the account's currency; whole when you manage it for both */
+      for (const t of q("SELECT t.id, t.import_id, t.amount, a.currency cur, a.share_pct, a.owners FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.import_id LIKE ? AND t.nobal=1 AND t.amount>0 AND t.date>=? AND (t.clr IS NULL OR t.clr<>'v')", ['pitem:' + it.id + ':%', d.from])) {
+        const v1 = conv(amt * ownVia(p, t), c, t.cur || home());   /* 3.29: as when it was added: in the account's currency; whole when you manage it for both */
         run('UPDATE transactions SET amount=?, import_id=? WHERE id=?', [v1 == null ? t.amount : roundCurrency(v1, t.cur || home()), t.import_id.replace('pitem:' + it.id + ':', 'pitem:' + nid + ':'), t.id]); n++; }
       save(); closeSheet(); toast(`${money(amt, c)} from ${fmtDate(d.from)}${n ? ` · ${n} expected entr${n > 1 ? 'ies' : 'y'} updated` : ''}`); render(); };
   });
@@ -2125,7 +2131,7 @@ function renderAccounts() {
   }
   const sumH = h.slice(h0.length); h = h0; offBody = G._off || ''; seenOff = false;
   const ord = acctOrder().filter(k => k === 'summary' || G[k]); body = ord.filter(k => k !== 'summary').map(k => G[k]).join('');
-  let offSum = 0; for (const a of groups._off || []) { const b = acctBalance(a.id), hv = b && !a.no_total ? conv(b.balance * shareOf(a), a.currency || H, H) : null; if (hv != null) offSum += hv; }
+  let offSum = 0; for (const a of groups._off || []) { const b = acctBalance(a.id), hv = b && !a.no_total ? conv(shareBal(b, a), a.currency || H, H) : null; if (hv != null) offSum += hv; }
   const hdr = `<h2 class="sect"${as.length ? ` data-ftot="${esc(whole(total - offSum, H))}"` : ''}>Your accounts</h2>`;
   if (as.length) h += `<div class="arrbar"><button class="btn light small" data-act="colours">🎨 Colours</button><button class="btn light small" data-act="arrange-accounts">⇅ Arrange this page</button></div>`;
   if (!body) h += sumH + hdr + (as.length ? '<div class="card empty">Every account is hidden or closed.</div>' : `<div class="card empty">No accounts yet. Add your chequing and savings accounts, credit cards, and cash on hand.</div>`);
@@ -2191,7 +2197,7 @@ function renderAccount(id) {
       <div class="actbar"><button class="abtn pri" data-act="add-tx" data-acct-id="${a.id}">＋ Expense</button><button class="abtn" data-act="pay-card" data-id="${a.id}">💳 Pay the card</button><button class="abtn" data-act="add-balance" data-id="${a.id}">🧾 Statement</button><button class="abtn" data-act="bank-import" data-id="${a.id}">⬇ Import</button><button class="abtn" data-act="recon" data-id="${a.id}">⚖ Reconcile</button><button class="abtn" data-act="acct-more" data-id="${a.id}">⋯ More</button></div></div>`;
   } else {
     h = `<div class="card hero"><div class="label">${esc(ACCT_TYPES[a.type] || 'Account')}${a.institution ? ' · ' + esc(a.institution) : ''}</div>
-      <div class="big">${b ? money(b.balance * share, c) : '—'}</div>
+      <div class="big">${b ? money(shareBal(b, a), c) : '—'}</div>
       <div class="sub">${b ? 'as of ' + fmtDate(b.date) : 'no balance yet'}${share < 1 ? ' · your share (' + shareLbl(a) + ') of ' + money(b ? b.balance : 0, c) : ''}${a.interest_rate ? ' · ' + a.interest_rate + '% interest' : ''}</div>
       ${acctProof(a.id)}
       <div class="actbar"><button class="abtn pri" data-act="add-tx" data-acct-id="${a.id}">＋ New</button><button class="abtn" data-act="add-balance" data-id="${a.id}">${isCash ? '🪙 Count cash' : '🧾 Update balance'}</button>${isCash ? '' : `<button class="abtn" data-act="bank-import" data-id="${a.id}">⬇ Import</button>`}<button class="abtn" data-act="recon" data-id="${a.id}">⚖ Reconcile</button><button class="abtn" data-act="acct-more" data-id="${a.id}">⋯ More</button></div>
@@ -2576,7 +2582,7 @@ function renderMore() {
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
   h += `<div class="card"><h3 class="ieh" style="margin-top:0">Start fresh</h3><p class="sub">Erases everything on this device (accounts, transactions, assets, loans…) so you can import again cleanly. Your settings stay. Export a backup first.</p>
     <div class="btns"><button class="btn light" data-act="bal-check">Are my balances right?</button><button class="btn light" data-act="books">The books (double entry)</button><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
-  if (IOS) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION} for ${MAC ? 'Mac. To update, put the new app in Applications in place of the old one.' : 'iPhone and iPad. Apple does not let an app update itself: updates come from where you installed it.'} Your data stays.</p></div>`;
+  if (IOS) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION} for ${MAC ? 'Mac. When a new version is ready, the app tells you: press Download, then drag the new app to Applications in place of the old one.' : 'iPhone and iPad. Updates come from where you installed it.'} Your data stays. Last checked ${when(getSetting('update_checked'))}.</p><div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">' + (MAC ? 'Download' : 'Open') + '</button>' : ''}</div></div>`;
   else if (appInfo && appInfo.flathub) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION}, installed from Flathub. Software (or <code>flatpak update</code>) keeps it up to date.</p></div>`;
   else h += `<h2 class="sect">Updates</h2><div class="card">
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
@@ -3586,7 +3592,7 @@ function rentLikeTx() {   /* 3.6: an explicit category wins: only Rent (or no ca
   const props = q('SELECT * FROM properties WHERE main_home IS NULL OR main_home=0'), out = {}; if (!props.length) return out;
   const C = cats(), rc = C.rows.find(x => x.kind === 'in' && !x.parent_id && /^rent( received)?$/i.test(x.name));
   const toks = v => String(v || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w && (w.length >= 3 || /^\d+$/.test(w)));
-  const per = q('SELECT * FROM rent_periods'), A = Object.fromEntries(q('SELECT id, currency FROM accounts').map(a => [a.id, a]));
+  const per = q('SELECT * FROM rent_periods'), A = Object.fromEntries(q('SELECT id, currency, share_pct, owners FROM accounts').map(a => [a.id, a]));
   const rentOn = (p, d) => per.filter(x => x.property_id === p.id && x.start_date <= d && (!x.end_date || x.end_date >= d)).sort((x, y) => x.start_date < y.start_date ? 1 : -1)[0] || null;
   for (const t of q("SELECT id, date, amount, payee, category_id, account_id FROM transactions WHERE kind='in' AND (link IS NULL OR link='') AND (nobal IS NULL OR nobal=0)")) {
     const top = C.top(t.category_id), isRentCat = !!(rc && top && top.id === rc.id); if (top && !isRentCat) continue;
@@ -3596,7 +3602,7 @@ function rentLikeTx() {   /* 3.6: an explicit category wins: only Rent (or no ca
       const byName = hit && !nums.some(x => !pt.has(x)) && hit >= Math.min(2, w.length), r = rentOn(p, t.date), tt = r && r.tenant ? toks(r.tenant).filter(x => x.length >= 3) : [];
       const byTenant = tt.length && tt.every(x => pt.has(x));
       const sc = byName ? 3 : byTenant ? 2 : isRentCat && r ? 1 : 0; if (!sc) continue;
-      const near = r && r.monthly_rent ? Math.abs((conv(t.amount, (A[t.account_id] || {}).currency || home(), p.currency || home()) || 0) - r.monthly_rent * (shareOf(p) < 1 && p.rent_mode === 'mine' ? shareOf(p) : 1)) : 1e12;
+      const near = r && r.monthly_rent ? Math.abs((conv(t.amount, (A[t.account_id] || {}).currency || home(), p.currency || home()) || 0) - r.monthly_rent * ownVia(p, A[t.account_id])) : 1e12;
       if (!best || sc > why || (sc === why && near < best.near)) { best = { p, near }; why = sc; } }
     if (best) out[t.id] = best.p.id;
   }
@@ -3748,14 +3754,14 @@ function moneyEvents(a, b) {
     for (const pt of parts) { const top = pt.c != null ? C.top(pt.c) : top0;   /* 3.24: a part of a split may be a category of its own */
       if(top&&(top.id===corr||top.id===XC0)&&!String(pt.l||'').startsWith('property:'))continue;
       const raw = fx(pt.a * sh, cur, t.date, t.payee || C.label(t.category_id), t); if (raw == null) continue;
-      const E = { t, date: t.date, ym: t.date.slice(0, 7), cash: true, inflow: t.kind === 'in', amt: raw, part: parts.length > 1 ? pt.a : null };
+      const E = { t, date: t.date, ym: t.date.slice(0, 7), cash: true, inflow: t.kind === 'in', amt: raw, part: parts.length > 1 ? pt.a : null, cat: pt.c != null ? pt.c : t.category_id };   /* 3.34: the category of this part */
       const l = pt.l || '', propLine = (pid, kind) => {
-        const p = P[+pid] || {}, k = shareOf(p), care = k < 1 && p.rent_mode !== 'mine' && sh >= 1, mine = care ? k : 1, nm = p.name || 'Property';   /* the account's own share already splits it: not twice */
-        if (kind === 'payout' && pmode(p) === 'other') { payoutParts(E, p, raw, sgn); return; }
+        const p = P[+pid] || {}, k = shareOf(p), full = raw / sh, v = full / ownVia(p, ac) * k, rest = raw - v, nm = p.name || 'Property';   /* 3.34: yours by the property's share; what is left of the cash is not income or spending */
+        if (kind === 'payout' && pmode(p) === 'other') { payoutParts(E, p, raw, sgn, full); return; }
         if (kind === 'payout') { ev.push(Object.assign(E, { cls: 'cap', group: 'Settled with the other owner', v: raw })); return; }
         if (kind === 'capital') { ev.push(Object.assign(E, { cls: 'cap', group: 'Property money, not income or spending (' + nm + ')', v: raw })); return; }   /* 3.13 */
-        if (care && mine < 1) ev.push(Object.assign({}, E, { cls: 'cap', group: 'The other owner\'s share (' + nm + ')', v: raw * (1 - mine) }));
-        const v = raw * mine;
+        if (rest > 1e-9) ev.push(Object.assign({}, E, { cls: 'cap', group: 'The other owner\'s share (' + nm + ')', v: rest }));
+        else if (rest < -1e-9) ev.push(Object.assign({}, E, { cls: 'cap', inflow: !E.inflow, group: 'The other part of a shared account (' + nm + ')', v: -rest }));
         if (kind === 'rent') ev.push(Object.assign(E, { cls: 'inc', group: 'Rent: ' + nm, rent: +pid, prop: +pid, v: sgn * v }));
         else if (kind && PITEMS[kind] && PITEMS[kind][1] === 'income') ev.push(Object.assign(E, { cls: 'inc', group: 'Other property income', prop: +pid, v: sgn * v }));
         else if (kind && PITEMS[kind]) ev.push(Object.assign(E, { cls: 'spend', group: PITEMS[kind][0] + ' (' + nm + ')', prop: +pid, pkind: kind, v: -sgn * v }));
@@ -3764,14 +3770,14 @@ function moneyEvents(a, b) {
       /* 3.10: the other owner takes care of it and pays you your share: the money in is the payment (once); what it is made of is
          your share of that month's rent and of each cost (as set on the property), the rest a difference, so that it adds up exactly.
          Only the first payment of a month is taken apart (a second one is a difference on its own). */
-      const payoutParts = (E, p, raw, sgn) => { const pc = p.currency || H, k = shareOf(p), nm = p.name || 'Property', who = p.coowner || 'the other owner';
+      const payoutParts = (E, p, raw, sgn, full) => { const pc = p.currency || H, k = shareOf(p), nm = p.name || 'Property', who = p.coowner || 'the other owner';
         const fy = payMonth(E.t);   /* 3.11: the month it is for (a late payment is last month's share, not this month's) */
         ev.push(Object.assign({}, E, { cls: 'cap', group: 'Your share from ' + who + ' (' + nm + ')', v: raw, payoutOf: p.id, forYm: fy }));
         const fp = BALC.__fp || (BALC.__fp = {}), key = p.id + '|' + fy;
         if (fp[key] === undefined) fp[key] = (q("SELECT * FROM transactions WHERE link=? AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p') ORDER BY date, id", ['property:' + p.id + ':payout']).find(x => payMonth(x) === fy) || {}).id || null;
         const PS = BALC.__ps || (BALC.__ps = {}), st = PS[p.id] || (PS[p.id] = propertyStats(p, { plan: true })), yr = st.rows.find(r => r.year === +fy.slice(0, 4)), f = yr && yr.months[+fy.slice(5, 7) - 1];
         const base = { t: E.t, date: E.date, ym: E.ym, cash: false, inflow: E.inflow, prop: p.id, payout: true };
-        let left = sgn * raw;
+        let left = sgn * full;
         if (fp[key] === E.t.id && f && f.owned) { const cv = v => { if (Number.isFinite(v)) return fx(v * k, pc, E.date, 'Property payout allocation · ' + nm, E.t); missing.push({ amt: E.t.amount, c: pc, day: E.date, what: 'Property payout allocation · ' + nm, ym: E.ym, t: E.t }); return null; };
           const rent = cv(f.rent), costs = Object.entries(f.byKind || {}).filter(([kk,v]) => PITEMS[kk] && !(Math.abs(v) < 0.005)).map(([kk,v]) => [kk,cv(v)]);
           if (rent == null || costs.some(([,v]) => v == null)) return; // Cash receipt is known; allocation is not.
@@ -3829,16 +3835,18 @@ function expectedEvents(a, b, actual) {
   const PCRE = /propert|condo|syndic|fees|tax|insur|assur|util|hydro|electric|water|heat|manag|repair|mainten|copro/i, loose = (actual || []).filter(e => e.cls === 'spend' && e.cash && !e.inflow && !e.prop && PCRE.test(e.group || '')), used = new Set();
   const looseHit = (ym, v) => { const e = loose.find(x => !used.has(x) && x.ym === ym && Math.abs(x.v - v) <= Math.max(1, v * 0.005)); if (e) { used.add(e); return e; } return null; };
   /* 3.9: rent marked pending is part of that month's rent (not received yet, not extra): it is listed once, and only the rest is still due */
+  const PP = Object.fromEntries(q('SELECT * FROM properties').map(x => [x.id, x])), propPart = (pid, t) => PP[pid] ? shareOf(PP[pid]) / ownVia(PP[pid], t) : shareOf(t);   /* 3.34: your part of property money in this account */
   const pend = new Map(); for (const t of q("SELECT t.*, a.currency acur, a.share_pct, a.owners FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.clr='p' AND (t.nobal IS NULL OR t.nobal=0) AND t.kind='in' AND t.link LIKE 'property:%:rent'")) {
-    const v = conv(t.amount * shareOf(t), t.acur || H, H); if (v == null) continue; const pid = +t.link.split(':')[1], key = pid + '|' + payMonth(t); pend.set(key, (pend.get(key) || 0) + v); }
+    const pid = +t.link.split(':')[1], v = conv(t.amount * propPart(pid, t), t.acur || H, H); if (v == null) continue; const key = pid + '|' + payMonth(t); pend.set(key, (pend.get(key) || 0) + v); }
   const covered = key => (got.get(key) || 0) + (pend.get(key) || 0);
   const nob = q("SELECT t.*, a.currency acur, a.share_pct, a.owners FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.nobal=1 AND (t.clr IS NULL OR t.clr<>'v') AND COALESCE(t.note,'') NOT LIKE 'Forgiven%' AND t.kind IN ('in','out') AND t.date>=? AND t.date<=? AND t.amount>0", [a, b]);
   const nobKey = new Set();
-  for (const t of nob) { const v = convOn(t.amount * shareOf(t), t.acur || H, H, t.date < now ? now : t.date) ?? conv(t.amount * shareOf(t), t.acur || H, H); if (v == null) continue;
-    const m = /^property:(\d+):?(\w*)/.exec(t.link || ''); if (m) nobKey.add(m[1] + '|' + (m[2] || '') + '|' + t.date.slice(0, 7));
-    let v2 = v; if (m && m[2] === 'rent') { v2 = v - covered(+m[1] + '|' + t.date.slice(0, 7)); if (v2 <= 0.5) continue; }   /* 3.9: what was paid (or is pending) is taken off the expected rent */
-    if (t.kind === 'out' && m && PITEMS[m[2]] && PITEMS[m[2]][1] === 'cost') { const hit = looseHit(t.date.slice(0, 7), v); if (hit) { (out.paidLoose = out.paidLoose || []).push({ label: t.payee || PITEMS[m[2]][0], e: hit, t }); continue; } }   /* 3.13 */
-    (t.date.slice(0, 7) < cm ? (t.kind === 'in' ? miss : null) : out)?.push({ date: t.date, ym: t.date.slice(0, 7), inflow: t.kind === 'in', v: v2, label: (t.payee || '') + (t.note ? ' · ' + t.note : '') + (v2 < v - 0.5 ? ' (the rest)' : ''), t, rent: m && m[2] === 'rent' ? +m[1] : undefined }); }
+  for (const t of nob) { const m = /^property:(\d+):?(\w*)/.exec(t.link || ''), settle = !!(m && m[2] === 'payout' && PP[m[1]] && pmode(PP[m[1]]) === 'me'), pk = m && !['payout', 'capital'].includes(m[2]) ? propPart(+m[1], t) : shareOf(t);
+    const v = convOn(t.amount * pk, t.acur || H, H, t.date < now ? now : t.date) ?? conv(t.amount * pk, t.acur || H, H); if (v == null) continue;
+    if (m) nobKey.add(m[1] + '|' + (m[2] || '') + '|' + t.date.slice(0, 7));
+    let v2 = v; if (m && m[2] === 'rent') { v2 = v - covered(+m[1] + '|' + payMonth(t)); if (v2 <= 0.5) continue; }   /* 3.9: what was paid (or is pending) is taken off the expected rent */
+    if (t.kind === 'out' && m && PITEMS[m[2]] && PITEMS[m[2]][1] === 'cost') { const hit = looseHit(t.date.slice(0, 7), v / pk * shareOf(t)); if (hit) { (out.paidLoose = out.paidLoose || []).push({ label: t.payee || PITEMS[m[2]][0], e: hit, t }); continue; } }   /* 3.13 */
+    (t.date.slice(0, 7) < cm ? (t.kind === 'in' ? miss : null) : out)?.push({ date: t.date, ym: t.date.slice(0, 7), inflow: t.kind === 'in', v: v2, label: (t.payee || '') + (t.note ? ' · ' + t.note : '') + (v2 < v - 0.5 ? ' (the rest)' : ''), t, rent: m && m[2] === 'rent' ? +m[1] : undefined, settle }); }   /* 3.34: settle: paying the other owner their share is not your spending */
   const gotPay = new Set((actual || []).filter(e => e.payoutOf).map(e => e.payoutOf + '|' + (e.forYm || e.ym)));
   /* 3.11: a payment for a month outside this range still covers its own month */
   for (const t of q("SELECT * FROM transactions WHERE link LIKE 'property:%:payout' AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p') AND date<=?", [now])) gotPay.add(t.link.split(':')[1] + '|' + payMonth(t));
@@ -3857,7 +3865,7 @@ function expectedEvents(a, b, actual) {
       if (plan > 0.005 && rest > 0.5 && !nobKey.has(p.id + '|rent|' + ym)) (ym < cm ? miss : out).push({ ym, date: ym + '-' + String(p.rent_day || 1).padStart(2, '0'), inflow: true, v: rest, label: 'Rent: ' + p.name + (covered(p.id + '|' + ym) ? ' (the rest)' : ''), rent: p.id, plan: p.id + '|rent|' + ym });
       if (ym >= cm) for (const [kk, v] of Object.entries(f.byKind || {})) { if (!PITEMS[kk] || PITEMS[kk][1] !== 'cost' || !(v > 0.005)) continue;
         if (paid.has(p.id + '|' + kk + '|' + ym) || nobKey.has(p.id + '|' + kk + '|' + ym)) continue;
-        { const hit = looseHit(ym, cv(v)); if (hit) { (out.paidLoose = out.paidLoose || []).push({ label: PITEMS[kk][0] + ' (' + p.name + ')', e: hit }); continue; } }
+        { const hit = looseHit(ym, pmode(p) === 'me' ? cv(v) / k : cv(v)); if (hit) { (out.paidLoose = out.paidLoose || []).push({ label: PITEMS[kk][0] + ' (' + p.name + ')', e: hit }); continue; } }
         out.push({ ym, date: ym + '-15', inflow: false, v: cv(v), label: PITEMS[kk][0] + ' (' + p.name + ')', plan: p.id + '|' + kk + '|' + ym }); }
     } }
   /* 3.8: GIC and bond interest still to come, and entries marked pending: expected, not actual */
@@ -3887,7 +3895,7 @@ function ieModel0() {   /* 3.6: month by month, from the same list of actual mon
   /* expected this month (not counted in income) and rent of past months that never arrived (shown) */
   const p0 = (q("SELECT MIN(purchase_date) d FROM properties WHERE purchase_date IS NOT NULL")[0] || {}).d, f0 = Object.keys(m).sort()[0] || cm;
   const first = p0 && p0.slice(0, 7) < f0 ? p0.slice(0, 7) : f0, X = expectedEvents(first + '-01', cm + '-31', ev);   /* 3.6: from the first property bought: its months without rent are listed */
-  for (const e of X.out) { if (e.ym !== cm) continue; const x = slot(e.ym); if (e.inflow) { x.rentExp += e.v; if (e.rent) RB(x, e.rent).exp += e.v; } else x.costsExp += e.v; }
+  for (const e of X.out) { if (e.ym !== cm || e.settle) continue; const x = slot(e.ym); if (e.inflow) { x.rentExp += e.v; if (e.rent) RB(x, e.rent).exp += e.v; } else x.costsExp += e.v; }
   for (const e of X.miss) { const x = slot(e.ym); x.rentMiss += e.v; if (e.rent) RB(x, e.rent).miss += e.v; }
   for (const x of missing) slot(x.ym).missing = (slot(x.ym).missing || 0) + 1;   /* 3.8: a month with an amount that has no exchange rate: its totals are not known */
   Object.defineProperty(m, '__missing', { value: missing, enumerable: false });
@@ -4779,7 +4787,7 @@ function balBar(accAll) {
   const H = home(), open = accAll.filter(acctOpen); if (!open.length) return '';
   const order = { chequing: 0, savings: 1, cash: 2, credit: 3 }, chips = open.slice().sort((a, b) => (order[a.type] ?? 4) - (order[b.type] ?? 4) || abc(a.name, b.name)).map(a => {
     const b = acctBalance(a.id), c = a.currency || H, cr = a.type === 'credit', share = shareOf(a);
-    const v = b ? b.balance * share : null, left = cr && a.credit_limit > 0 && b ? a.credit_limit + b.balance : null;
+    const v = shareBal(b, a), left = cr && a.credit_limit > 0 && b && b.balance != null ? a.credit_limit + b.balance : null;
     return `<button class="balchip${String(a.id) === String(state.txAcct || '') ? ' on' : ''}${a.color ? ' icol' : ''}" data-balacct="${a.id}"${a.color ? ` style="--ic:${a.color}"` : ''} title="Show only this account">
       <span class="bn">${esc(a.name)}</span><b class="${v != null && v < 0 ? 'down' : ''}">${v == null ? '—' : money(v, c)}</b>${left != null ? `<span class="bl ${left < 0 ? 'down' : 'up'}">${money(left, c)} left</span>` : ''}</button>`; }).join('');
   const mini = folded().has('tx:balbar');   /* 1.54: folds into one short line */
@@ -4790,7 +4798,7 @@ function balBar(accAll) {
 function dupPairs(onlyId) {
   let okL = []; try { okL = JSON.parse(getSetting('dup_ok', '[]') || '[]'); } catch (e) {}
   const ok = new Set(okL), all = q('SELECT * FROM transactions ORDER BY account_id, kind, amount, date'), out = [];
-  const key = t => t.account_id + '|' + t.kind + '|' + Math.round(t.amount * 100) + '|' + (t.to_account_id || '');
+  const key = t => t.account_id + '|' + t.kind + '|' + Math.round(t.amount * 1000) + '|' + (t.to_account_id || '');
   const groups = {}; for (const t of all) (groups[key(t)] = groups[key(t)] || []).push(t);
   for (const g of Object.values(groups)) { if (g.length < 2) continue; g.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id);
     for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const a = g[i], b = g[j], dd = dnum(b.date) - dnum(a.date); if (dd > 4) break;
@@ -5152,13 +5160,13 @@ function propRecurringRows() {
     let d = mk(y, m, day || 1); if (d <= T) d = m === 12 ? mk(y + 1, 1, day || 1) : mk(y, m + 1, day || 1); return d; };
   for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL ORDER BY abc(name)')) {
     if (pmode(p) === 'other') continue;   /* 3.10: they receive the rent and pay the costs; your share shows as expected in Cash flow */
-    const k = shareOf(p), c = p.currency || home(), care = k < 1 && p.rent_mode !== 'mine', mul = k < 1 && !care ? k : 1; let rentM = 0, costM = 0;
+    const k = shareOf(p), c = p.currency || home(), care = k < 1 && p.rent_mode !== 'mine'; let rentM = 0, costM = 0;
     if (p.rent_account && A[p.rent_account] && !p.main_home) {
       const nd = nextDue(p.rent_day), rp = q('SELECT * FROM rent_periods WHERE property_id=? AND start_date<=? AND (end_date IS NULL OR end_date>=?) ORDER BY start_date DESC', [p.id, nd, nd])[0];
-      if (rp && rp.monthly_rent > 0) { rentM = rp.monthly_rent;
+      if (rp && rp.monthly_rent > 0) { rentM = rp.monthly_rent; const mul = ownVia(p, A[p.rent_account]);
         out.push({ pid: p.id, kind: 'in', name: 'Rent' + (rp.tenant ? ': ' + rp.tenant : ''), prop: p.name, next: nd, freq: 'Every month', acct: A[p.rent_account].name, amt: rp.monthly_rent * mul, c, m: rp.monthly_rent * mul }); } }
     for (const it of q("SELECT * FROM property_items WHERE property_id=? AND auto_account IS NOT NULL AND freq IN ('monthly','yearly') AND (end_date IS NULL OR end_date>=?)", [p.id, T])) {
-      if (!A[it.auto_account]) continue; const meta = PITEMS[it.kind] || PITEMS.other_cost;
+      if (!A[it.auto_account]) continue; const mul = ownVia(p, A[it.auto_account]), meta = PITEMS[it.kind] || PITEMS.other_cost;
       let nd = it.freq === 'monthly' ? nextDue(it.auto_day) : nextDue(0, it.auto_due || (it.start_date || '').slice(5, 10) || '01-01');
       if (it.start_date && nd < it.start_date) nd = it.start_date; if (it.end_date && nd > it.end_date) continue;
       const perM = it.amount / (it.freq === 'yearly' ? 12 : 1); if (meta[1] === 'income') rentM += perM; else costM += perM;
@@ -5320,7 +5328,7 @@ function spendBy(a, b) {   /* 3.6: income, spending, money in and money out betw
     else if (e.cls === 'cap') { if (e.inflow) { flowIn[e.group] = (flowIn[e.group] || 0) + e.v; moneyIn += e.v; keep('fin:' + e.group, it); } else { flowOut[e.group] = (flowOut[e.group] || 0) + e.v; moneyOut += e.v; keep('fout:' + e.group, it); } }
   }
   /* a refund in an income line (rent paid back) is money out; money in under a spending line (a refund) is money in */
-  const X = expectedEvents(a, b, ev), expIn = X.out.filter(e => e.inflow).reduce((x, e) => x + e.v, 0), expOut = X.out.filter(e => !e.inflow).reduce((x, e) => x + e.v, 0);
+  const X = expectedEvents(a, b, ev), expIn = X.out.filter(e => e.inflow && !e.settle).reduce((x, e) => x + e.v, 0), expOut = X.out.filter(e => !e.inflow && !e.settle).reduce((x, e) => x + e.v, 0);
   const R = { out, inc, total, totalIn, count, payees, big: big.sort((x, y) => y[0] - x[0]), flowIn, flowOut, moneyIn, moneyOut, items, a, b, missing, expected: X.out, expIn, expOut, notReceived: X.miss };
   if (missing.length) { R.known = { total, totalIn, moneyIn, moneyOut }; R.total = R.totalIn = R.moneyIn = R.moneyOut = null; }   /* an amount without its exchange rate: the totals are not known (never a silent zero) */
   return R;
@@ -5505,13 +5513,13 @@ function reportData(key, o) {
       const c = a.currency || H, bal = -b.balance * shareOf(a), v = conv(bal, c, H); owe += v ?? NaN;
       /* 3.8: payments as they arrived in this account (its own amount and day), up to today */
       const pays = q("SELECT t.amount, t.to_amount, f.currency fc FROM transactions t LEFT JOIN accounts f ON f.id=t.account_id WHERE t.kind='transfer' AND t.to_account_id=? AND COALESCE(t.to_date,t.date)>=? AND COALESCE(t.to_date,t.date)<=? AND (t.nobal IS NULL OR t.nobal=0)", [a.id, dstr(dnum(now) - 182), now])
-        .reduce((x, t) => x + (t.to_amount > 0 ? t.to_amount : (t.fc || H) === c ? t.amount : (conv(t.amount, t.fc || H, c) || 0)), 0) * shareOf(a), perM = pays / 6;
+        .reduce((x, t) => x + (t.to_amount > 0 ? t.to_amount : (t.fc || H) === c ? t.amount : (conv(t.amount, t.fc || H, c) ?? NaN)), 0) * shareOf(a), perM = pays / 6;
       const intr = shareOf(a) * q("SELECT t.amount, t.category_id FROM transactions t WHERE t.account_id=? AND t.kind='out' AND t.date>=? AND t.date<=? AND (t.nobal IS NULL OR t.nobal=0) AND (t.clr IS NULL OR t.clr<>'p')", [a.id, y0, now]).filter(t => /interest|intérêt|fee|frais|charge/i.test(C.label(t.category_id) || '') ).reduce((x, t) => x + t.amount, 0);
       const util = a.credit_limit > 0 ? bal / a.credit_limit : null, payoff = perM > 1 ? payoffMonths(bal, a.interest_rate, perM) : null;   /* 3.11: with the account's rate when it is set */
       rows.push([a.name, ACCT_TYPES[a.type] || '', T(v ?? NaN), a.credit_limit ? T(conv(a.credit_limit, c, H)) : '', pctTxt(util), T(perM ? conv(perM, c, H) : null), payoff ? payoff + ' months' : '—', T(conv(intr, c, H))]);
       html += rRow(esc(a.name), M(v), 'down', `${util != null ? pctTxt(util) + ' of the limit · ' : ''}${perM > 1 ? 'paying about ' + money(perM, c) + ' a month: ' + (payoff ? 'paid off in about ' + payoff + ' months' + (a.interest_rate ? ' at ' + a.interest_rate + '%' : ' (no rate set: interest not counted)') : 'that does not cover the interest') : 'no payments in 6 months'}${intr ? ' · interest and fees this year ' + money(intr, c) : ''}`); }
     /* 3.11: loans you owe (mortgage, car loan…): what is left, interest paid this year, when it is paid off at its payment */
-    for (const l of q("SELECT * FROM loans WHERE dir='owe' AND closed=0")) { const s = loanStats(l), c = l.currency || H, k = shareOf(l), bal = s.owed * k, v = conv(bal, c, H); if (bal < 0.005) continue; owe += v ?? NaN;
+    for (const l of q("SELECT * FROM loans WHERE dir='owe' AND COALESCE(closed,0)=0")) { const s = loanStats(l), c = l.currency || H, k = shareOf(l), bal = s.owed * k, v = conv(bal, c, H); if (bal < 0.005) continue; owe += v ?? NaN;
       const iy = s.pays.filter(p => p.date >= y0 && p.date <= now).reduce((x, p) => x + (p.interest || 0), 0) * k, py = s.pays.filter(p => p.date >= y0 && p.date <= now).reduce((x, p) => x + (p.principal || 0), 0) * k, pm = payoffMonths(s.owed, l.rate, l.payment);
       rows.push([l.person, 'Loan you owe', T(v ?? NaN), '', '', T(l.payment ? conv(l.payment * k, c, H) : null), pm ? pm + ' months' : '—', T(conv(iy, c, H))]);
       html += rRow(esc(l.person), M(v), 'down', `loan you owe${l.rate ? ' · ' + l.rate + '% a year' : ''}${l.payment ? ' · ' + money(l.payment, c) + ' a month' + (pm ? ': paid off in about ' + pm + ' months' : ': does not cover the interest') : ''}${iy || py ? ` · this year: principal ${money(py, c)}, interest ${money(iy, c)}` : ''}`); }
@@ -5534,7 +5542,7 @@ function reportData(key, o) {
       pr.push({ p, rent, oth, by, cost: Object.values(by).reduce((x, v) => x + v, 0) }); }
     /* 3.8: interest = interest categories, deposits that are GIC/bond interest, interest on loans you made; dividends = dividends kept on
        investments and deposits that are dividends. A GIC/bond schedule with no deposit is listed apart (earned, not seen in your accounts) */
-    const isInt = e => (e.t && IM.gicDep.has(e.t.id)) || e.group === 'Interest on loans you made' || /interest|intérêt|coupon/i.test(e.group + ' ' + (e.t ? C.label(e.t.category_id) || '' : ''));
+    const isInt = e => (e.t && IM.gicDep.has(e.t.id)) || e.group === 'Interest on loans you made' || /interest|intérêt|coupon/i.test(e.group + ' ' + (e.t ? C.label(e.cat !== undefined ? e.cat : e.t.category_id) || '' : ''));
     const incE = S.filter(e => e.cls === 'inc' && !e.rent && !e.prop), intE = incE.filter(isInt), divE = incE.filter(e => !isInt(e) && (e.div || e.inv || /divid|distribut/i.test(e.group)));
     const notSeen = []; for (const iv of q("SELECT * FROM investments WHERE kind IN ('gic','bond')")) for (const [day, amt] of Object.entries(fixedIncome(iv, a, b2, true))) if (!IM.gicDay.has(iv.id + '|' + day)) notSeen.push([day, iv.name, convOn(amt, iv.currency || H, H, day)]);
     /* 3.33: interest a GIC paid all at once when it was cashed in the year, unless a deposit of that interest is already counted */
@@ -5835,7 +5843,7 @@ async function exportCsv(which) {
     rows = [['Kind', 'Name', 'Detail', 'Currency', 'Paid', 'Value now', 'Your share %', 'Your value in ' + H]];
     for (const h of q('SELECT * FROM metal_holdings')) { const s = holdingStats(h); rows.push(['Precious metal', h.description || METAL[h.metal].name, `${METAL[h.metal].name}, ${FORMS[h.form] || 'Coin'}, ${s.oz.toFixed(4)} oz pure, bought ${h.purchase_date || ''}`, h.currency, X(s.cost, h.currency), X(s.value, h.currency), +(s.share * 100).toFixed(2), X(s.valueHome)]); }
     for (const p of q('SELECT * FROM properties')) { const s = propertyStats(p); rows.push(['Property', p.name, (PROP_TYPES[p.type] || PROP_TYPES.house)[0] + (p.address ? ', ' + p.address : ''), p.currency, X(s.invested, p.currency), X(s.value, p.currency), (s.share * 100).toFixed(2), X(conv(s.value * s.share, p.currency, H))]); }
-    for (const a of q('SELECT * FROM accounts')) { const b = acctBalance(a.id), k = shareOf(a); rows.push([a.type === 'credit' ? 'Credit card' : 'Account', a.name, (ACCT_TYPES[a.type] || '') + (a.institution ? ', ' + a.institution : ''), a.currency, '', b ? X(b.balance, a.currency) : '', (k * 100).toFixed(2), b ? X(conv(b.balance * k, a.currency, H)) : '']); }
+    for (const a of q('SELECT * FROM accounts')) { const b = acctBalance(a.id), k = shareOf(a); rows.push([a.type === 'credit' ? 'Credit card' : 'Account', a.name, (ACCT_TYPES[a.type] || '') + (a.institution ? ', ' + a.institution : ''), a.currency, '', b ? X(b.balance, a.currency) : '', (k * 100).toFixed(2), b ? X(conv(shareBal(b, a), a.currency, H)) : '']); }
     for (const o of q('SELECT * FROM other_assets')) { const v = assetValue(o.id), k = shareOf(o); rows.push(['Other asset', o.name, (ASSET_TYPES[o.type] || ASSET_TYPES.other)[0], o.currency, o.purchase_price, v ? v.value : '', (k * 100).toFixed(2), v ? X(conv(v.value * k, o.currency, H)) : '']); }
     for (const l of q('SELECT * FROM loans')) { const s = loanStats(l); if (owes(l)) { rows.push(['Loan you owe', l.person, 'borrowed ' + l.date + (l.closed ? ', paid off' : ''), l.currency, -l.amount, X(-s.owed, l.currency), (shareOf(l) * 100).toFixed(2), (v => X(v == null ? null : -v))(conv(s.owed * shareOf(l), l.currency || H, H))]); continue; } rows.push(['Loan you made', l.person, 'lent ' + l.date + (l.due_date ? ', due ' + l.due_date : '') + (l.closed ? ', repaid' : ''), l.currency, l.amount, X(s.owed, l.currency), (shareOf(l) * 100).toFixed(2), X(conv(s.owed * shareOf(l), l.currency || H, H))]); }
     for (const iv of q('SELECT * FROM investments')) { const s = invStats(iv); if (!s.invalid && !(s.qty > 0)) continue; rows.push(['Investment', iv.name, [iv.symbol, iv.account, s.qty != null ? fmtNum(s.qty) + ' held' : ''].filter(Boolean).join(', '), s.c || iv.currency || H, X(s.cost, s.c), X(s.value, s.c), 100, X(s.valueH)]); }
@@ -5881,7 +5889,7 @@ function printSummary() {
   h += standTable(t, H);
   /* largest holdings */
   const items = [];
-  for (const a of q('SELECT * FROM accounts')) { if (!acctOpen(a) || a.no_total) continue; const b = acctBalance(a.id); if (!b) continue; const v = conv(b.balance * shareOf(a), a.currency || H, H); if (v != null && Math.abs(v) >= 0.5) items.push([a.name, a.type === 'credit' ? 'Credit card' : 'Account', v]); }
+  for (const a of q('SELECT * FROM accounts')) { if (!acctOpen(a) || a.no_total) continue; const b = acctBalance(a.id); if (!b) continue; const v = conv(shareBal(b, a), a.currency || H, H); if (v != null && Math.abs(v) >= 0.5) items.push([a.name, a.type === 'credit' ? 'Credit card' : 'Account', v]); }
   for (const p of q('SELECT * FROM properties')) { const st = propertyStats(p), v = conv(st.value * st.share, p.currency || H, H); if (v != null) items.push([p.name, p.main_home ? 'Main home' : 'Property', v]); }
   for (const iv of q('SELECT * FROM investments')) { const s3 = invStats(iv); if (s3.qty > 0 && s3.valueH != null) items.push([iv.name, (iv.symbol ? iv.symbol + ' · ' : '') + invAcctName(iv.account), s3.valueH]); }
   const byMetal = {}; for (const x of q('SELECT * FROM metal_holdings')) { const s2 = holdingStats(x); if (s2.valueHome != null) byMetal[x.metal] = (byMetal[x.metal] || 0) + s2.valueHome; }
@@ -6014,7 +6022,7 @@ function printReport() {
   const as = q('SELECT * FROM accounts ORDER BY type, abc(name)');
   if (as.length) {
     h += `<h2>Bank accounts, cash & credit cards</h2><table><thead><tr><th>Account</th><th>As of</th><th class="n">Share</th><th class="n">Balance</th></tr></thead><tbody>` +
-      as.map(a => { const b = acctBalance(a.id), v = b ? conv(b.balance * shareOf(a), a.currency || H, H) : null, cr = a.type === 'credit';
+      as.map(a => { const b = acctBalance(a.id), v = b ? conv(shareBal(b, a), a.currency || H, H) : null, cr = a.type === 'credit';
         return `<tr><td>${esc(a.name)}<div class="psub">${a.no_total ? '⊘ not in totals · ' : ''}${ACCT_TYPES[a.type] || ''}${a.institution ? ' · ' + esc(a.institution) : ''}${cr && a.credit_limit ? ' · limit ' + money(a.credit_limit, a.currency || H, { dec: 0 }) : ''}${(a.currency || H) !== H && b ? ' · ' + money(b.balance, a.currency) : ''}</div></td>
           <td>${b ? fmtDate(b.date) : ''}</td>${td(shareLbl(a))}${td(m(v), v < 0 ? 'down' : '')}</tr>`; }).join('') + `</tbody></table>`;
   }
@@ -7083,15 +7091,18 @@ function breakdownData(a, b) {
   /* 2.2: money that really moved only: expected entries (not confirmed yet) are left out of the report */
   /* 2.3: in one account, each transaction on the day it counts THERE (a transfer arrives on its own day) */
   const txs = one ? q("SELECT * FROM transactions WHERE ((account_id=? AND date>=? AND date<=?) OR (to_account_id=? AND account_id<>? AND COALESCE(to_date,date)>=? AND COALESCE(to_date,date)<=?)) AND (nobal IS NULL OR nobal=0) ORDER BY date DESC, id DESC", [one, a, b, one, one, a, b])
-    : q("SELECT * FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=? AND (nobal IS NULL OR nobal=0) ORDER BY date DESC, id DESC", [a, b]);
-  const groups = new Map(), rows = []; let dep = 0, pay = 0, unknownN = 0;
-  for (const t of txs) {
+    : q("SELECT * FROM transactions WHERE kind IN ('in','out') AND date>=? AND date<=? AND (nobal IS NULL OR nobal=0) AND (clr IS NULL OR clr<>'p') ORDER BY date DESC, id DESC", [a, b]);   /* 3.34: as every report: nothing still pending */
+  const corr = corrId(), XC0 = transferCat(), groups = new Map(), rows = []; let dep = 0, pay = 0, unknownN = 0;
+  /* 3.34: a payment split between categories counts in each of them */
+  const list0 = by === 'cat' || by === 'sub' ? txs.flatMap(t => { const sp = t.kind === 'transfer' ? [] : splitParts(t); if (!sp.some(x => x.l.startsWith('cat:'))) return [t]; const used = sp.reduce((x, y) => x + (+y.a), 0), k = used > +t.amount + 0.0005 ? +t.amount / used : 1;
+    const L = sp.map(x => Object.assign({}, t, { amount: +x.a * k, category_id: x.l.startsWith('cat:') ? +x.l.slice(4) : t.category_id })); if (+t.amount - used > 0.0005) L.push(Object.assign({}, t, { amount: +t.amount - used })); return L; }) : txs;
+  for (const t of list0) {
     let v;   /* + deposit, − payment */
     if (one) { v = txEffect(t, one, cur); if (v == null) { unknownN++; continue; } }
-    else { const c = (A[t.account_id] || {}).currency || H, x = convOn(t.amount, c, H, t.date); if (x == null) { unknownN++; continue; } v = x * (t.kind === 'in' ? 1 : -1); }   /* 3.29: at the rate of its day; unknown: said, not counted as 0 */
+    else { const c = (A[t.account_id] || {}).currency || H, x = convOn(t.amount * shareOf(A[t.account_id]), c, H, t.date); if (x == null) { unknownN++; continue; } v = x * (t.kind === 'in' ? 1 : -1); }   /* 3.29: at the rate of its day; unknown: said, not counted as 0 */
     if (!v) continue;
     const top = C.top(t.category_id);
-    if (what === 'ie' && (t.kind === 'transfer' || (top && top.kind === 'save'))) continue;
+    if (what === 'ie' && (t.kind === 'transfer' || (top && (top.kind === 'save' || top.id === corr || top.id === XC0)))) continue;
     if (v > 0) dep += v; else pay -= v;
     const day = one && t.to_account_id === one && t.account_id !== one ? (t.to_date || t.date) : t.date;   /* 3.6: arriving here: its own day */
     if (by === 'tx') { rows.push({ k: t.payee || (t.kind === 'transfer' ? 'Transfer' : C.label(t.category_id)), date: day, sub: t.kind === 'transfer' ? (t.account_id === one ? 'to ' + ((A[t.to_account_id] || {}).name || '') : 'from ' + ((A[t.account_id] || {}).name || '')) : C.label(t.category_id), dep: v > 0 ? v : 0, pay: v < 0 ? -v : 0, id: t.id }); continue; }
@@ -7149,7 +7160,7 @@ function breakdownHtml(a, b) {
         <div class="plr tot"><i></i><span class="pl"><b>Total</b></span><span class="pv"><b>${whole(tot, c)}</b></span><span class="pp">100%</span></div></div></div>`;
     }
   }
-  h += `<p class="sub" style="margin:8px 0 0">${D.one ? 'Everything in and out of this account, in ' + esc(c) + ', transfers included, like a bank statement.' : 'All accounts, in ' + esc(c) + '. Moves between your own accounts are left out (they cancel out).'}${(state.bdWhat || 'all') === 'ie' ? ' Savings, loans and transfers are left out.' : ''}</p></div>`;
+  h += `<p class="sub" style="margin:8px 0 0">${D.one ? 'Everything in and out of this account, in ' + esc(c) + ', transfers included, like a bank statement.' : 'All accounts, in ' + esc(c) + ', your share of shared accounts. Moves between your own accounts are left out (they cancel out).'}${(state.bdWhat || 'all') === 'ie' ? ' Savings, loans and transfers are left out.' : ''}</p></div>`;
   return h;
 }
 document.addEventListener('change', e => { const el = e.target.closest && e.target.closest('select[data-bd]'); if (!el) return; state[el.dataset.bd] = el.value; const st = view().scrollTop; render(); view().scrollTop = st; });
@@ -7574,7 +7585,7 @@ const SET_GROUPS = [['general', '⚙️', 'General', 'Account for new transactio
   ['sync', '🔄', 'Sync and databases', 'Your other devices, other databases', ['Databases', 'Sync between your devices']],
   ['security', '🔒', 'Security', MAC ? 'Passcode' : IOS ? 'Passcode, Face ID or Touch ID' : 'Passcode and fingerprint', ['Security']],
   ['prices', '📈', 'Prices', 'Where prices and rates come from, price history', ['Price sources', 'Price history']],
-  ['stewards', '✝️', 'Stewards', 'Bible verses and reflections', ['Stewards']],
+  ['stewards', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M9.5 5h5M6.5 9h11M8.5 15.5l7 2.6"/></svg>', 'Stewards', 'Bible verses and reflections', ['Stewards']],
   ['updates', '⬆️', 'Updates', 'Version and updates', ['Updates']],
   ['about', 'ℹ️', 'About', 'About the app', ['About']]];
 function settingsNav() {
@@ -9639,10 +9650,10 @@ function rentAuto() {
       for (let g = 0; g < 240 && ym <= T.slice(0, 7); g++, ym = nextYm(ym)) {
         const d = dueIn(ym, p.rent_day); if (d > T) break; if (d < p.rent_from) { last = ym; continue; }
         const rp = per.filter(r => r.start_date <= d && (!r.end_date || r.end_date >= d)).pop();   /* 3.32: two at once (the first was never ended): the one that started last, as in the property's figures */ if (!rp || !(rp.monthly_rent > 0)) { last = ym; continue; }
-        const amt = inAcct(rp.monthly_rent * (k < 1 && !caretaker ? k : 1), p, ra), iid = 'rent:' + p.id + ':' + ym; if (amt == null) break; last = ym;
+        const amt = inAcct(rp.monthly_rent * ownVia(p, ra), p, ra), iid = 'rent:' + p.id + ':' + ym; if (amt == null) break; last = ym;
         if (!have(iid) && !q("SELECT * FROM transactions WHERE link=? AND kind='in' AND (nobal IS NULL OR nobal=0)", [link]).some(x => payMonth(x) === ym)) {   /* 3.15: paid for that month, even late */
           run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,'in',?,?,?,?,?,?,1,?)",
-            [ra.id, d, amt, rp.tenant ? rp.tenant : 'Rent: ' + p.name, rentCat(), 'Expected rent for ' + p.name + (k < 1 && !caretaker ? ' (your share)' : ''), link, iid, Date.now()]); made++; }
+            [ra.id, d, amt, rp.tenant ? rp.tenant : 'Rent: ' + p.name, rentCat(), 'Expected rent for ' + p.name + (ownVia(p, ra) < 1 ? ' (your share)' : ''), link, iid, Date.now()]); made++; }
       }
       if (last && last !== p.rent_last) run('UPDATE properties SET rent_last=? WHERE id=?', [last, p.id]);
     }
@@ -9655,9 +9666,9 @@ function rentAuto() {
         let d; if (it.freq === 'monthly') d = dueIn(ym, it.auto_day); else { const md = it.auto_due || (it.start_date || '').slice(5, 10) || '01-01'; if (ym.slice(5, 7) !== md.slice(0, 2)) { if (dueIn(ym, 1) <= T) last = ym; continue; } d = dueIn(ym, +md.slice(3, 5)); }
         if (d > T) break; if (d < p.rent_from || (it.start_date && d < it.start_date) || (it.end_date && d > it.end_date)) { last = ym; continue; }
         const iid = 'pitem:' + it.id + ':' + (it.freq === 'yearly' ? ym.slice(0, 4) : ym); if (have(iid)) { last = ym; continue; }
-        const amt = inAcct(it.amount * (k < 1 && !caretaker ? k : 1), p, ia); if (amt == null) break; last = ym;
+        const amt = inAcct(it.amount * ownVia(p, ia), p, ia); if (amt == null) break; last = ym;
         run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,?,?,?,?,?,?,?,1,?)",
-          [ia.id, d, inc ? 'in' : 'out', amt, it.note || meta[0], propCat(meta[0], inc), `Expected ${meta[0].toLowerCase()} for ${p.name}${k < 1 && !caretaker ? ' (your share)' : ''}`, kl, iid, Date.now() + 2]); made++;
+          [ia.id, d, inc ? 'in' : 'out', amt, it.note || meta[0], propCat(meta[0], inc), `Expected ${meta[0].toLowerCase()} for ${p.name}${ownVia(p, ia) < 1 ? ' (your share)' : ''}`, kl, iid, Date.now() + 2]); made++;
       }
       if (last && last !== it.auto_last) run('UPDATE property_items SET auto_last=? WHERE id=?', [last, it.id]);
     }
@@ -9737,7 +9748,7 @@ function rentAutoForm(pid) {
     <div class="f2">${field('day', 'Due on day', p.rent_day || 1, 'inputmode="numeric"')}${field('from', 'Starting from', p.rent_from || first, 'type="date"')}</div>
     ${k < 1 ? `<div class="card note" style="margin:6px 0"><b>You own ${shareLbl(p)}.</b> How does the rent reach you?
       <label class="freqo nbo"><input type="radio" name="mode" value="all"${pmode(p) === 'me' ? ' checked' : ''}><span><b>I manage it for both of us</b> (recommended): all the rent comes to me, I pay all the costs, and I pay the other owner their share (${+((1 - k) * 100).toFixed(2)}%) of what is left<small style="display:block">Each month, after the rent and the costs, their share is added as expected: you confirm it paid. When the costs are more than the rent, their part of the costs is added as money they owe you (you can forgive a small one).</small></span></label>
-      <label class="freqo nbo"><input type="radio" name="mode" value="mine"${p.rent_mode === 'mine' ? ' checked' : ''}><span><b>Each of us gets and pays our own share</b><small style="display:block">The expected rent and costs are your share only.</small></span></label>
+      <label class="freqo nbo"><input type="radio" name="mode" value="mine"${p.rent_mode === 'mine' ? ' checked' : ''}><span><b>Each of us gets and pays our own share</b><small style="display:block">The expected rent and costs are your share only (in an account you both share in the same way, the whole amount).</small></span></label>
       <label class="freqo nbo"><input type="radio" name="mode" value="other"${p.rent_mode === 'other' ? ' checked' : ''}><span><b>The other owner takes care of it</b><small style="display:block">They get the rent, pay all the costs, and pay you your share (${+(k * 100).toFixed(2)}%) of what is left. You still see the rent and the costs on the property; each payment from them is counted as your share of the rent less your share of the costs. Choose below the account it is paid into.</small></span></label>
       <div class="f2">${field('coowner', 'Other owner (name, as it shows on the bank statement)', p.coowner || '', 'autocomplete="off"')}${field('pday', 'Their share paid (or yours paid to you) on day', p.payout_day || 31, 'inputmode="numeric"')}</div><p class="hint" style="margin:0">31 = the last day of each month.</p></div>` : ''}
     <h3 class="ieh">Costs</h3>
@@ -9900,7 +9911,6 @@ function newerThan(a, b) { const x = String(a).split('.').map(Number), y = Strin
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; }
 async function checkUpdate(manual) {
   appInfo = appInfo || await native('appInfo', {});
-  if (IOS) { if (manual) toast(MAC ? 'On a Mac, put the new app in Applications in place of the old one.' : 'On an iPhone or iPad, updates come from where you installed the app.'); return; }
   if (appInfo.flathub) { if (manual) toast('This copy comes from Flathub: Software keeps it up to date.'); return; }   /* 1.60: Flathub updates its apps itself */
   const plat = appInfo.platform || 'browser';
   const r = await native('httpGet', { url: UPDATE_URL + '?t=' + Math.floor(Date.now() / 600000) });
@@ -9944,7 +9954,7 @@ function showUpdateBar() {
   else if (st === 'installed') { msg = `<b>KJT Finance ${v}</b> is installed. Restart to use it.`; btn = 'Restart'; }
   else if (st === 'opened') msg = `Press <b>Install</b> in Software to finish updating to ${v}.`;
   else if (st === 'manual') { msg = `<b>KJT Finance ${v}</b> is downloaded. To install it, copy this command, paste it in Terminal and press Enter (your data stays):`; btn = 'Copy the command'; }
-  else { msg = `<b>KJT Finance ${v}</b> is ready${updateInfo.notes ? ': ' + esc(updateInfo.notes) : ''}`; btn = 'Update'; }
+  else { msg = `<b>KJT Finance ${v}</b> is ready${updateInfo.notes ? ': ' + esc(updateInfo.notes) : ''}`; btn = MAC ? 'Download' : IOS ? 'Open' : 'Update'; }
   b.innerHTML = `<span>${msg}</span>${btn ? `<button class="btn" id="upd-go">${btn}</button>` : ''}`;
   b.hidden = false;
   const g = document.getElementById('upd-go'); if (g) g.onclick = st === 'manual' ? () => { native('copyText', { text: updateInfo.command || '' }); toast('Copied: open Terminal, paste it (Ctrl+Shift+V) and press Enter'); } : installUpdate;
@@ -9956,6 +9966,8 @@ async function installUpdate() {
     toast('Downloading the update…');
     const r = await native('installUpdate', { url: updateInfo.url, sha256: updateInfo.sha256 || '' });
     if (r.error) toast('Update not installed: ' + r.error); else toast(appInfo && appInfo.silentUpdate ? 'Installing… the app closes and is updated' : 'Press Update on the screen that opens');
+  } else if (IOS) {   /* 3.34: Apple does not let an app replace itself: the new version is opened for you */
+    const u = MAC ? updateInfo.url : updateInfo.page; if (u) native('openUrl', { url: u }); if (MAC) toast('When it is downloaded: quit KJT Finance, open the file and drag the new app to Applications.');
   } else if (updateInfo.platform === 'linux') {
     updateInfo.state = 'downloading'; showUpdateBar();
     const r = await native('installUpdate', linuxUpdateArgs(true));
@@ -10195,9 +10207,9 @@ function givingPageHtml() {
 }
 function givingData(a, b) {   /* 3.8: from the same actual money as every report: your share, the day's exchange rate, nothing expected or pending */
   const ids = givingCats(), o = { total: 0, by: {}, byCat: {}, n: 0 }; if (!ids.size) return o; const C = cats(), ME = moneyEvents(a, b);
-  for (const e of ME.ev) { if (!e.t || !ids.has(e.t.category_id) || (e.cls !== 'spend' && e.cls !== 'inc')) continue;
-    const v = e.cls === 'spend' ? e.v : -e.v; o.total += v; o.n++; const k = (e.t.payee || '').trim() || C.label(e.t.category_id); o.by[k] = (o.by[k] || 0) + v; o.byCat[e.t.category_id] = (o.byCat[e.t.category_id] || 0) + v; }
-  if (ME.missing.some(m => m.t && ids.has(m.t.category_id))) o.total = null;   /* 3.29: a gift without that day's exchange rate: the total is not known */
+  for (const e of ME.ev) { const ec = e.cat !== undefined ? e.cat : e.t && e.t.category_id; if (!e.t || !ids.has(ec) || (e.cls !== 'spend' && e.cls !== 'inc')) continue;   /* 3.34: a gift that is one part of a split payment counts, and only that part */
+    const v = e.cls === 'spend' ? e.v : -e.v; o.total += v; o.n++; const k = (e.t.payee || '').trim() || C.label(ec); o.by[k] = (o.by[k] || 0) + v; o.byCat[ec] = (o.byCat[ec] || 0) + v; }
+  if (ME.missing.some(m => m.t && (ids.has(m.t.category_id) || splitParts(m.t).some(x => x.l.startsWith('cat:') && ids.has(+x.l.slice(4)))))) o.total = null;   /* 3.29: a gift without that day's exchange rate: the total is not known */
   return o; }
 function givingHtml() {
   const H = home(), y = today().slice(0, 4), ids = givingCats(), cur = givingData(y + '-01-01', today()), last = givingData((+y - 1) + '-01-01', (+y - 1) + '-12-31');

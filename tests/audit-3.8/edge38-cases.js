@@ -32,7 +32,8 @@ test('three-decimal distinct dividend and deposit do not match',2.465,()=>{acct(
 test('property actual all-time net excludes pending rent',0,()=>{acct();prop();add('in',1000,{link:'property:1:rent',clr:'p'});return propertyStats(q('SELECT * FROM properties')[0]).sumNet});
 test('property actual all-time net excludes detail-only expense',0,()=>{acct();prop();add('out',300,{link:'property:1',nobal:1});return propertyStats(q('SELECT * FROM properties')[0]).sumNet});
 test('property actual all-time net excludes pending expense',0,()=>{acct();prop();add('out',300,{link:'property:1',clr:'p'});return propertyStats(q('SELECT * FROM properties')[0]).sumNet});
-test('property personal return respects same joint account ownership',500,()=>{acct();prop();run('UPDATE accounts SET share_pct=50');add('in',1000,{link:'property:1:rent'});return totals().reIncome});
+/* 3.34: was 500. A property that is all yours: its rent is your income, whatever account it lands in; half the CASH is the other account owner's (variants-3.34-audit F2b) */
+test('property personal return follows the ownership of the property',1000,()=>{acct();prop();run('UPDATE accounts SET share_pct=50');add('in',1000,{link:'property:1:rent'});return totals().reIncome});
 test('tax rent only is not counted as other property income control',1000,()=>{acct();prop();add('in',1000,{link:'property:1:rent'});let t=rd('tax',{year:'2026'})[0];return n(t.rows.find(r=>r[1]==='Net'),2)});
 test('property report net does not count rent twice',1000,()=>{acct();prop();add('in',1000,{link:'property:1:rent'});let r=rd('property')[0];return n(r.rows[0],7)});
 test('budget missing FX must not show full budget as available',null,()=>{acct(1,'chequing','USD');let c=cat('Custom food','out');add('out',100,{cat:c});setSetting('budgets',JSON.stringify({[c]:100}));return n(line('budget','Custom food',{month:'2026-11'}),3)});

@@ -24,7 +24,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '3.33'
+VERSION = '3.34'
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME_URI = pathlib.Path(HERE).as_uri()   # 3.31: also right when the home folder's name has a space or an accent
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
