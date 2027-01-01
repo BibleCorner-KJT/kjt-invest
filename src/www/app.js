@@ -7563,7 +7563,7 @@ const SET_GROUPS = [['general', '⚙️', 'General', 'Account for new transactio
   ['look', '🎨', 'Look and feel', 'Colours and themes', ['Look']],
   ['data', '💾', 'Data and backups', 'Export, import, safety copies, backups of accounts, bank files', ['Your data']],
   ['sync', '🔄', 'Sync and databases', 'Your other devices, other databases', ['Databases', 'Sync between your devices']],
-  ['security', '🔒', 'Security', MAC ? 'Passcode and Touch ID' : IOS ? 'Passcode, Face ID or Touch ID' : 'Passcode and fingerprint', ['Security']],
+  ['security', '🔒', 'Security', MAC ? 'Passcode' : IOS ? 'Passcode, Face ID or Touch ID' : 'Passcode and fingerprint', ['Security']],
   ['prices', '📈', 'Prices', 'Where prices and rates come from, price history', ['Price sources', 'Price history']],
   ['stewards', '✝️', 'Stewards', 'Bible verses and reflections', ['Stewards']],
   ['updates', '⬆️', 'Updates', 'Version and updates', ['Updates']],

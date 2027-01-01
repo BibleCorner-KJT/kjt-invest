@@ -46,7 +46,7 @@ for n, js in [('import', "native('importDb',{});"), ('export', "native('exportDb
 S = OUT + '/Sync'; os.makedirs(S, exist_ok=True)
 r = go(READY + "await syncInit(); await syncNow(); await W(4000); const w=await native('syncWrite',{name:'x.txt',b64:'QUJD'}), g=await native('syncRead',{name:'x.txt'}); await native('syncDelete',{name:'x.txt'}); const gone=await native('syncRead',{name:'x.txt'}); return JSON.stringify({w,g,gone})", sync=S); ck('sync folder', '"b64":"QUJD"' in r and '"missing":true' in r and 'KJT Finance data.kjtf' in os.listdir(S), r)
 r = go(READY + "const i=await native('syncInfo',{}); await native('syncForget',{}); return JSON.stringify(i)"); ck('the folder is remembered', '"set":true' in r, r)
-r = go(READY + "return JSON.stringify([await native('bioAvailable',{}), await native('captureReceipt',{})])"); print('NOTE Touch ID and camera:', r)
+r = go(READY + "return JSON.stringify([await native('bioAvailable',{}), await native('captureReceipt',{})])"); ck('Touch ID and the camera are not offered by an unsigned app', '"available":false' in r and 'Could not open the camera' in r, r)
 stop(); os.rename(DB, DB + '.keep'); os.mkdir(DB); go(wait=8); shot('04-unreadable'); stop(); ck('a data file that cannot be read is not replaced', os.path.isdir(DB)); os.rmdir(DB); os.rename(DB + '.keep', DB)
 go(READY + "newPasscodeFlow=async()=>'4826153907'; await securityAction('pin-on'); await saveNow(); return 'ok'"); time.sleep(1); stop()
 E = {f: open(os.path.join(q, f), 'rb').read(6) for q, _, fs in os.walk(D) for f in fs if not f.endswith(('.json', '.bookmark', '.txt'))}; ck('passcode on: the data and every copy are encrypted', len(E) >= 2 and all(v == b'ITENC1' for v in E.values()), E)

@@ -240,7 +240,7 @@ final class MainViewController: UIViewController {
         present(s, animated: true)
     }
     private func camera(_ id: String) {
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return fail(id, AppError("Could not open the camera. Use Add a photo or PDF instead.")) }
+        guard !Store.mac, UIImagePickerController.isSourceTypeAvailable(.camera) else { return fail(id, AppError("Could not open the camera. Use Add a photo or PDF instead.")) }
         let c = UIImagePickerController(); c.sourceType = .camera; c.delegate = self; c.modalPresentationStyle = .fullScreen
         start(id, c)
     }
