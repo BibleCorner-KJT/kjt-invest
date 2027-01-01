@@ -21,5 +21,11 @@
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
       "sha256": "9d325efa594d021c2959bc6f1dfe4752e69da410b38c010a8ab7dd5efa97c04a"
     }
+  },
+  "mac": {
+    "version": "3.32",
+    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-mac.dmg",
+    "sha256": "9b40b1e71be3a62793570a76dc742ac5df0f7b913f289b21ff7549a8191da49d",
+    "notes": "First version for Mac. The same app, the same sums and the same data file as on Android and Linux. Needs macOS 12 or newer."
   }
 }
