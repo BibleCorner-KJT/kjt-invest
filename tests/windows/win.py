@@ -44,7 +44,7 @@ READY = "for (let i=0;i<80 && !APP_READY;i++) await new Promise(r=>setTimeout(r,
 print(platform.platform(), platform.machine(), os.environ.get('PROCESSOR_ARCHITECTURE'), sys.getwindowsversion().product_type, flush=True)
 # ---- the installer and the real app
 ck('it installs without an administrator', setup() == 0 and os.path.exists(APP + '\\' + EXE)); ck('only what the app needs is installed', not [f for f in os.listdir(APP) if f.endswith(('.pdb', '.xml'))], sorted(os.listdir(APP)))
-ck('no test code in the real app', b'KJT_TEST' not in open(APP + '\\' + EXE, 'rb').read().replace(b'\0', b''))
+ck('the licences are there', all(os.path.getsize(APP + '\\' + f) > 500 for f in ('LICENSE.txt', 'WebView2-LICENSE.txt'))); ck('no test code in the real app', b'KJT_TEST' not in open(APP + '\\' + EXE, 'rb').read().replace(b'\0', b''))
 SM = os.environ['APPDATA'] + r'\Microsoft\Windows\Start Menu\Programs\KJT Finance.lnk'; ck('it is in the Start menu', os.path.exists(SM))
 t0 = time.time(); go(app=APP, wait=1); ok = until(lambda: os.path.exists(DB), 60); t1 = round(time.time() - t0, 1); time.sleep(5); shot('01-first-start'); ck('the real app starts and makes its data file', ok and open(DB, 'rb').read(6) == b'SQLite' and P.poll() is None, f'{t1} s')
 Q = subprocess.Popen([APP + '\\' + EXE]); q = until(lambda: Q.poll() is not None, 10); ck('a second start shows the open window, never a second app', q and len(windows()) == 1, windows())
