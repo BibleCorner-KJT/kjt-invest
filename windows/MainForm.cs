@@ -73,7 +73,7 @@ namespace KJTFinance {
             c.NewWindowRequested += (_, e) => e.Handled = true;
             c.DownloadStarting += (_, e) => e.Cancel = true;
             c.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-            c.ContextMenuRequested += Menu;
+            c.ContextMenuRequested += RightClick;
             c.WebMessageReceived += (_, e) => { if (e.Source.StartsWith(Home, StringComparison.Ordinal)) Message(e.TryGetWebMessageAsString()); };
             c.ProcessFailed += Failed;
             c.NavigationCompleted += (_, e) => {
@@ -110,7 +110,7 @@ namespace KJTFinance {
             } catch (Exception) { e.Response = No(); }
         }
         /// <summary>The right mouse button: only cut, copy, paste and the like.</summary>
-        void Menu(object sender, CoreWebView2ContextMenuRequestedEventArgs e) {
+        void RightClick(object sender, CoreWebView2ContextMenuRequestedEventArgs e) {
             var keep = new[] { "undo", "redo", "cut", "copy", "paste", "pasteAndMatchStyle", "selectAll" }; var m = e.MenuItems;
             for (var i = m.Count - 1; i >= 0; i--) if (!keep.Contains(m[i].Name)) m.RemoveAt(i);
             if (m.Count == 0) e.Handled = true;

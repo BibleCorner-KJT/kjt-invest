@@ -7,7 +7,7 @@
 {"name":"property actual all-time net excludes pending rent","expected":0,"actual":0,"pass":true}
 {"name":"property actual all-time net excludes detail-only expense","expected":0,"actual":0,"pass":true}
 {"name":"property actual all-time net excludes pending expense","expected":0,"actual":0,"pass":true}
-{"name":"property personal return follows the ownership of the property","expected":1000,"actual":1000,"pass":true}
+{"name":"property personal return respects same joint account ownership","expected":500,"actual":500,"pass":true}
 {"name":"tax rent only is not counted as other property income control","expected":1000,"actual":1000,"pass":true}
 {"name":"property report net does not count rent twice","expected":1000,"actual":1000,"pass":true}
 {"name":"budget missing FX must not show full budget as available","expected":null,"actual":null,"pass":true}
