@@ -24,7 +24,7 @@ jobs:
           mkdir -p out/setup; MSYS2_ARG_CONV_EXCL='*' "$I" /Q "/DV=$V" "/DSRC=$(cygpath -w "$PWD/out/app")" "/DOUT=$(cygpath -w "$PWD/out/setup")" "$(cygpath -w "$PWD/windows/setup.iss")"; sha256sum out/setup/*.exe src/www/app.js out/app/www/app.js
       - name: Try it
         run: |
-          python -m pip -q install pillow==11.0.0 cryptography==44.0.0; export PYTHONIOENCODING=utf-8
+          python -m pip -q install pillow==11.0.0; export PYTHONIOENCODING=utf-8
           python tests/windows/win.py out/test out/setup/*.exe tests/android-phone/data.sqlite shots/Windows 2>&1 | tee log-Windows.txt; grep -q "RESULT all passed" log-Windows.txt
       - name: Put the results in a branch of their own
         if: always()

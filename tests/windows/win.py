@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2027 The KJT team, Knowing Jesus Today
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""On a Windows build machine whose own data does not matter. Usage: win.py TESTFOLDER SETUP.EXE DATABASE.sqlite OUTDIR   (needs pillow, cryptography)"""
+"""On a Windows build machine whose own data does not matter. Usage: win.py TESTFOLDER SETUP.EXE DATABASE.sqlite OUTDIR   (needs pillow, openssl)"""
 import base64, ctypes, hashlib, json, os, platform, shutil, sqlite3, subprocess, sys, threading, time
 from ctypes import wintypes
 from PIL import ImageGrab
@@ -72,10 +72,9 @@ r = go(READY + "await syncInit(); await syncNow(); await W(4000); const w=await 
 ck('sync folder: write, read and delete work, what is deleted is archived, no other folder is reached', '"b64":"QUJD"' in r and '"missing":true' in r and '-x.txt' in r and r.count('bad file name') == 6 and os.listdir(S) != [], [r, os.listdir(S)])
 r = go(READY + "const i=await native('syncInfo',{}); await native('syncForget',{}); return JSON.stringify([i,await native('syncInfo',{})])"); ck('the folder is remembered, and forgotten when asked', '"set":true' in r and '"set":false' in r, r)
 # ---- updates: only signed, newer and complete ones
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from cryptography.hazmat.primitives import hashes
-K = rsa.generate_private_key(public_exponent=65537, key_size=3072); mod = K.public_key().public_numbers().n; PUB = base64.b64encode(mod.to_bytes(384, 'big')).decode(); sha = hashlib.sha256(open(SETUP, 'rb').read()).hexdigest()
-def sig(v, s): return base64.b64encode(K.sign(f'KJT Finance windows\n{v}\n{s}\n'.encode(), padding.PKCS1v15(), hashes.SHA256())).decode()
+def ssl(*a, data=None): return subprocess.run(['openssl', *a], input=data, capture_output=True, check=True).stdout
+KEY = OUT + '/test-key.pem'; ssl('genrsa', '-out', KEY, '3072'); PUB = base64.b64encode(bytes.fromhex(ssl('rsa', '-in', KEY, '-noout', '-modulus').decode().split('=')[1].strip())).decode(); sha = hashlib.sha256(open(SETUP, 'rb').read()).hexdigest()
+def sig(v, s): return base64.b64encode(ssl('dgst', '-sha256', '-sign', KEY, data=f'KJT Finance windows\n{v}\n{s}\n'.encode())).decode()
 UP = {'url': 'https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/x.exe', 'version': '99.1', 'sha256': sha, 'sig': sig('99.1', sha)}; E = {'KJT_TEST_KEY': PUB, 'KJT_TEST_SETUP': SETUP}
 tries = [dict(UP, url='https://example.com/x.exe'), dict(UP, version='99.2'), dict(UP, version='1.0', sig=sig('1.0', sha)), dict(UP, sha256='0' * 64, sig=sig('99.1', '0' * 64)), dict(UP, sig=''), dict(UP, sig='AAAA')]
 r = json.loads(go(READY + f"const o=[]; for(const a of {json.dumps(tries)}) o.push(await native('installUpdate',a)); o.push(await native('restartApp',{{}})); return JSON.stringify(o)", env=E)); ck('a false, old, changed or unsigned update is refused', len(r) == 7 and all('error' in x for x in r), [x.get('error') for x in r])
