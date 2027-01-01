@@ -1,31 +1,31 @@
 {
   "android": {
-    "version": "3.32",
+    "version": "3.34",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "c0f01a325510788345371511d31029e003f694ad90841a04e23726239f136e89",
-    "notes": "Second safety repair. If one entry was in a sealed account, renaming a payee or changing several entries could lose what you entered afterwards: fixed. A refused entry leaves nothing half saved. Reports say when an amount is not known. New: passcodes of up to 16 digits and a weekly backup reminder. Your entries are not changed."
+    "sha256": "93b81090d221ca88e83f711f8c90d39c60feff416723e60e72278ade05959c7d",
+    "notes": "Audit of every calculation. Shared properties and shared accounts follow one rule on every page; a rent marked not paid gives nobody a share; early and late rent counts in its own month; expected amounts and the Breakdown page show your share; a split gift counts as giving; an unknown balance shows a dash, never 0. Your entries are not changed."
   },
   "linux": {
-    "version": "3.32",
+    "version": "3.34",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "Second safety repair. If one entry was in a sealed account, renaming a payee or changing several entries could lose what you entered afterwards: fixed. A refused entry leaves nothing half saved. Reports say when an amount is not known. New: passcodes of up to 16 digits and a weekly backup reminder. Your entries are not changed.",
+    "notes": "Audit of every calculation. Shared properties and shared accounts follow one rule on every page; a rent marked not paid gives nobody a share; early and late rent counts in its own month; expected amounts and the Breakdown page show your share; a split gift counts as giving; an unknown balance shows a dash, never 0. Your entries are not changed.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "4cc5720e15eedef14c5bbd3e125cd8f880490f4734a69709ba030310db465982"
+      "sha256": "005c764cf79b8fe2356c117355d3cc8d3876aaeb31344e9dfe0914e3507ac0a4"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "eaea12dd8f5eb9436ae89b7736d570164cb3b512ad66256eab8aa4fa563eb683"
+      "sha256": "d14687f8f597ea62a316dd434a94c69bfd893321febcf9442250c6f00cdd937e"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "ce2187b25c6bf72d9bbb43f00d79ab1e3262cab1a8d67c126c0ed9f2303b7422"
+      "sha256": "c14395dd862d23f1516dd825b136f5c9ed753cd2e74671d1471c24e1a41fdd42"
     }
   },
   "mac": {
-    "version": "3.32",
+    "version": "3.34",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-mac.dmg",
-    "sha256": "9b40b1e71be3a62793570a76dc742ac5df0f7b913f289b21ff7549a8191da49d",
-    "notes": "First version for Mac. The same app, the same sums and the same data file as on Android and Linux. Needs macOS 12 or newer."
+    "sha256": "e5270c7dc8253db57e9650f5ff5d9701d8ab19f3ee946b4e93d009ba8ae679f9",
+    "notes": "Audit of every calculation. Shared properties and shared accounts follow one rule on every page; a rent marked not paid gives nobody a share; early and late rent counts in its own month; expected amounts and the Breakdown page show your share; a split gift counts as giving; an unknown balance shows a dash, never 0. Your entries are not changed."
   }
 }
