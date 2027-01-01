@@ -1,25 +1,25 @@
 {
   "android": {
-    "version": "3.31",
+    "version": "3.32",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "eb556230400417804eb65cafbc401887656da1e72619162a07114cb994e3ffb2",
-    "notes": "Safety repair. Your data is never replaced when it cannot be read. A passcode now covers all your databases and copies. Investments keep their price in the evening. A sealed account no longer stops other repeating payments. Your entries are not changed."
+    "sha256": "c0f01a325510788345371511d31029e003f694ad90841a04e23726239f136e89",
+    "notes": "Second safety repair. If one entry was in a sealed account, renaming a payee or changing several entries could lose what you entered afterwards: fixed. A refused entry leaves nothing half saved. Reports say when an amount is not known. New: passcodes of up to 16 digits and a weekly backup reminder. Your entries are not changed."
   },
   "linux": {
-    "version": "3.31",
+    "version": "3.32",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "Safety repair. Your data is never replaced when it cannot be read. A passcode now covers all your databases and copies. Investments keep their price in the evening. A sealed account no longer stops other repeating payments. Your entries are not changed.",
+    "notes": "Second safety repair. If one entry was in a sealed account, renaming a payee or changing several entries could lose what you entered afterwards: fixed. A refused entry leaves nothing half saved. Reports say when an amount is not known. New: passcodes of up to 16 digits and a weekly backup reminder. Your entries are not changed.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "432038081b448ef2ab3a823aa1c2840cf2b0e65044b00ba7b6aad8cd1f48cf73"
+      "sha256": "4cc5720e15eedef14c5bbd3e125cd8f880490f4734a69709ba030310db465982"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "e3fc866004b949ea3b3b2aed6087041f72b4b14125692fc78ae681ad5615cf8c"
+      "sha256": "eaea12dd8f5eb9436ae89b7736d570164cb3b512ad66256eab8aa4fa563eb683"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "9d325efa594d021c2959bc6f1dfe4752e69da410b38c010a8ab7dd5efa97c04a"
+      "sha256": "ce2187b25c6bf72d9bbb43f00d79ab1e3262cab1a8d67c126c0ed9f2303b7422"
     }
   },
   "mac": {
