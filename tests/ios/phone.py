@@ -28,9 +28,11 @@ def rows(p):
         if t not in ('settings', 'fx', 'fx_history', 'prices', 'price_history', 'journal', 'postings'): r[t] = sorted(map(repr, c.execute(f'SELECT * FROM "{t}"')))
     c.close(); return r
 READY = "for (let i=0;i<80 && !APP_READY;i++) await new Promise(r=>setTimeout(r,500)); const W=ms=>new Promise(r=>setTimeout(r,ms)); "
-sim('install', U, APP); go(wait=20); shot('01-first-start')
+sim('install', U, APP); T0 = time.time(); go(wait=20)
 D = sim('get_app_container', U, ID, 'data') + '/Library/Application Support/kjt-invest'; DB = D + '/portfolio.sqlite'
-ck('a first start makes its data file', os.path.exists(DB) and open(DB, 'rb').read(6) == b'SQLite')
+while time.time() - T0 < 180 and not os.path.exists(DB): time.sleep(1)   # a simulator that has just started can be slow
+T1 = round(time.time() - T0); time.sleep(4); shot('01-first-start')
+ck('a first start makes its data file', os.path.exists(DB) and open(DB, 'rb').read(6) == b'SQLite', '%d s' % T1)
 stop(); shutil.copy(DATA, DB); go(READY + "return 'ok'"); time.sleep(3); a = rows(DB); src = rows(DATA)
 lost = [t for t in src if t in a and len(a[t]) < len(src[t])]; ck('every record of the older app is there', not lost and sum(map(len, src.values())) >= 60, f'{sum(map(len, src.values()))} -> {sum(map(len, a.values()))} {lost}')
 r = go(open(HERE + '/inside.js').read()); print(r, flush=True); bad += [x for x in r.split('\n') if x.startswith('FAIL')]; stop(); b = rows(DB); ck('…and unchanged after all that', a == b, [t for t in a if a[t] != b.get(t)])
