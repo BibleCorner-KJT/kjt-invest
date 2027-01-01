@@ -27,5 +27,12 @@
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-mac.dmg",
     "sha256": "e5270c7dc8253db57e9650f5ff5d9701d8ab19f3ee946b4e93d009ba8ae679f9",
     "notes": "Audit of every calculation. Shared properties and shared accounts follow one rule on every page; a rent marked not paid gives nobody a share; early and late rent counts in its own month; expected amounts and the Breakdown page show your share; a split gift counts as giving; an unknown balance shows a dash, never 0. Your entries are not changed."
+  },
+  "windows": {
+    "version": "3.34",
+    "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-windows-setup.exe",
+    "sha256": "c200d67eaa72f2fdb538a3f7f57225e619a127084982a80a86355d072c2f73c0",
+    "sig": "Ii5AFEujZBrbDZHTu913FvICcLapKb1d3rFSvJV0zFG4Vrc0dSTVxG40s5am89qBGXB120pyFVtFxeYHMqBWjaHtHqKOn5D7nzjWiIwhTEtwpktF5OKAEXb3/iTzxzRtPGNokS/+t+L3znRlr1iksfNhM2pEUWrBrVqqKqn0Lrt5B8QoR0FefH97MPUaJXyIYeCRbHYqug05EtBmBTEp5g+g36BPjtxtCsKEm+ui2vJZsREtOme2r/xMP/vrcR30VCHEHBz+TUijC7P+Rzjm5HybPPgtRDN7S0odkBYOBuWL6/A+YGdGQipNDGJtaCT0OoWBSRsL8kT7YZFz8vVNTvmj3JCOji6o2dLmxYsOkn1s3pAPt1lgcRfKUrRlQ6L5usMpWwxXfACI1UxRw6tdKYgdu/BQ3H0Pr0jMXZipsIwySG7MpeXTroQqP+sv13xwvAZ9ZW4c6XqxW20IsYnxTHS1xqIlWPHhoAYuOE1C0a/JMg+LDZRoSpcdbFpXOg7GUsJPeei3xbrHTqt3bmv+FdLTlH/Q1YI6NeN1jcc+WT4ce5g7HQHXdc2XiX4bBFrMo/3x7HM/BE+RUB30hvARi9eP1YsE0UA/nM2LkM4WfEZDmudEet0folDWDB8ZwsIfa6AdccCB3TYfdo1kRi8bFKPKFJBke+ZLU2R2DnvUwnI=",
+    "notes": "First version for Windows. The same app, the same sums and the same data file as on Android, Linux and Mac. Needs Windows 10 or 11."
   }
 }
