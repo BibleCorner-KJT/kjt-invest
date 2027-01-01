@@ -25,7 +25,7 @@ Release APK SHA-256: 50dcaa64778090df093b3e1a986584d31b127b85afb9fb4658cfd03ed63
 - `today.knowingjesus.Invest.yml`: the Flatpak manifest; `.github/workflows/channel.yml` builds the Flatpaks (x86_64 and aarch64) and signs the update channel with the GPG key kept only in the GitHub secret FLATPAK_GPG_KEY; `flathub/`: the Flathub submission copy.
 - `tools/build-android.sh`: builds and signs the APK (`aapt2`, `d8`, `zipalign`, `apksigner`): `sh tools/build-android.sh 3.25 <keystore> <password-file>`.
 - `packaging/package-linux-zip.sh`, `packaging/linux-install.sh`: make and install the Linux zip.
-- `ios/`: the iPhone, iPad and Mac app (see `ios/README.md`).
+- `mac/`: the Mac app (see `mac/README.md`).
 - `tests/`: browser test suites (Playwright; run against `src/www` served on localhost:8765) and the audit harnesses (`tests/audit-3.8/*.cjs`).
 - `docs/schema-3.25.sql`: the full SQLite schema (37 tables, indexes, 91 triggers) as the app creates it.
 

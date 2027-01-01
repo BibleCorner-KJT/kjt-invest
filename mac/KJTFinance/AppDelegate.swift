@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import UIKit
 
-/// KJT Finance (Knowing Jesus Today) for iPhone and iPad: shows the app's screens (src/www, the same as Android and Linux)
+/// KJT Finance (Knowing Jesus Today) for the Mac: shows the app's screens (src/www, the same as Android and Linux)
 /// and gives them a few native abilities. No analytics, no accounts, no other network use.
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {

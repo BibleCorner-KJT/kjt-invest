@@ -65,8 +65,8 @@ final class MainViewController: UIViewController {
         c.userContentController.add(bridge, name: "native")
         c.dataDetectorTypes = []
         c.allowsInlineMediaPlayback = true
-        /* the page knows it is on an iPhone or iPad; typing in a field does not zoom the page */
-        let js = "window.KJT_IOS='\(Store.mac ? "mac" : "ios")';document.addEventListener('DOMContentLoaded',()=>{const m=document.querySelector('meta[name=viewport]');if(m)m.content+=', maximum-scale=1';});"
+        /* the page knows it is on a Mac; typing in a field does not zoom the page */
+        let js = "window.KJT_MAC=true;document.addEventListener('DOMContentLoaded',()=>{const m=document.querySelector('meta[name=viewport]');if(m)m.content+=', maximum-scale=1';});"
         c.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: view.bounds, configuration: c)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -104,7 +104,7 @@ final class MainViewController: UIViewController {
         s.addSubview(i); w.addSubview(s); shade = s
     }
 
-    /// The app was left: iOS gives a little time, and the last change is written in it.
+    /// The app was left: the system gives a little time, and the last change is written in it.
     func saveInBackground() {
         cover(true)
         guard ready else { return }
@@ -153,7 +153,7 @@ final class MainViewController: UIViewController {
         case "getPrefs":
             onDisk(id) { let f = Store.dir.appendingPathComponent("prefs.json"); return ["json": Store.exists(f) ? String(decoding: try Data(contentsOf: f), as: UTF8.self) : "{}"] }
         case "setPrefs": onDisk(id) { try Store.write(Data((a["json"] as? String ?? "{}").utf8), to: Store.dir.appendingPathComponent("prefs.json")); return ["ok": true] }
-        case "appInfo": reply(id, ["platform": Store.mac ? "mac" : "ios", "version": VERSION])
+        case "appInfo": reply(id, ["platform": "mac", "version": VERSION])
         case "httpGet": get(id, a, "KJTFinance/" + VERSION) { r, d in ["status": r.statusCode, "body": String(decoding: d, as: UTF8.self)] }
         case "httpGetB64":
             get(id, a, "Mozilla/5.0") { r, d in
@@ -178,7 +178,7 @@ final class MainViewController: UIViewController {
         case "importDb": importFile(id, a)
         case "syncPick": pick(id, UIDocumentPickerViewController(forOpeningContentTypes: [.folder]), folder: true)
         case "captureReceipt": camera(id)
-        case "finishApp", "closeNow", "closeCancel": reply(id, ["ok": true])   // an iPhone app does not close itself
+        case "finishApp", "closeNow", "closeCancel": reply(id, ["ok": true])   // the Mac closes the app itself
         default: reply(id, ["error": "unknown command"])
         }
     }
@@ -195,7 +195,7 @@ final class MainViewController: UIViewController {
     }
 
     // ---------- windows of the phone: print, files, photos, camera ----------
-    private func anchor(_ p: UIPopoverPresentationController?) {   // an iPad shows these as a small window that needs a place
+    private func anchor(_ p: UIPopoverPresentationController?) {   // the Mac shows these as a small window that needs a place
         p?.sourceView = view; p?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1); p?.permittedArrowDirections = []
     }
     private func start(_ id: String, _ vc: UIViewController, exporting: Bool = false, folder: Bool = false) {
@@ -276,7 +276,7 @@ extension MainViewController: WKNavigationDelegate, WKUIDelegate {
         SelfTest.start(v)
         #endif
     }
-    /* iOS stopped the page to free memory: it opens again from the saved file */
+    /* the system stopped the page to free memory: it opens again from the saved file */
     func webViewWebContentProcessDidTerminate(_ v: WKWebView) { ready = false; v.load(URLRequest(url: Files.home)) }
 }
 
@@ -289,7 +289,7 @@ extension MainViewController: UIDocumentPickerDelegate, PHPickerViewControllerDe
             var o: [String: Any]
             do {
                 if q.folder { try Store.syncSet(u); o = ["ok": true, "label": u.lastPathComponent] } else {
-                    let ok = u.startAccessingSecurityScopedResource(); defer { if ok { u.stopAccessingSecurityScopedResource() }; try? FileManager.default.removeItem(at: u) }   // the copy iOS made for the app
+                    let ok = u.startAccessingSecurityScopedResource(); defer { if ok { u.stopAccessingSecurityScopedResource() }; try? FileManager.default.removeItem(at: u) }   // the copy the system made for the app
                     if (try u.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 200 * 1024 * 1024 { throw AppError("file too large") }
                     o = ["b64": try Data(contentsOf: u).base64EncodedString(), "name": u.lastPathComponent]
                 }

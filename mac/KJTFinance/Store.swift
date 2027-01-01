@@ -4,7 +4,7 @@ import Foundation
 
 struct AppError: LocalizedError { let text: String; init(_ t: String) { text = t }; var errorDescription: String? { text } }
 
-/// The app's own files. They stay in the app's private folder, are encrypted by the iPhone while it is locked,
+/// The app's own files. They stay in the app's private folder, are encrypted by the Mac while it is locked,
 /// and are left out of iCloud and computer backups (as on Android). On a Mac only your own user can read them, and your Time Machine keeps them.
 enum Store {
     #if targetEnvironment(macCatalyst)

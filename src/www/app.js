@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* KJT Finance 3.34 (Knowing Jesus Today) - one screen code for the Android, Linux and iPhone apps.
+/* KJT Finance 3.34 (Knowing Jesus Today) - one screen code for the Android, Linux and Mac apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
 const APP_VERSION = '3.34';
 const SCHEMA = 11;
-const IOS = !!window.KJT_IOS, MAC = window.KJT_IOS === 'mac', BIO_NAME = MAC ? 'Touch ID' : IOS ? 'Face ID / Touch ID' : 'Fingerprint';   /* Apple: iPhone, iPad and Mac */
+const MAC = !!window.KJT_MAC, BIO_NAME = MAC ? 'Touch ID' : 'Fingerprint';
 const OZT_G = 31.1034768;
 const METALS = [
   { sym: 'XAU', name: 'Gold', purity: 0.9999 },
@@ -2576,13 +2576,13 @@ function renderMore() {
     <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF, CSV, CAMT.053 or MT940), or use a spreadsheet (Excel or LibreOffice), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
     <div class="btns"><button class="btn" data-act="bank-import">Import bank file</button></div>
     ${importsHtml()}
-    <h3 class="ieh">Printable report</h3><p class="sub">A clean summary on paper: net worth, every holding, income & expenses, bills coming. Print it, or ${MAC ? 'choose "Save as PDF" in the print window to keep a PDF.' : IOS ? 'press Share on the print screen to keep a PDF.' : 'choose "Save as PDF" (Android) / "Print to File" (Linux) to keep a PDF.'}</p>
+    <h3 class="ieh">Printable report</h3><p class="sub">A clean summary on paper: net worth, every holding, income & expenses, bills coming. Print it, or ${MAC ? 'choose "Save as PDF" in the print window to keep a PDF.' : 'choose "Save as PDF" (Android) / "Print to File" (Linux) to keep a PDF.'}</p>
     <div class="btns"><button class="btn" data-act="print-report">Print or save as PDF</button></div>
     <h3 class="ieh">For a spreadsheet (CSV)</h3><p class="sub">Opens in LibreOffice Calc, Excel or Google Sheets. Amounts in each item's own currency, with your share.</p>
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
   h += `<div class="card"><h3 class="ieh" style="margin-top:0">Start fresh</h3><p class="sub">Erases everything on this device (accounts, transactions, assets, loans…) so you can import again cleanly. Your settings stay. Export a backup first.</p>
     <div class="btns"><button class="btn light" data-act="bal-check">Are my balances right?</button><button class="btn light" data-act="books">The books (double entry)</button><button class="btn danger" data-act="start-fresh">Erase everything and start fresh</button></div></div>`;
-  if (IOS) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION} for ${MAC ? 'Mac. When a new version is ready, the app tells you: press Download, then drag the new app to Applications in place of the old one.' : 'iPhone and iPad. Updates come from where you installed it.'} Your data stays. Last checked ${when(getSetting('update_checked'))}.</p><div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">' + (MAC ? 'Download' : 'Open') + '</button>' : ''}</div></div>`;
+  if (MAC) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION} for Mac. When a new version is ready, the app tells you: press Download, then drag the new app to Applications in place of the old one. Your data stays. Last checked ${when(getSetting('update_checked'))}.</p><div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Download</button>' : ''}</div></div>`;
   else if (appInfo && appInfo.flathub) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION}, installed from Flathub. Software (or <code>flatpak update</code>) keeps it up to date.</p></div>`;
   else h += `<h2 class="sect">Updates</h2><div class="card">
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
@@ -3476,7 +3476,7 @@ async function unlockLoop(opening) {
         if (opening) { const o = await decryptWith(opening, null, raw); if (o) { hideLock(); return o; } }
         else if (CRYPT && raw.every((x, i) => x === CRYPT.raw[i])) { hideLock(); return true; }
         msg = BIO_NAME + ' unlock needs setting up again (More › Security)';
-      } else msg = r.error === 'changed' ? (IOS ? 'Your face or fingers changed on this device: use your passcode, then turn it on again in Security' : 'Fingerprints changed: use your passcode, then turn fingerprint on again') : (r.error ? '' : '');
+      } else msg = r.error === 'changed' ? (MAC ? 'The fingers of this Mac changed: use your passcode, then turn it on again in Security' : 'Fingerprints changed: use your passcode, then turn fingerprint on again') : (r.error ? '' : '');
       continue;
     }
     if (v == null) continue;
@@ -3572,13 +3572,13 @@ async function securityCard() {
       <div class="btns"><button class="btn light" data-act="pin-change">Change passcode</button><button class="btn danger" data-act="pin-off">Turn off</button></div>`
     : `<p class="sub">Protect the app with a number passcode. Your data file is then encrypted, and so are your exports. If you forget the passcode, nobody can open the data, so keep an exported backup and remember the passcode.</p>
       <div class="btns"><button class="btn" data-act="pin-on">Turn on passcode</button></div>`}
-    ${MAC ? '' : `<div class="switch"><span>${IOS ? 'Hide the app in the list of open apps' : 'Block screenshots and screen recording'}${on ? ' (always on with a passcode)' : ''}</span><input type="checkbox" id="set-shots"${on || PREFS.noShots ? ' checked' : ''}${on ? ' disabled' : ''}></div>
-    <p class="sub" style="margin:4px 0 0">${IOS ? 'An iPhone does not let an app stop screenshots.' : "Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots."}</p>`}</div>`;
+    ${MAC ? '' : `<div class="switch"><span>Block screenshots and screen recording${on ? ' (always on with a passcode)' : ''}</span><input type="checkbox" id="set-shots"${on || PREFS.noShots ? ' checked' : ''}${on ? ' disabled' : ''}></div>
+    <p class="sub" style="margin:4px 0 0">Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots.</p>`}</div>`;
 }
 function bindSecurity() {
   const b = document.getElementById('set-bio'); if (b) b.onchange = () => securityAction(b.checked ? 'bio-on' : 'bio-off');
   const l = document.getElementById('set-lock'); if (l) l.onchange = () => { PREFS.lockAfter = +l.value; savePrefs(); };
-  const sh = document.getElementById('set-shots'); if (sh) sh.onchange = () => { PREFS.noShots = sh.checked; savePrefs(); native('secure', { on: !!CRYPT || PREFS.noShots }); toast(IOS ? (sh.checked ? 'Hidden in the list of open apps' : 'Shown in the list of open apps') : sh.checked ? 'Screenshots are blocked' : 'Screenshots are allowed'); };
+  const sh = document.getElementById('set-shots'); if (sh) sh.onchange = () => { PREFS.noShots = sh.checked; savePrefs(); native('secure', { on: !!CRYPT || PREFS.noShots }); toast(sh.checked ? 'Screenshots are blocked' : 'Screenshots are allowed'); };
 }
 
 /* ---------------- income and expenses, everything together ----------------
@@ -4948,7 +4948,7 @@ function txForm(id, copyOf, preset) {
     <label class="f"><span>Notes</span><textarea name="note" rows="3" placeholder="Anything to remember about this transaction (cheque number, what it was for…)">${esc(t.note || '')}</textarea></label>
     <div class="f2"><label class="f"><span>Payment method</span><select name="method">${Object.entries(METHODS).map(([k, l]) => `<option value="${k}"${(t.method || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Tags (optional)</span><input name="tags" value="${esc(t.tags || '')}" list="tagl" autocomplete="off" placeholder="e.g. trip 2026, tax"></label></div><datalist id="tagl">${allTags().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
-    <div class="attbox"><div class="attlist">${id ? attachRows(t0.uid) : ''}</div><button type="button" class="btn light small" data-f="attach">📎 Add a photo or PDF of the receipt</button>${window.AndroidNative || (IOS && !MAC) ? ' <button type="button" class="btn light small" data-f="attach-camera">📷 Take receipt photo</button>' : ''}</div>
+    <div class="attbox"><div class="attlist">${id ? attachRows(t0.uid) : ''}</div><button type="button" class="btn light small" data-f="attach">📎 Add a photo or PDF of the receipt</button>${window.AndroidNative ? ' <button type="button" class="btn light small" data-f="attach-camera">📷 Take receipt photo</button>' : ''}</div>
     <label class="f"><span>Linked to something you own (optional)</span><select name="link">${linkOptions(t.link && t.link !== 'split' ? t.link : '').replace('</select>', '')}<option value="split"${t.link === 'split' ? ' selected' : ''}>➗ Split between categories or places…</option></select></label>
     <label class="f" id="formonth-wrap"${/:(payout|rent)$/.test(t.link || '') ? '' : ' hidden'}><span>For the month of (a late or early payment)</span><input type="month" name="for_month" value="${esc(t.date ? payMonth(t) : '')}"></label>
     <div class="splitbox" hidden><p class="sub" style="margin:0 0 6px">Divide this payment between properties (or their costs). Only how it is counted changes: the amount and the balance stay as they are.</p><div class="splrows"></div>
@@ -7583,7 +7583,7 @@ const SET_GROUPS = [['general', '⚙️', 'General', 'Account for new transactio
   ['look', '🎨', 'Look and feel', 'Colours and themes', ['Look']],
   ['data', '💾', 'Data and backups', 'Export, import, safety copies, backups of accounts, bank files', ['Your data']],
   ['sync', '🔄', 'Sync and databases', 'Your other devices, other databases', ['Databases', 'Sync between your devices']],
-  ['security', '🔒', 'Security', MAC ? 'Passcode' : IOS ? 'Passcode, Face ID or Touch ID' : 'Passcode and fingerprint', ['Security']],
+  ['security', '🔒', 'Security', MAC ? 'Passcode' : 'Passcode and fingerprint', ['Security']],
   ['prices', '📈', 'Prices', 'Where prices and rates come from, price history', ['Price sources', 'Price history']],
   ['stewards', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M9.5 5h5M6.5 9h11M8.5 15.5l7 2.6"/></svg>', 'Stewards', 'Bible verses and reflections', ['Stewards']],
   ['updates', '⬆️', 'Updates', 'Version and updates', ['Updates']],
@@ -8418,7 +8418,7 @@ function syncCard() {
       <p class="sub">Changes from your other devices come in by themselves while the app is open; changes made at the same time on two devices are combined.</p>
       <div class="btns"><button class="btn" data-act="sync-now">Sync now</button><button class="btn light" data-act="sync-stop">Stop syncing</button></div>`
     : `<p class="sub">Keep the same data on your phone and computer, privately: no account and no cloud.</p>
-      <ol class="steps"><li>Install <b>Syncthing</b> on each device (Android: <b>Syncthing-Fork</b> from F-Droid; iPhone: an app that works with Syncthing, such as <b>Möbius Sync</b>; Fedora: from Software; postmarketOS: the <i>syncthing</i> package).</li>
+      <ol class="steps"><li>Install <b>Syncthing</b> on each device (Android: <b>Syncthing-Fork</b> from F-Droid; Mac: <b>Syncthing for macOS</b> from syncthing.net; Fedora: from Software; postmarketOS: the <i>syncthing</i> package).</li>
       <li>In Syncthing, share one folder between your devices, for example <i>KJT Finance</i>.</li>
       <li>Here, choose that folder. Do the same on each device.</li></ol>
       <div class="btns"><button class="btn" data-act="sync-setup">Choose the sync folder</button></div>`) +
@@ -9954,7 +9954,7 @@ function showUpdateBar() {
   else if (st === 'installed') { msg = `<b>KJT Finance ${v}</b> is installed. Restart to use it.`; btn = 'Restart'; }
   else if (st === 'opened') msg = `Press <b>Install</b> in Software to finish updating to ${v}.`;
   else if (st === 'manual') { msg = `<b>KJT Finance ${v}</b> is downloaded. To install it, copy this command, paste it in Terminal and press Enter (your data stays):`; btn = 'Copy the command'; }
-  else { msg = `<b>KJT Finance ${v}</b> is ready${updateInfo.notes ? ': ' + esc(updateInfo.notes) : ''}`; btn = MAC ? 'Download' : IOS ? 'Open' : 'Update'; }
+  else { msg = `<b>KJT Finance ${v}</b> is ready${updateInfo.notes ? ': ' + esc(updateInfo.notes) : ''}`; btn = MAC ? 'Download' : 'Update'; }
   b.innerHTML = `<span>${msg}</span>${btn ? `<button class="btn" id="upd-go">${btn}</button>` : ''}`;
   b.hidden = false;
   const g = document.getElementById('upd-go'); if (g) g.onclick = st === 'manual' ? () => { native('copyText', { text: updateInfo.command || '' }); toast('Copied: open Terminal, paste it (Ctrl+Shift+V) and press Enter'); } : installUpdate;
@@ -9966,7 +9966,7 @@ async function installUpdate() {
     toast('Downloading the update…');
     const r = await native('installUpdate', { url: updateInfo.url, sha256: updateInfo.sha256 || '' });
     if (r.error) toast('Update not installed: ' + r.error); else toast(appInfo && appInfo.silentUpdate ? 'Installing… the app closes and is updated' : 'Press Update on the screen that opens');
-  } else if (IOS) {   /* 3.34: Apple does not let an app replace itself: the new version is opened for you */
+  } else if (MAC) {   /* 3.34: a Mac does not let an app replace itself: the new version is opened for you */
     const u = MAC ? updateInfo.url : updateInfo.page; if (u) native('openUrl', { url: u }); if (MAC) toast('When it is downloaded: quit KJT Finance, open the file and drag the new app to Applications.');
   } else if (updateInfo.platform === 'linux') {
     updateInfo.state = 'downloading'; showUpdateBar();

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Runs inside the iPhone app (test build): every ability the screens ask of the phone
+// Runs inside the Mac app (test build): every ability the screens ask of the Mac
 const R = [], ck = (n, c, i) => R.push((c ? 'PASS ' : 'FAIL ') + n + (i === undefined ? '' : '  ' + JSON.stringify(i).slice(0, 300))), W = ms => new Promise(r => setTimeout(r, ms));
 try {
 for (let i = 0; i < 60 && !APP_READY; i++) await W(500);
 ck('the app opened', APP_READY, document.getElementById('view').innerText.slice(0, 120)); ck('fast database engine', typeof WebAssembly === 'object' && !document.querySelector('script[src="sql-asm.js"]')); ck('the file is read directly', STARTT.how === 'direct', STARTT);
-ck('encryption is there', !!(window.crypto && crypto.subtle)); ck('it knows it is an iPhone', IOS && (await native('appInfo', {})).platform === (MAC ? 'mac' : 'ios'));
+ck('encryption is there', !!(window.crypto && crypto.subtle)); ck('it knows it is a Mac', MAC && (await native('appInfo', {})).platform === 'mac');
 setSetting('auto_prices', '0');
 const big = bytesToB64(crypto.getRandomValues(new Uint8Array(60000))).repeat(1); await native('fileWrite', { name: 'zz-test', b64: big });
 ck('own files: write, read, list, delete', (await native('fileRead', { name: 'zz-test' })).b64 === big && (await native('fileList', { prefix: 'zz' })).files.length === 1 && (await native('fileDelete', { name: 'zz-test' })).ok && !(await native('fileRead', { name: 'zz-test' })).b64);
@@ -24,7 +24,7 @@ const sums = q('SELECT id FROM accounts ORDER BY id').map(a => { const b = acctB
 /* what fits the screen */
 const T = ['overview', 'assetsgroup', 'money', 'markets', 'stewardship', 'more']; const wide = []; for (const t of T) { state.tab = t; render(); await W(700); if (document.documentElement.scrollWidth > innerWidth + 1) wide.push(t); } ck('every page fits the screen', !wide.length, [innerWidth, wide]);
 const cs = getComputedStyle(document.documentElement), top = document.getElementById('top').getBoundingClientRect(), bt = document.getElementById('settings').getBoundingClientRect(); ck('the top bar keeps clear of the notch', bt.top > (MAC ? 5 : 25), bt.top);
-ck('Settings speak of the iPhone', /for (iPhone and iPad|Mac)/.test(document.getElementById('view').textContent)); const sec = await securityCard(); ck('…and Security too', (MAC || /list of open apps/.test(sec)) && !/Works on Android/.test(sec));
+ck('Settings speak of the Mac', /for Mac/.test(document.getElementById('view').textContent)); const sec = await securityCard(); ck('…and Security too', (MAC || /list of open apps/.test(sec)) && !/Works on Android/.test(sec));
 state.tab = 'overview'; render();
 } catch (e) { R.push('FAIL threw ' + (e.stack || e)); }
 return R.join('\n');

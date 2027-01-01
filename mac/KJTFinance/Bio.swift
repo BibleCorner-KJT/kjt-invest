@@ -4,8 +4,8 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Face ID / Touch ID: a copy of the data key in this iPhone's keychain, released only after the owner's face or finger.
-/// It never leaves the device, and iOS itself removes it when a face or finger is added or the phone's code is turned off.
+/// Touch ID: a copy of the data key in this Mac's keychain, released only after the owner's face or finger.
+/// It never leaves the device, and the system itself removes it when a face or finger is added or the Mac's password is turned off.
 enum Bio {
     private static let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "today.knowingjesus.invest", kSecAttrAccount as String: "unlock", kSecUseDataProtectionKeychain as String: true]
 
