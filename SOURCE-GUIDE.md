@@ -48,3 +48,4 @@ Before replacing a whole database, the app keeps a copy (`keepBeforeReplace`), a
 3.25 was published to the self-update channel on 2026-12-18. As requested, no further production release is made until the financial repair has been verified.
 
 - All browser checks: `sh tests/run-browser.sh`; random taps: `node tests/monkey-3.32.js`; the real Linux window: `python3 tests/linux-window-3.32.py <app folder> tests/android-phone/data.sqlite <picture.png>`.
+- Independent calculators (nothing shared with the app's code): `node tests/property-oracle.js`, `node tests/assets-oracle.js`. Run both after any change to a calculation.

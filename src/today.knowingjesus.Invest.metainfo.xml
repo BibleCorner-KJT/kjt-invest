@@ -38,6 +38,11 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.33" date="2027-01-01">
+      <description>
+        <p>Audit of every calculation. Shared properties: a rent marked not paid no longer gives the other owner a share of it; "settled" only when really paid or forgiven. Rent paid early or late counts in the month it is for. A payment still pending, or without an exchange rate, is never counted as paid or as 0. GICs and bonds keep what they earned when cashed. Runway, debts and forecast say when a balance is not known. Your entries are not changed.</p>
+      </description>
+    </release>
     <release version="3.32" date="2026-12-31">
       <description>
         <p>Second safety repair. Changing several entries or renaming a payee is now all or nothing: before, if one entry was in a sealed account, what you entered afterwards could be lost. Rent, costs and shares keep their own property on every device. Amounts such as 1.234 are never read as 1.23. Reports say when an amount is not known. An entry that is refused leaves nothing half saved; a repeating payment needs its next date; a new tenant's rent is the one expected; changing an account's currency asks first. New: passcodes of up to 16 digits, and a weekly backup reminder.</p>

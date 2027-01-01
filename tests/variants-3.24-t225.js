@@ -5,7 +5,7 @@ const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 (async () => { const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 400, height: 900 } })).newPage();
 const errs = []; p.on('pageerror', e => errs.push(e.message));
 await p.route(/^https:\/\/(?!localhost)/, r => r.abort());
-await p.goto('http://localhost:8765/index.html'); await p.waitForTimeout(1300);
+await p.clock.install({ time: new Date('2026-12-20T12:00:00') }); await p.goto('http://localhost:8765/index.html'); await p.waitForTimeout(1300);
 const R = await p.evaluate(async () => { const res = []; const ok = (n, c, i) => res.push((c ? 'PASS ' : 'FAIL ') + n + (i != null ? '  [' + i + ']' : '')); const W = ms => new Promise(r => setTimeout(r, ms)); try {
   setSetting('auto_update', '0'); setSetting('auto_prices', '0');
   const T = today(), ym = T.slice(0, 7), mAgo = n => ymAdd(ym, -n);

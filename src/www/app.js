@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* KJT Finance 3.32 (Knowing Jesus Today) - one screen code for the Android, Linux and iPhone apps.
+/* KJT Finance 3.33 (Knowing Jesus Today) - one screen code for the Android, Linux and iPhone apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.32';
+const APP_VERSION = '3.33';
 const SCHEMA = 11;
 const IOS = !!window.KJT_IOS, MAC = window.KJT_IOS === 'mac', BIO_NAME = MAC ? 'Touch ID' : IOS ? 'Face ID / Touch ID' : 'Fingerprint';   /* Apple: iPhone, iPad and Mac */
 const OZT_G = 31.1034768;
@@ -721,11 +721,11 @@ function planActual(months, y, lkK, kFirst, items) {
     const isInc = PITEMS[kind][1] === 'income', its = items.filter(it => it.kind === kind), yearly = its.some(it => it.freq === 'yearly');
     const key = m => `${y}-${String(m + 1).padStart(2, '0')}`, nowKey = today().slice(0, 7);
     const plan = months.map(f => f.byKind[kind] || 0), Py = plan.reduce((a, b) => a + b, 0);
-    let paid = 0; months.forEach((f, m) => { if (key(m) <= nowKey) paid += byM[key(m)] || 0; });
+    let paid = 0; months.forEach((f, m) => { if (key(m) <= nowKey) paid += byM[key(m)] ?? 0; });
     const futPlan = months.reduce((a, f, m) => a + (key(m) > nowKey ? plan[m] : 0), 0), k = yearly && futPlan > 0 ? Math.max(0, Py - paid) / futPlan : 1;
     months.forEach((f, m) => { const ym = key(m); if (ym < kFirst[kind] && !(yearly && ym.slice(0, 4) === kFirst[kind].slice(0, 4))) return;
-      let nv; if (ym > nowKey) nv = plan[m] * k; else if (ym === nowKey && !(ym in byM) && !yearly) nv = plan[m]; else nv = byM[ym] || 0;
-      if (ym < kFirst[kind] && yearly) { if (ym > nowKey) return; nv = byM[ym] || 0; }
+      let nv; if (ym > nowKey) nv = plan[m] * k; else if (ym === nowKey && !(ym in byM) && !yearly) nv = plan[m]; else nv = byM[ym] ?? 0;   /* 3.33: ?? keeps “not known” (no exchange rate) from becoming 0 */
+      if (ym < kFirst[kind] && yearly) { if (ym > nowKey) return; nv = byM[ym] ?? 0; }
       const d = nv - plan[m]; if (Math.abs(d) < 1e-9) return;
       if (isInc) f.income += d; else f.costs += d; f.byKind[kind] = nv; f.net = f.rent + f.income - f.costs; });
     out[kind] = { plan: Py, paid, rest: months.reduce((a, f, m) => a + (key(m) > nowKey || (key(m) === nowKey && !(key(m) in byM) && !yearly) ? f.byKind[kind] || 0 : 0), 0), n: Object.keys(byM).filter(k2 => k2.startsWith(y + '-') && k2 <= nowKey).length };
@@ -763,15 +763,18 @@ function propertyStats(p, opts) {
      property and get multiplied by your share, so your own payments are divided by it first. */
   /* 2.0: when you manage it for all the owners (the caretaker), what goes through your accounts is for the whole
      property: nothing is divided. Payments to (or from) the other owner are their share being settled: not income or cost. */
-  const caretaker = share < 1 && p.rent_mode !== 'mine', div = caretaker ? 1 : (share || 1), lkP = {};
+  const caretaker = share < 1 && p.rent_mode !== 'mine', div = caretaker ? 1 : (share || 1), lkP = {}, lkS = {};
   const lk = {}, lkK = {}, kFirst = {}, lkR = {};   /* 1.56: rent received through your accounts (property:ID:rent) */   /* 1.39: a payment linked to the property and to one of its costs ("Condo › Condo fees") */
   for (const t of linkedRows("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id", 'property:' + p.id, " AND t.kind<>'transfer' AND t.date<='" + today() + "' AND (t.category_id IS NULL OR t.category_id NOT IN (SELECT id FROM categories WHERE kind='save'))")) {   /* 3.6: an expected entry, or one dated later, has not been received: the plan stays */
-    const v0 = convOn(t.amount, t.acur || home(), p.currency || home(), t.date), v = (v0 || 0) / div, key = t.date.slice(0, 7), kind = t.link.split(':')[2];   /* 3.29: at the rate of its day */
+    const v0 = convOn(t.amount, t.acur || home(), p.currency || home(), t.date), v = (v0 == null ? NaN : v0) / div, kind = t.link.split(':')[2];   /* 3.29: at the rate of its day; 3.33: no rate = not known, never 0 */
+    const key = kind === 'rent' || kind === 'payout' ? payMonth(t) : t.date.slice(0, 7);   /* 3.33: rent and the other owner's share count in the month they are FOR (January's rent paid on December 30 is January's) */
     if (p.purchase_date && t.date < p.purchase_date) continue;   /* 1.56: nothing before you bought it belongs to it */
-    if (kind === 'payout') { lkP[key] = (lkP[key] || 0) + (t.kind === 'out' ? v : -v); continue; }
+    if (kind === 'payout') { const s = t.kind === 'out' ? v : -v, open = (t.nobal && !/^Forgiven/.test(t.note || '')) || t.clr === 'p';   /* 3.33: only what was really paid (or forgiven) settles; expected is shown apart */
+      if (open) { if (t.amount) lkS[key] = (lkS[key] ?? 0) + s; } else lkP[key] = (lkP[key] ?? 0) + s; continue; }
+    if (t.clr === 'p') continue;   /* 3.33: still pending at the bank: not paid yet, the plan stays */
     if (kind === 'capital') continue;   /* 3.13: a deposit held, a sale, your own money: not the property's income or costs */
-    if (kind === 'rent') { if (t.nobal) continue; lkR[key] = (lkR[key] || 0) + (t.kind === 'in' ? v : -v); y0 = Math.min(y0, +t.date.slice(0, 4)); continue; }   /* 3.6: expected rent (not received) leaves the plan in place */
-    if (kind && PITEMS[kind]) { const o = (lkK[kind] = lkK[kind] || {}); o[key] = (o[key] || 0) + (t.kind === 'in' ? -v : v) * (PITEMS[kind][1] === 'income' ? -1 : 1); if (!kFirst[kind] || key < kFirst[kind]) kFirst[kind] = key; }
+    if (kind === 'rent') { if (t.nobal) { if (!t.amount && /^Not paid/.test(t.note || '')) lkR[key] = lkR[key] ?? 0; continue; } lkR[key] = (lkR[key] ?? 0) + (t.kind === 'in' ? v : -v); y0 = Math.min(y0, +key.slice(0, 4)); continue; }   /* 3.6: expected rent (not received) leaves the plan in place; 3.33: marked “not paid”: 0 for that month */
+    if (kind && PITEMS[kind]) { const o = (lkK[kind] = lkK[kind] || {}); o[key] = (o[key] ?? 0) + (t.kind === 'in' ? -v : v) * (PITEMS[kind][1] === 'income' ? -1 : 1); if (!kFirst[kind] || key < kFirst[kind]) kFirst[kind] = key; }
     else (lk[key] = lk[key] || { in: 0, out: 0 })[t.kind === 'in' ? 'in' : 'out'] += v;
     y0 = Math.min(y0, +t.date.slice(0, 4));
   }
@@ -788,7 +791,7 @@ function propertyStats(p, opts) {
       rent: add(done, 'rent'), income: add(done, 'income'), costs: add(done, 'costs'), empty: add(done, 'empty'),
       fullRent: add(months, 'rent'), fullIncome: add(months, 'income'), fullCosts: add(months, 'costs') };
     yr.net = yr.rent + yr.income - yr.costs; yr.fullNet = yr.fullRent + yr.fullIncome - yr.fullCosts;
-    yr.byKind = {}; for (const f of done) for (const [k, v] of Object.entries(f.byKind)) yr.byKind[k] = (yr.byKind[k] || 0) + v;
+    yr.byKind = {}; for (const f of done) for (const [k, v] of Object.entries(f.byKind)) yr.byKind[k] = (yr.byKind[k] ?? 0) + v;
     if (!done.some(f => f.owned) && !yr.rent && !yr.costs) continue;
     const startD = p.purchase_date && p.purchase_date > `${y}-01-01` ? p.purchase_date : `${y - 1}-12-31`;
     const endD = y === nowY ? now : `${y}-12-31`;
@@ -805,7 +808,7 @@ function propertyStats(p, opts) {
   const sumNetPlan = sumNet; sumNet = 0; let sumNetHome = 0;
   if (!(opts && opts.plan)) { const ME = BALC.__meAll || (BALC.__meAll = moneyEvents('0000-01-01', today())), Hh = home(), k0 = share || 1; let mine = 0, inPc = 0, unk = false;   /* opts.plan: the plan only (no loop with the list of money) */
     for (const e of ME.ev) if (e.prop === p.id && (e.cls === 'inc' || e.cls === 'spend')) { const x = e.cls === 'inc' ? e.v : -e.v, y = convOn(x, Hh, p.currency || Hh, e.date); mine += x; if (y == null) unk = true; else inPc += y; }   /* 3.29: back at each day's rate, not today's */
-    for (const m of ME.missing) if (m.t && (String(m.t.link || '').startsWith('property:' + p.id) || String(m.t.link_split || '').includes('"property:' + p.id))) unk = true;
+    for (const m of ME.missing) if (onProp(m.t, p.id)) unk = true;
     sumNet = unk ? null : inPc / k0; sumNetHome = unk ? null : mine; }
   const value = anchors.length > 1 ? anchors[anchors.length - 1][1] : (p.current_value != null ? p.current_value : p.purchase_price || 0);
   const valueGain = value - (p.purchase_price || 0);
@@ -823,14 +826,14 @@ function propertyStats(p, opts) {
     const from = (p.rent_from || p.purchase_date).slice(0, 7), nowKey = now.slice(0, 7); let due = 0, got = 0;
     const pd = p.payout_day || 31, dueBy = key => { const dim = new Date(Date.UTC(+key.slice(0, 4), +key.slice(5, 7), 0)).getUTCDate(); return key + '-' + String(Math.min(pd, dim)).padStart(2, '0'); };
     for (const yr of years) yr.months.forEach((f, m) => { const key = `${yr.year}-${String(m + 1).padStart(2, '0')}`; if (key < from || key > nowKey || f.future || !f.owned || dueBy(key) > now) return; due += f.net * share; });
-    for (const t of q("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.link=? AND (t.nobal IS NULL OR t.nobal=0) AND (t.clr IS NULL OR t.clr<>'p') AND t.date<=?", ['property:' + p.id + ':payout', now]))
+    for (const t of q("SELECT t.*, a.currency acur FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.link=? AND (t.nobal IS NULL OR t.nobal=0 OR t.note LIKE 'Forgiven%') AND (t.clr IS NULL OR t.clr NOT IN ('p','v')) AND t.date<=?", ['property:' + p.id + ':payout', now]))
       if (payMonth(t) >= from) got += (convOn(t.amount, t.acur || home(), p.currency || home(), t.date) ?? NaN) * (t.kind === 'in' ? 1 : -1);
     owner = { due, paid: got, rest: -(due - got), from, other: true }; }
   else if (caretaker && p.rent_from) { const from = p.rent_from.slice(0, 7), nowKey = now.slice(0, 7); let due = 0, paid = 0;
     const pd = p.payout_day || 31, dueBy = key => { const dim = new Date(Date.UTC(+key.slice(0, 4), +key.slice(5, 7), 0)).getUTCDate(); return key + '-' + String(Math.min(pd, dim)).padStart(2, '0'); };
     for (const yr of years) yr.months.forEach((f, m) => { const key = `${yr.year}-${String(m + 1).padStart(2, '0')}`; if (key < from || key > nowKey || f.future || dueBy(key) > now) return; due += f.net * (1 - share); });   /* months whose day to pay has come */
-    for (const [key, v] of Object.entries(lkP)) if (key >= from) paid += v;
-    owner = { due, paid, rest: due - paid, from }; }
+    let sched = 0; for (const [key, v] of Object.entries(lkP)) if (key >= from) paid += v; for (const [key, v] of Object.entries(lkS)) if (key >= from) sched += v;
+    owner = { due, paid, sched, rest: due - paid, from }; }
   return { rows: years, periods, items, anchors, owners, share, invested, caretaker, owner, payouts: lkP, value, valueGain, sumNet, sumNetHome, sumNetPlan, gain, overall, annual, yearsHeld, last, perMonth,
     avgCash: full.length ? full.reduce((s, r) => s + (r.cash || 0), 0) / full.length : null };
 }
@@ -867,7 +870,7 @@ function totals() {
     const v = conv(s.value * k, p.currency, H), inv = conv(s.invested * k, p.currency, H), inc = s.sumNetHome;
     if (v == null) { missing = homeMissing = true; continue; }
     re += v; reInvested += inv; if (inc == null) missing = true; else reIncome += inc;   /* 3.9: an unknown property net is not a zero */
-    if (s.last) { const ly = s.last.year; const n = conv(s.last.net * k, p.currency, H);
+    if (s.last) { const ly = s.last.year; const n = conv(s.last.net * k, p.currency, H) ?? NaN;
       if (reLastYear == null || ly > reLastYear) { reLastYear = ly; reLastNet = n; } else if (ly === reLastYear) reLastNet += n; }
   }
   let cash = 0, debt = 0;
@@ -1857,7 +1860,7 @@ function renderProperties() {
     const ch = inv ? val / inv - 1 : null;
     const y = +today().slice(0, 4), mo = +today().slice(5, 7); let rentM = 0, costM = 0, rented = 0, homes = 0, perRows = [];
     for (const p of ps) { const st = propertyStats(p), k = st.share, c = p.currency || H, yr0 = (st.rows || []).find(r => r.year === y), f = yr0 && yr0.months[mo - 1] || monthFlow(p, st.periods, st.items, y, mo - 1);   /* 1.51: with linked payments, as on the property's page */
-      const now = st.periods.find(r => r.start_date <= today() && (!r.end_date || r.end_date >= today())); if (now) rented++; if (p.main_home) homes++;
+      const now = rentNow(p, st.periods).r; if (now) rented++;   /* 3.33: two at once: the one that started last, as everywhere */ if (p.main_home) homes++;
       rentM += conv((f.rent + f.income) * k, c, H) ?? NaN; costM += conv(f.costs * k, c, H) ?? NaN;
       const v = conv(st.value * k, c, H), i0 = conv(st.invested * k, c, H); if (v != null) perRows.push([esc(p.name), whole(v, H), '', `${i0 ? `<span class="${signCls(v - i0)}">${pct(v / i0 - 1)}</span> · ` : ''}${p.main_home ? 'main home' : now ? 'rented ' + money(now.monthly_rent * k, c, { dec: 0 }) + ' a month' : 'not rented'}`, `data-prop="${p.id}"`]); }
     const netM = rentM - costM; propTot = whole(val, H);
@@ -1932,8 +1935,8 @@ function renderProperty(id) {
       : (s.periods.length || q("SELECT 1 FROM property_items WHERE property_id=? AND freq IN ('monthly','yearly')", [p.id]).length) && !p.main_home ? `<div class="card note" style="margin:8px 0"><b>No need to type the rent (and costs) twice.</b> Let the app add each month's rent, and costs like condo fees or insurance, to Cash flow by itself, as expected until the bank confirms it. <div class="btns" style="margin-top:6px"><button class="btn small" data-act="rent-auto" data-id="${p.id}">🔁 Set it up</button></div></div>` : ''; }
   if (s.owner) { const o = s.owner, who = esc(p.coowner || 'the other owner'), r = o.rest;   /* 2.0: settling with the other owner */
     h += o.other ? `<div class="card note" style="margin:8px 0">🤝 <b>${who} takes care of it</b> since ${fmtDate(o.from + '-01')}: your share of what is left (rent less costs) is <b>${money(o.due, c)}</b>; they have paid you <b>${money(o.paid, c)}</b>.
-      <div style="margin-top:4px">${Math.abs(r) < 0.5 ? '✓ Settled' : r < 0 ? `They still owe you <b class="up">${money(-r, c)}</b>` : `You were paid <b>${money(r, c)}</b> more than your share (or you owe them for costs)`}</div><div class="sub">They get the rent and pay the costs; you see both here, and each payment from them is counted as your share of the rent less your share of the costs.</div></div>` : `<div class="card note" style="margin:8px 0">🤝 <b>With ${who}</b> since ${fmtDate(o.from + '-01')}: their share of what is left (rent less costs) is <b>${money(o.due, c)}</b>; paid or scheduled <b>${money(o.paid, c)}</b>.
-      <div style="margin-top:4px">${Math.abs(r) < 0.5 ? '✓ Settled' : r > 0 ? `You still owe them <b class="down">${money(r, c)}</b>` : `They owe you <b class="up">${money(-r, c)}</b>`}</div><div class="sub">You manage it: all rent and costs go through your accounts; their share is paid after the costs.</div></div>`; }
+      <div style="margin-top:4px">${Math.abs(r) < 0.5 ? '✓ Settled' : r < 0 ? `They still owe you <b class="up">${money(-r, c)}</b>` : `You were paid <b>${money(r, c)}</b> more than your share (or you owe them for costs)`}</div><div class="sub">They get the rent and pay the costs; you see both here, and each payment from them is counted as your share of the rent less your share of the costs.</div></div>` : `<div class="card note" style="margin:8px 0">🤝 <b>With ${who}</b> since ${fmtDate(o.from + '-01')}: their share of what is left (rent less costs) is <b>${money(o.due, c)}</b>; you have paid <b>${money(o.paid, c)}</b>.
+      <div style="margin-top:4px">${Math.abs(r) < 0.5 ? '✓ Settled' : r > 0 ? `You still owe them <b class="down">${money(r, c)}</b>` : r < 0 ? `They owe you <b class="up">${money(-r, c)}</b>` : 'Not known: a payment has no exchange rate yet'}${Math.abs(o.sched) >= 0.5 ? ` <span class="sub">(${money(Math.abs(o.sched), c)} is listed as expected: confirm it when it is paid)</span>` : ''}</div><div class="sub">You manage it: all rent and costs go through your accounts; their share is paid after the costs.</div></div>`; }
   h += `<button class="btn wide light" data-act="add-rent" data-id="${p.id}">+ Add rent period</button></div>`;
   /* costs and other income */
   h += `<div class="card"><h2>Costs & other income</h2>`;
@@ -1960,7 +1963,7 @@ function cashflowCard(p, s, c, k) {
   const yr = s.rows.find(r => r.year === state.cfYear), sh = v => whole(v * k, c), i = years.indexOf(state.cfYear);
   const ysel = `<div class="ysel"><button data-cfy="${years[i - 1] || ''}"${i > 0 ? '' : ' disabled'} aria-label="Previous year">‹</button><b>${state.cfYear}</b><button data-cfy="${years[i + 1] || ''}"${i < years.length - 1 ? '' : ' disabled'} aria-label="Next year">›</button></div>`;
   /* monthly */
-  const maxAbs = Math.max(1, ...yr.months.map(f => Math.abs(f.net)));
+  const maxAbs = Math.max(1, ...yr.months.map(f => Math.abs(f.net) || 0));
   const bars = `<div class="mbars">${yr.months.map((f, m) => `<div class="mb${f.future ? ' fut' : ''}${!f.owned ? ' none' : ''}"><div class="mbt">${f.net > 0 ? `<i class="pos" style="height:${(f.net / maxAbs * 100).toFixed(1)}%"></i>` : ''}</div><div class="mbb">${f.net < 0 ? `<i class="neg" style="height:${(-f.net / maxAbs * 100).toFixed(1)}%"></i>` : ''}</div><span>${MONTHS[m][0]}</span></div>`).join('')}</div>`;
   const mrows = yr.months.map((f, m) => !f.owned ? '' : `<div class="cfrow${f.future ? ' fut' : ''}"><span class="cfm">${MONTHS[m]}${f.future ? '<small>expected</small>' : ''}${f.empty >= 0.05 ? `<small class="warn-t">${f.empty >= 0.95 ? 'empty' : Math.round(f.empty * 100) + '% empty'}</small>` : ''}</span>
       <span class="cfin">${sh(f.rent + f.income)}</span><span class="cfout">−${sh(f.costs).replace('-', '')}</span><span class="cfnet ${signCls(f.net)}">${sh(f.net)}</span></div>`).join('');
@@ -1974,8 +1977,8 @@ function cashflowCard(p, s, c, k) {
       <div class="ystats"><span>Cash return <b class="${signCls(r.cash)}">${pct(r.cash)}</b></span><span>Value <b class="${signCls(r.valChange)}">${r.valChange == null ? '—' : (r.valChange >= 0 ? '+' : '') + sh(r.valChange)}</b></span><span>Total <b class="${signCls(r.total)}">${pct(r.total)}</b></span></div></div>`).join('');
   /* where the money goes (selected year) */
   const kinds = Object.entries(yr.byKind).filter(([kk]) => pmeta(kk)[1] === 'cost').sort((a, b) => b[1] - a[1]);
-  const totalCost = kinds.reduce((a, [, v]) => a + v, 0) || 1;
-  const costs = `${ysel}<div class="alloc">${kinds.length ? kinds.map(([kk, v]) => `<div class="arow"><span class="sw cat-p" style="opacity:${0.35 + 0.65 * v / totalCost}"></span><span class="al">${esc(pmeta(kk)[0])}<span class="sub">${sh(v / 12)} a month on average</span></span><span class="av">${sh(v)}</span><span class="ap">${Math.round(v / totalCost * 100)}%</span></div>`).join('') : '<p class="sub">No costs entered for this year.</p>'}</div>`;
+  const totalCost = kinds.reduce((a, [, v]) => a + v, 0) || 1, unkC = kinds.some(([, v]) => v !== v);   /* 3.33: an amount without an exchange rate */
+  const costs = `${ysel}<div class="alloc">${kinds.length ? kinds.map(([kk, v]) => `<div class="arow"><span class="sw cat-p" style="opacity:${unkC ? 1 : 0.35 + 0.65 * v / totalCost}"></span><span class="al">${esc(pmeta(kk)[0])}<span class="sub">${sh(v / 12)} a month on average</span></span><span class="av">${sh(v)}</span><span class="ap">${unkC ? '—' : Math.round(v / totalCost * 100) + '%'}</span></div>`).join('') : '<p class="sub">No costs entered for this year.</p>'}</div>`;
   const pages = [['Monthly', monthly], ['Yearly', `<div class="ylist">${yearly}</div><p class="sub" style="margin:8px 0 0">Cash return = net ÷ what you invested. Total also counts the change in value.</p>`], ['Costs', costs]];
   state.cfPage = state.cfPage || 0;
   return `<div class="card cfc"><h2>Cashflow</h2><div class="segs cftabs">${pages.map(([l], j) => `<button class="seg${j === state.cfPage ? ' on' : ''}" data-cfp="${j}">${l}</button>`).join('')}</div>
@@ -3769,8 +3772,8 @@ function moneyEvents(a, b) {
         const PS = BALC.__ps || (BALC.__ps = {}), st = PS[p.id] || (PS[p.id] = propertyStats(p, { plan: true })), yr = st.rows.find(r => r.year === +fy.slice(0, 4)), f = yr && yr.months[+fy.slice(5, 7) - 1];
         const base = { t: E.t, date: E.date, ym: E.ym, cash: false, inflow: E.inflow, prop: p.id, payout: true };
         let left = sgn * raw;
-        if (fp[key] === E.t.id && f && f.owned) { const cv = v => fx(v * k, pc, E.date, 'Property payout allocation · ' + nm, E.t);
-          const rent = cv(f.rent), costs = Object.entries(f.byKind || {}).filter(([kk,v]) => PITEMS[kk] && Math.abs(v) >= 0.005).map(([kk,v]) => [kk,cv(v)]);
+        if (fp[key] === E.t.id && f && f.owned) { const cv = v => { if (Number.isFinite(v)) return fx(v * k, pc, E.date, 'Property payout allocation · ' + nm, E.t); missing.push({ amt: E.t.amount, c: pc, day: E.date, what: 'Property payout allocation · ' + nm, ym: E.ym, t: E.t }); return null; };
+          const rent = cv(f.rent), costs = Object.entries(f.byKind || {}).filter(([kk,v]) => PITEMS[kk] && !(Math.abs(v) < 0.005)).map(([kk,v]) => [kk,cv(v)]);
           if (rent == null || costs.some(([,v]) => v == null)) return; // Cash receipt is known; allocation is not.
            if (Math.abs(rent) > 0.005) { ev.push(Object.assign({}, base, { cls: 'inc', group: 'Rent: ' + nm, rent: p.id, v: rent, label: 'Your share of the rent (paid by ' + who + ')' })); left -= rent; }
           for (const [kk, x] of costs) {
@@ -3852,7 +3855,7 @@ function expectedEvents(a, b, actual) {
       const plan = f.rentActual ? (f.rentPlan || 0) : f.rent, cv = v => convOn(v * k, c, H, ym + '-15') ?? conv(v * k, c, H) ?? 0;
       const rest = cv(plan) - covered(p.id + '|' + ym);
       if (plan > 0.005 && rest > 0.5 && !nobKey.has(p.id + '|rent|' + ym)) (ym < cm ? miss : out).push({ ym, date: ym + '-' + String(p.rent_day || 1).padStart(2, '0'), inflow: true, v: rest, label: 'Rent: ' + p.name + (covered(p.id + '|' + ym) ? ' (the rest)' : ''), rent: p.id, plan: p.id + '|rent|' + ym });
-      if (ym >= cm) for (const [kk, v] of Object.entries(f.byKind || {})) { if (!PITEMS[kk] || PITEMS[kk][1] !== 'cost' || v <= 0.005) continue;
+      if (ym >= cm) for (const [kk, v] of Object.entries(f.byKind || {})) { if (!PITEMS[kk] || PITEMS[kk][1] !== 'cost' || !(v > 0.005)) continue;
         if (paid.has(p.id + '|' + kk + '|' + ym) || nobKey.has(p.id + '|' + kk + '|' + ym)) continue;
         { const hit = looseHit(ym, cv(v)); if (hit) { (out.paidLoose = out.paidLoose || []).push({ label: PITEMS[kk][0] + ' (' + p.name + ')', e: hit }); continue; } }
         out.push({ ym, date: ym + '-15', inflow: false, v: cv(v), label: PITEMS[kk][0] + ' (' + p.name + ')', plan: p.id + '|' + kk + '|' + ym }); }
@@ -4868,6 +4871,8 @@ function linkOptions(sel) {
 }
 function catSplitOptions() { const C = cats(); return `<optgroup label="Categories (split a payment between them)">${C.rows.filter(c => c.kind !== 'save').map(c => `<option value="cat:${c.id}">${esc(C.label(c.id))}</option>`).join('')}</optgroup>`; }
 /* 1.58: split payments: each part counts as a payment of its own amount, linked to its own place; the transaction itself (amount, balance) is unchanged */
+/* 3.33: is this transaction (or a part of it) linked to this property? (property 1 is not property 10) */
+const onProp = (t, pid) => { const k = 'property:' + pid, hit = l => l === k || String(l || '').startsWith(k + ':'); return !!t && (hit(t.link) || (t.link === 'split' && splitParts(t).some(x => hit(x.l)))); };
 const splitParts = t => { if (!t || t.link !== 'split' || !t.link_split) return []; try { return JSON.parse(t.link_split).filter(x => x && x.l && +x.a > 0); } catch (e) { return []; } };
 /* 3.29: when what a payment is linked to is deleted (to = null) or merged into another (to), the parts of split payments, repeats,
    remembered payees and favourites follow it. The payment itself, its amount and its account never change. */
@@ -5434,7 +5439,7 @@ function reportData(key, o) {
       const got = ev.filter(e => e.rent === p.id).reduce((x, e) => x + e.v, 0), oth = ev.filter(e => e.prop === p.id && e.cls === 'inc' && !e.rent).reduce((x, e) => x + e.v, 0);   /* 3.9: rent is its own line, never also other income */
       const cost = ev.filter(e => e.prop === p.id && e.cls === 'spend').reduce((x, e) => x + e.v, 0), miss = X.miss.filter(e => e.rent === p.id).reduce((x, e) => x + e.v, 0);
       let plan = 0, vac = 0; for (const yr of st.rows) for (const f of yr.months) { const ym = `${f.y}-${String(f.m + 1).padStart(2, '0')}`; if (ym < ymOf(a1) || ym > cm || !f.owned || f.future) continue; plan += cv(f.rentActual ? (f.rentPlan || 0) : f.rent) || 0; vac += (1 - (f.rented || 0)) * f.owned; }
-      const unk = MEp.missing.some(m => m.t && (String(m.t.link || '').startsWith('property:' + p.id) || String(m.t.link_split || '').includes('"property:' + p.id)));   /* 3.8: an amount of this property without an exchange rate: its cash figures are not known */
+      const unk = MEp.missing.some(m => onProp(m.t, p.id));   /* 3.8: an amount of this property without an exchange rate: its cash figures are not known */
       const value = cv(st.value), invested = cv(st.invested), net = got + oth - cost, gain = value != null && invested != null ? value - (cv(p.purchase_price || 0) || 0) : null;
       const coll = plan > 0.5 && !unk ? got / plan : null, gy = value ? plan / value : null, ny = value && !unk ? net / value : null, coc = invested && !unk ? net / invested : null;
       const yrs = p.purchase_date ? Math.max(0.1, (dnum(now) - dnum(p.purchase_date)) / 365.25) : null, cagr = yrs && p.purchase_price > 0 && value ? Math.pow(value / (cv(p.purchase_price) || 1), 1 / yrs) - 1 : null;
@@ -5471,7 +5476,7 @@ function reportData(key, o) {
     const CASHT = ['chequing', 'savings', 'cash'], AC = q("SELECT * FROM accounts WHERE (no_total IS NULL OR no_total=0) AND (status IS NULL OR status<>'closed')"), isCash = a => a && CASHT.includes(a.type);
     let cash = 0, unk = false; const lines = [];
     for (const a of AC.filter(isCash)) { const b = acctBalance(a.id); if (!b) continue; const pend = q("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND kind='in' AND clr='p' AND (nobal IS NULL OR nobal=0) AND date<=?", [a.id, now])[0].s;
-      const v = conv((b.balance - pend) * shareOf(a), a.currency || H, H); if (v == null) { unk = true; continue; } cash += v; lines.push([a.name, v]); }
+      const v = b.balance == null ? null : conv((b.balance - pend) * shareOf(a), a.currency || H, H); if (v == null) { unk = true; continue; }   /* 3.33: a balance that is not known is not 0 */ cash += v; lines.push([a.name, v]); }
     if (unk) cash = null;
     const AA = Object.fromEntries(q('SELECT * FROM accounts').map(a => [a.id, a])), C = cats(), corr = (C.rows.find(c => !c.parent_id && c.name === 'Balance corrections') || {}).id, XC0 = transferCat();
     const burn = (days, months) => { const a1 = dstr(dnum(now) - days + 1); let o = 0, nk = false;   /* 3.9: an amount without that day's exchange rate makes it unknown (no guess at today's rate) */
@@ -5486,7 +5491,7 @@ function reportData(key, o) {
     const mo = v => cash != null && v != null && v > 0 ? cash / v : null, f1 = v => v == null ? '—' : v >= 120 ? '10+ years' : v >= 24 ? (v / 12).toFixed(1) + ' years' : v.toFixed(1) + ' months';
     R.title = 'Runway'; R.sub = 'If your income stopped today';
     R.html = `<div class="ie3"><div class="stat"><div class="k">Cash you can use</div><div class="v">${M(cash)}</div></div><div class="stat"><div class="k">At your usual spending</div><div class="v">${f1(mo(s6))}</div></div><div class="stat"><div class="k">Fixed costs only</div><div class="v">${f1(mo(fixedM))}</div></div></div>
-      ${unk ? '<p class="sub down">⚠ An account has no exchange rate yet: the cash you can use is not known (press ↻ when online).</p>' : ''}
+      ${unk ? '<p class="sub down">⚠ An account has no exchange rate, or a balance that is not known yet (see To check): the cash you can use is not known.</p>' : ''}
       <div class="alloc">${rRow('Money out a month, last 6 months', M(s6), 'down', f1(mo(s6)))}${rRow('Money out a month, last 12 months', M(s12), 'down', f1(mo(s12)))}${rRow('Fixed costs a month', M(fixedM), 'down', f1(mo(fixedM)))}</div>
       <p class="sub">Cash: open chequing, savings and cash accounts (your share), less deposits still pending. Money out: what left those accounts (spending, and payments to cards and lines of credit), less refunds; moves between your own accounts, savings and investments are left out. Three to six months is a common safety cushion.</p>
       <div class="alloc">${lines.sort((x, y) => y[1] - x[1]).map(([n, v]) => rRow(esc(n), M(v))).join('')}</div>`;
@@ -5495,7 +5500,8 @@ function reportData(key, o) {
 
   if (key === 'debt') {
     const y0 = now.slice(0, 4) + '-01-01', rows = [], C = cats(); let owe = 0, html = '';
-    for (const a of q("SELECT * FROM accounts WHERE (status IS NULL OR status<>'closed')")) { const b = acctBalance(a.id); if (!b || b.balance >= -0.005) continue;
+    for (const a of q("SELECT * FROM accounts WHERE (status IS NULL OR status<>'closed')")) { const b = acctBalance(a.id); if (!b) continue; if (b.balance == null) { owe = NaN; rows.push([a.name, ACCT_TYPES[a.type] || '', '—', '', '', '', '—', '']); html += rRow(esc(a.name), '—', '', 'its balance is not known yet: see To check'); continue; }
+      if (b.balance >= -0.005) continue;
       const c = a.currency || H, bal = -b.balance * shareOf(a), v = conv(bal, c, H); owe += v ?? NaN;
       /* 3.8: payments as they arrived in this account (its own amount and day), up to today */
       const pays = q("SELECT t.amount, t.to_amount, f.currency fc FROM transactions t LEFT JOIN accounts f ON f.id=t.account_id WHERE t.kind='transfer' AND t.to_account_id=? AND COALESCE(t.to_date,t.date)>=? AND COALESCE(t.to_date,t.date)<=? AND (t.nobal IS NULL OR t.nobal=0)", [a.id, dstr(dnum(now) - 182), now])
@@ -5531,8 +5537,11 @@ function reportData(key, o) {
     const isInt = e => (e.t && IM.gicDep.has(e.t.id)) || e.group === 'Interest on loans you made' || /interest|intérêt|coupon/i.test(e.group + ' ' + (e.t ? C.label(e.t.category_id) || '' : ''));
     const incE = S.filter(e => e.cls === 'inc' && !e.rent && !e.prop), intE = incE.filter(isInt), divE = incE.filter(e => !isInt(e) && (e.div || e.inv || /divid|distribut/i.test(e.group)));
     const notSeen = []; for (const iv of q("SELECT * FROM investments WHERE kind IN ('gic','bond')")) for (const [day, amt] of Object.entries(fixedIncome(iv, a, b2, true))) if (!IM.gicDay.has(iv.id + '|' + day)) notSeen.push([day, iv.name, convOn(amt, iv.currency || H, H, day)]);
+    /* 3.33: interest a GIC paid all at once when it was cashed in the year, unless a deposit of that interest is already counted */
+    for (const iv of q("SELECT * FROM investments WHERE kind='gic' AND closed=1 AND price_date>=? AND price_date<=?", [a, b2])) { const g = fixedBack(iv) - (iv.principal || 0), gh = convOn(g, iv.currency || H, H, iv.price_date); if (g > 0.005 && !intE.some(e => gh != null && Math.abs(e.v - gh) < 0.02 && Math.abs(dnum(e.date) - dnum(iv.price_date)) <= 7)) notSeen.push([iv.price_date, iv.name, gh]); }
     const nsT = notSeen.some(r => r[2] == null) ? null : notSeen.reduce((x, r) => x + r[2], 0);
     const gains = []; for (const iv of q("SELECT * FROM investments WHERE kind NOT IN ('gic','bond')")) { const G = invGainHome(iv, a, b2);   /* 3.8: nothing sold after today; 3.29: at the rate of each day */ if (G.n && (G.g == null || Math.abs(G.g) > 0.005)) gains.push([iv.name, G.g]); }
+    for (const iv of q("SELECT * FROM investments WHERE kind='bond' AND closed=1 AND price_date>=? AND price_date<=?", [a, b2])) { const c = iv.currency || H, got = convOn(fixedBack(iv), c, H, iv.price_date), cost = convOn(invPos(iv).cost || iv.principal || 0, c, H, iv.start_date || iv.price_date), g = got == null || cost == null ? null : got - cost; if (g == null || Math.abs(g) > 0.005) gains.push([iv.name, g]); }
     const sum = L => unk ? null : L.reduce((x, e) => x + e.v, 0), gTot = gains.some(g => g[1] == null) ? null : gains.reduce((x, g) => x + g[1], 0);
     const years = []; for (let k = 0; k < 6; k++) years.push(String(+now.slice(0, 4) - k));
     R.title = 'Tax time ' + y; R.sub = `January 1 – December 31, ${y} · ${H}, your share · a summary to help, not tax advice`;
@@ -5575,7 +5584,7 @@ function reportData(key, o) {
       if (r.kind === 'in') add(r.account_id, r.amount); else if (r.kind === 'out') add(r.account_id, -r.amount); else if (r.kind === 'transfer') { add(r.account_id, -r.amount); if (r.to_account_id) add(r.to_account_id, conv(r.amount, CU[r.account_id] || H, CU[r.to_account_id] || H)); } }   /* 3.29: in the receiving account's currency */
     const weeks = []; for (let w = 0; w <= 12; w++) weeks.push(dstr(dnum(now) + w * 7));
     const tw = weeks.map(() => 0); const rows = [], warn = [];
-    for (const a of A) { const b0 = acctBalance(a.id); if (!b0 || b0.balance == null) continue; const c = a.currency || H, k = shareOf(a), P = (plan[a.id] || []).sort((x, y) => x[0] < y[0] ? -1 : 1);
+    for (const a of A) { const b0 = acctBalance(a.id); if (!b0) continue; if (b0.balance == null) { weeks.forEach((d, i) => { tw[i] = NaN; }); rows.push([a.name, '—', '—', '—', '']); R.html += rRow(esc(a.name), '—', '', 'its balance is not known yet: see To check'); continue; } const c = a.currency || H, k = shareOf(a), P = (plan[a.id] || []).sort((x, y) => x[0] < y[0] ? -1 : 1);
       const at = d => (acctBalance(a.id, d) || {}).balance + P.filter(x => x[0] <= d).reduce((s0, x) => s0 + x[1], 0);
       let low = { v: b0.balance, d: now }; const days = [...new Set([...P.map(x => x[0]), ...q('SELECT date FROM transactions WHERE (account_id=? OR to_account_id=?) AND date>? AND date<=?', [a.id, a.id, now, end]).map(x => x.date), end])].sort();
       for (const d of days) { const v = at(d); if (v < low.v) low = { v, d }; }
@@ -5635,13 +5644,13 @@ function reportData(key, o) {
     for (const iv of q('SELECT * FROM investments')) { const s = invStats(iv), c = s.c || iv.currency || H, fixed = iv.kind === 'gic' || iv.kind === 'bond';
       if (s.qty <= 0 && !s.realized && !s.div && !(fixed && iv.closed)) continue;
       const flows = [], cv = (v, d) => convOn(v, c, H, d), neg = v => v == null ? null : -v;
-      if (fixed) { if (iv.start_date && iv.start_date <= now) flows.push([iv.start_date, neg(cv(iv.principal || 0, iv.start_date))]); for (const [day, amt] of Object.entries(fixedIncome(iv, '0000-01-01', now, true))) flows.push([day, cv(amt, day)]);
-        if (iv.closed && iv.price_date) flows.push([iv.price_date, cv(iv.principal || 0, iv.price_date)]); }
+      if (fixed) { if (iv.start_date && iv.start_date <= now) flows.push([iv.start_date, neg(cv((iv.kind === 'bond' && invPos(iv).cost) || iv.principal || 0, iv.start_date))]);   /* 3.33: what you paid, not the face value */ for (const [day, amt] of Object.entries(fixedIncome(iv, '0000-01-01', now, true))) flows.push([day, cv(amt, day)]);
+        if (iv.closed && iv.price_date && iv.price_date <= now) flows.push([iv.price_date, cv(fixedBack(iv), iv.price_date)]); }
       else for (const t of q('SELECT * FROM inv_trades WHERE inv_id=? AND date<=? ORDER BY date, id', [iv.id, now])) {
         if (t.kind === 'buy') flows.push([t.date, neg(cv(t.qty * t.price + (t.fees || 0), t.date))]); else if (t.kind === 'sell') flows.push([t.date, cv(t.qty * t.price - (t.fees || 0), t.date)]); else if (t.kind === 'div') flows.push([t.date, cv(t.amount, t.date)]); }
       const open = s.qty > 0, valH = open ? s.valueH : 0, first = flows.length ? flows[0][0] : (iv.start_date || null);
       const costH = open ? conv(s.cost || 0, c, H) : 0, divH = conv(s.div || 0, c, H) || 0, realH = conv(s.realized || 0, c, H) || 0;
-      const tot = valH == null ? null : fixed ? (open ? valH - (costH || 0) : 0) + divH : valH + divH + realH - (costH || 0);
+      const tot = valH == null ? null : fixed ? (open ? valH - (costH || 0) : realH) + divH : valH + divH + realH - (costH || 0);
       if (open && valH != null) flows.push([now, valH]);
       const ann = valH == null || flows.some(f => f[1] == null) ? null : xirr(flows);
       L.push({ iv, s, valH, costH, divH, realH, tot, ann, first, open }); }
@@ -9474,9 +9483,9 @@ function propDetail(pid, what, year, back) {
     const mine = t => what === 'net' ? true : what === 'rent' ? sub(t) === 'rent' : what === 'income' ? (sub(t) && PITEMS[sub(t)] && PITEMS[sub(t)][1] === 'income') || (!sub(t) && t.kind === 'in') : what === 'taxes' ? ['municipal_tax', 'school_tax'].includes(sub(t)) : what === 'other_linked' ? !sub(t) && t.kind === 'out' : sub(t) === what;
     const rows = [];
     for (const yr of st.rows) { if (year && yr.year !== year) continue;
-      yr.months.forEach((f, m) => { if (f.future) return; const v = val(f), ym = keyOf(yr.year, m), list = txs.filter(t => t.date.slice(0, 7) === ym && mine(t));
+      yr.months.forEach((f, m) => { if (f.future) return; const v = val(f), ym = keyOf(yr.year, m), list = txs.filter(t => (sub(t) === 'rent' ? payMonth(t) : t.date.slice(0, 7)) === ym && mine(t));
         if (Math.abs(v) < 0.005 && !list.length) return;
-        const exp = list.length && list.every(t => t.nobal), how = exp ? 'expected, not confirmed yet' : what === 'rent' ? (f.rentActual ? (list.length ? 'received' : 'marked: nothing') : 'planned, from the lease') : list.length ? (what === 'net' ? 'planned + payments' : 'paid') : 'planned, from what is set on the property';
+        const exp = list.length && list.every(t => t.nobal) && !(what === 'rent' && f.rentActual), how = exp ? 'expected, not confirmed yet' : what === 'rent' ? (f.rentActual ? (list.some(t => !t.nobal) ? 'received' : 'marked: not paid') : 'planned, from the lease') : list.length ? (what === 'net' ? 'planned + payments' : 'paid') : 'planned, from what is set on the property';
         rows.push({ ym, v, how, list }); }); }
     rows.reverse();
     const tot = rows.reduce((s0, r) => s0 + r.v, 0), cls = ['rent', 'income'].includes(what) ? 'up' : what === 'net' ? '' : 'down';
@@ -9599,6 +9608,7 @@ function rentAuto() {
   const dueIn = (ym, day) => { const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate(); return ym + '-' + String(Math.min(day || 1, dim)).padStart(2, '0'); };
   const have = iid => q('SELECT 1 FROM transactions WHERE import_id=? OR import_id2=?', [iid, iid]).length > 0;
   const acctOf = id => id ? q('SELECT * FROM accounts WHERE id=?', [id])[0] : null;
+  const fixed = x => x.clr === 'v' || /^(Forgiven|Not paid)/.test(x.note || '');   /* 3.33: what you decided (forgiven, not paid, void) is never changed back */
   /* 2.0: amounts are in the property's currency: put into the account's currency (no rate yet: it waits and is added later) */
   const inAcct = (v, p, a) => { const c = conv(v, p.currency || home(), a.currency || home()); return c == null ? null : roundCurrency(c, a.currency || home()); };
   for (const p of q('SELECT * FROM properties WHERE rent_from IS NOT NULL')) {
@@ -9619,7 +9629,8 @@ function rentAuto() {
           if (q("SELECT * FROM transactions WHERE link=? AND (nobal IS NULL OR nobal=0)", [plink]).some(x => payMonth(x) === ym)) return;   /* already paid (from a bank file); 3.11: paid for that month, even late */
           run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,?,?,?,?,?,?,?,1,?)", [ra.id, d, kind, v, who, cat, note, plink, iid, Date.now() + 3]); made++; }
         else if (ex.nobal && q("SELECT * FROM transactions WHERE link=? AND id<>? AND (nobal IS NULL OR nobal=0)", [plink, ex.id]).some(x => payMonth(x) === ym)) { run('DELETE FROM transactions WHERE id=?', [ex.id]); made++; }   /* 3.11: paid late (or early) by another entry: not expected any more */
-        else if (ex.nobal && ex.amount > 0 && (Math.abs(ex.amount - v) >= 0.005 || ex.kind !== kind)) run('UPDATE transactions SET amount=?, kind=?, note=?, category_id=? WHERE id=?', [v, kind, note, cat, ex.id]);   /* until it is paid it follows the plan */
+        else if (ex.nobal && !fixed(ex) && v < 0.005) { run('DELETE FROM transactions WHERE id=?', [ex.id]); made++; }   /* 3.33: nothing left to share */
+        else if (ex.nobal && !fixed(ex) && (Math.abs(ex.amount - v) >= 0.005 || ex.kind !== kind)) run('UPDATE transactions SET amount=?, kind=?, note=?, category_id=? WHERE id=?', [v, kind, note, cat, ex.id]);   /* until it is paid it follows the plan */
       });
       continue;
     }
@@ -9663,7 +9674,8 @@ function rentAuto() {
         if (!ex) { if (v < 0.005 || paid()) return;
           run("INSERT INTO transactions(account_id,date,kind,amount,payee,category_id,note,link,import_id,nobal,created) VALUES(?,?,?,?,?,?,?,?,?,1,?)", [ra.id, d, kind, v, p.coowner || 'Other owner', propCat(kind === 'out' ? "Other owner's share" : "Other owner's part of costs", kind === 'in'), note, plink, iid, Date.now() + 3]); made++; }
         else if (isExpRent(ex) && ex.amount > 0 && paid()) { run('DELETE FROM transactions WHERE id=?', [ex.id]); made++; }
-        else if (ex.nobal && ex.amount > 0 && (Math.abs(ex.amount - v) >= 0.005 || ex.kind !== kind)) run('UPDATE transactions SET amount=?, kind=?, note=?, category_id=? WHERE id=?', [v, kind, note, propCat(kind === 'out' ? "Other owner's share" : "Other owner's part of costs", kind === 'in'), ex.id]);
+        else if (ex.nobal && !fixed(ex) && v < 0.005) { run('DELETE FROM transactions WHERE id=?', [ex.id]); made++; }
+        else if (ex.nobal && !fixed(ex) && (Math.abs(ex.amount - v) >= 0.005 || ex.kind !== kind)) run('UPDATE transactions SET amount=?, kind=?, note=?, category_id=? WHERE id=?', [v, kind, note, propCat(kind === 'out' ? "Other owner's share" : "Other owner's part of costs", kind === 'in'), ex.id]);
       });
     }
   }
@@ -9685,8 +9697,8 @@ function expMatches() {
   const exps = q("SELECT * FROM transactions WHERE (import_id LIKE 'rent:%' OR import_id LIKE 'coown:%' OR import_id LIKE 'pitem:%') AND nobal=1 AND amount>0 AND COALESCE(note,'') NOT LIKE 'Forgiven%' ORDER BY date");
   for (const e of exps) {
     const pid = (e.link || '').split(':')[1];
-    const c = q("SELECT * FROM transactions WHERE account_id=? AND kind=? AND id<>? AND (nobal IS NULL OR nobal=0) AND amount>0 AND date>=? AND date<=? AND (import_id IS NULL OR (import_id NOT LIKE 'rent:%' AND import_id NOT LIKE 'coown:%' AND import_id NOT LIKE 'pitem:%')) AND (link IS NULL OR link='' OR link LIKE ?)",
-      [e.account_id, e.kind, e.id, dstr(dnum(e.date) - 7), dstr(dnum(e.date) + 7), 'property:' + pid + '%'])
+    const c = q("SELECT * FROM transactions WHERE account_id=? AND kind=? AND id<>? AND (nobal IS NULL OR nobal=0) AND amount>0 AND date>=? AND date<=? AND (import_id IS NULL OR (import_id NOT LIKE 'rent:%' AND import_id NOT LIKE 'coown:%' AND import_id NOT LIKE 'pitem:%')) AND (link IS NULL OR link='' OR link=? OR link LIKE ?)",
+      [e.account_id, e.kind, e.id, dstr(dnum(e.date) - 7), dstr(dnum(e.date) + 7), 'property:' + pid, 'property:' + pid + ':%'])
       .filter(t => !used.has(t.id) && !NO.has(e.id + ':' + t.id) && Math.abs(t.amount - e.amount) <= Math.max(1, e.amount * 0.02))
       .sort((x, y) => Math.abs(dnum(x.date) - dnum(e.date)) - Math.abs(dnum(y.date) - dnum(e.date)))[0];
     if (c) { used.add(c.id); out.push([e, c]); }
@@ -10359,6 +10371,13 @@ function fixedValue(inv, d) {
   if (!inv.maturity || dnum(inv.maturity) <= dnum(inv.start_date)) return cost;
   const f = Math.min(1, (dnum(end) - dnum(inv.start_date)) / (dnum(inv.maturity) - dnum(inv.start_date))); return cost + (P - cost) * f;
 }
+/* 3.33: what a GIC or bond gave back when it was cashed: what you typed; else its value at maturity (a GIC cashed early without an
+   amount: only what you had put in, since banks often pay no interest then) */
+function fixedBack(inv) {
+  if (!inv.closed || !inv.price_date) return null; const P = inv.principal || 0, full = inv.maturity && inv.price_date >= inv.maturity;
+  if (inv.kind === 'gic') return inv.price > 0 ? inv.price : full ? fixedValue(Object.assign({}, inv, { closed: 0 }), inv.maturity) : P;
+  return inv.price > 0 ? P * inv.price / 100 : full ? P : fixedValue(Object.assign({}, inv, { closed: 0 }), inv.price_date);
+}
 function fixedIncome(inv, a, b, byDay) {   /* interest paid out (GIC) or bond coupons between two days, by month { 'YYYY-MM': amount } (byDay: by date).
      3.6: a day that does not exist in a month falls on its last day (Jan 31 → Feb 28); nothing after it was cashed out or closed */
   const out = {}, P = inv.principal || 0, r = (inv.rate || 0) / 100; if (!inv.start_date || !r) return out;
@@ -10375,7 +10394,8 @@ function invStats(inv) {
   if (inv.kind === 'gic' || inv.kind === 'bond') { const H=home(),c=inv.currency||H; if(!inv.start_date||inv.start_date>today()) return {qty:0,cost:0,realized:0,div:0,divYear:0,realYear:0,c,value:0,valueH:0,costH:0,gain:null,pr:null,fixed:true}; const value = inv.closed ? 0 : fixedValue(inv), cost = inv.kind === 'gic' ? inv.principal || 0 : (invPos(inv).cost || inv.principal || 0);
     const inc = Object.values(fixedIncome(inv, inv.start_date || '0000', today())).reduce((x, y) => x + y, 0), y0 = today().slice(0, 4) + '-01-01';
     const incY = Object.values(fixedIncome(inv, y0, today())).reduce((x, y) => x + y, 0), qty = inv.closed ? 0 : 1, gain = qty ? value - cost : null;
-    return { qty, cost: qty ? cost : 0, realized: 0, div: inc, divYear: incY, realYear: 0, pr: { price: value, date: today(), src: inv.kind === 'gic' ? 'worked out from the rate' : inv.price > 0 ? 'your price' : 'from what you paid toward face value' }, c, value: qty ? value : null,
+    const back = qty ? null : fixedBack(inv), real = back == null ? 0 : back - cost;
+    return { qty, cost: qty ? cost : 0, realized: real, div: inc, divYear: incY, realYear: real && inv.price_date >= y0 && inv.price_date <= today() ? real : 0, pr: { price: value, date: today(), src: inv.kind === 'gic' ? 'worked out from the rate' : inv.price > 0 ? 'your price' : 'from what you paid toward face value' }, c, value: qty ? value : null,
       gain, gainPct: gain != null && cost > 0 ? gain / cost : null, day: null, valueH: qty ? conv(value, c, H) : null, costH: conv(qty ? cost : 0, c, H), totalRet: gain != null ? gain + inc : null, stale: false, fixed: true }; }
   const H = home(), pos = invPos(inv), pr = invPrice(inv), c = inv.currency || (pr && pr.cur) || H;
   const price = pr ? conv(pr.price,pr.cur || c,c) : null;
@@ -10557,7 +10577,7 @@ function fixedForm(kind, id) {
       if (r == null || r < 0 || r > 50) return bad('The rate is a % between 0 and 50.'); if (!d.start_date) return bad('Choose the date.');
       if (d.maturity && d.maturity <= d.start_date) return bad('The maturity date comes after the start.'); if (!/^[A-Z]{3}$/.test(cur)) return bad('The currency is a 3-letter code.');
       const mp = isG ? null : num(d.price); if (mp != null && !(mp > 0 && mp < 300)) return bad('The market price is a % of face, like 98.75.');
-      const vals = [d.name.trim(), d.account, d.broker || null, P, r, d.start_date, d.maturity || null, isG ? d.comp : null, cur, mp, i.closed || (mp != null && mp === i.price && i.price_date) ? i.price_date : mp != null ? today() : null];   /* 3.31: the day it was cashed, or the day of an unchanged price, stays */
+      const vals = [d.name.trim(), d.account, d.broker || null, P, r, d.start_date, d.maturity || null, isG ? d.comp : null, cur, isG && i.closed ? i.price : mp, i.closed || (mp != null && mp === i.price && i.price_date) ? i.price_date : mp != null ? today() : null];   /* 3.31: the day it was cashed, or the day of an unchanged price, stays */
       if (id) run('UPDATE investments SET name=?, account=?, broker=?, principal=?, rate=?, start_date=?, maturity=?, comp=?, currency=?, price=?, price_date=? WHERE id=?', [...vals, id]);
       else { run('INSERT INTO investments(name,account,broker,principal,rate,start_date,maturity,comp,currency,price,price_date,kind,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', [...vals, kind, Date.now()]); state.invId = q('SELECT MAX(id) id FROM investments')[0].id; }
       if (!isG) { const pd = num(d.paid); run("DELETE FROM inv_trades WHERE inv_id=? AND kind='buy'", [id || state.invId]); run("INSERT INTO inv_trades(inv_id,date,kind,qty,price,fees) VALUES(?,?,'buy',1,?,0)", [id || state.invId, d.start_date, pd > 0 ? pd : P]); }
@@ -10583,9 +10603,12 @@ function invCash(id) {
   const i = q('SELECT * FROM investments WHERE id=?', [id])[0]; if (!i) return;
   openSheet(`<h2>${esc(i.name)}: cashed</h2><p class="sub">From this date it no longer counts in your investments. If the money went into one of your accounts, it will show there through your bank file or a transaction you add.</p>
     ${field('date', 'Date', i.maturity && i.maturity <= today() ? i.maturity : today(), 'type="date"')}
+    ${field('got', 'What you got back in all (' + (i.currency || home()) + ')', i.maturity && i.maturity <= today() ? roundCurrency(i.kind === 'bond' ? i.principal || 0 : fixedValue(i, i.maturity), i.currency || home()) : '', 'inputmode="decimal"')}<p class="hint">As on your bank's slip, so your gain or interest is right. Interest already paid out to you is not part of it.</p>
     <div class="btns"><button class="btn" data-f="save">Mark it cashed</button><button class="btn light" data-f="cancel">Cancel</button></div>`, box => {
     box.onclick = e => { const f = e.target.dataset.f; if (!f) return; if (f === 'cancel') return closeSheet();
-      run('UPDATE investments SET closed=1, price_date=? WHERE id=?', [formData(box).date || today(), id]); save(); closeSheet(); render(); }; });
+      const d = formData(box), day = d.date || today(), got = (d.got || '').trim() === '' ? null : num(d.got); if (day > today()) return bad('That day has not come yet.'); if (i.start_date && day < i.start_date) return bad('That is before it started.');
+      if ((d.got || '').trim() !== '' && !(got > 0)) return bad('Enter the amount you got back, above zero.'); if (i.kind === 'bond' && got == null && !(i.maturity && day >= i.maturity)) return bad('Enter what you got back for it.');
+      run('UPDATE investments SET closed=1, price_date=?, price=? WHERE id=?', [day, got == null ? null : i.kind === 'bond' && i.principal > 0 ? got / i.principal * 100 : got, id]); BALC = {}; save(); closeSheet(); render(); }; });
 }
 
 /* ---- 1.41: a logo for each stock, ETF or fund, and its country's flag ----
