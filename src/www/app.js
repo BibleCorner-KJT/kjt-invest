@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* KJT Finance 3.34 (Knowing Jesus Today) - one screen code for the Android, Linux and Mac apps.
+/* KJT Finance 3.34 (Knowing Jesus Today) - one screen code for the Android, Linux, Mac and Windows apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
 const APP_VERSION = '3.34';
 const SCHEMA = 11;
-const MAC = !!window.KJT_MAC, BIO_NAME = MAC ? 'Touch ID' : 'Fingerprint';
+const MAC = !!window.KJT_MAC, WIN = !!window.KJT_WIN, BIO_NAME = MAC ? 'Touch ID' : 'Fingerprint';
 const OZT_G = 31.1034768;
 const METALS = [
   { sym: 'XAU', name: 'Gold', purity: 0.9999 },
@@ -43,7 +43,7 @@ function borrowInfo(a, b) {
   return { lim, owed, avail: lim ? lim + bal : null, monthly: a.interest_rate ? owed * a.interest_rate / 100 / 12 : null, kind: a.type === 'loc' ? 'Line of credit' : 'Overdraft' };
 }
 
-/* ---------------- native bridge (Android, Linux, or a plain browser for testing) ---------------- */
+/* ---------------- native bridge (Android, Linux, Mac, Windows, or a plain browser for testing) ---------------- */
 const pending = new Map();
 let nextId = 1;
 window.__nativeReply = function (id, payload) {
@@ -2576,7 +2576,7 @@ function renderMore() {
     <h3 class="ieh">From your bank</h3><p class="sub">In your online banking, download your account's history (OFX, QFX, QIF, CSV, CAMT.053 or MT940), or use a spreadsheet (Excel or LibreOffice), then import it here. Your bank password is never needed and the file is read only on this device. Transactions already here are skipped.</p>
     <div class="btns"><button class="btn" data-act="bank-import">Import bank file</button></div>
     ${importsHtml()}
-    <h3 class="ieh">Printable report</h3><p class="sub">A clean summary on paper: net worth, every holding, income & expenses, bills coming. Print it, or ${MAC ? 'choose "Save as PDF" in the print window to keep a PDF.' : 'choose "Save as PDF" (Android) / "Print to File" (Linux) to keep a PDF.'}</p>
+    <h3 class="ieh">Printable report</h3><p class="sub">A clean summary on paper: net worth, every holding, income & expenses, bills coming. Print it, or ${MAC || WIN ? 'choose "Save as PDF" in the print window to keep a PDF.' : 'choose "Save as PDF" (Android) / "Print to File" (Linux) to keep a PDF.'}</p>
     <div class="btns"><button class="btn" data-act="print-report">Print or save as PDF</button></div>
     <h3 class="ieh">For a spreadsheet (CSV)</h3><p class="sub">Opens in LibreOffice Calc, Excel or Google Sheets. Amounts in each item's own currency, with your share.</p>
     <div class="btns"><button class="btn light" data-act="csv" data-which="tx">Transactions</button><button class="btn light" data-act="csv" data-which="assets">Assets</button><button class="btn light" data-act="csv" data-which="propcf">Property cashflow</button></div></div>`;
@@ -2586,7 +2586,7 @@ function renderMore() {
   else if (appInfo && appInfo.flathub) h += `<h2 class="sect">Updates</h2><div class="card"><p class="sub" style="margin:0">This is version ${APP_VERSION}, installed from Flathub. Software (or <code>flatpak update</code>) keeps it up to date.</p></div>`;
   else h += `<h2 class="sect">Updates</h2><div class="card">
     <div class="switch"><span>Update by itself</span><input type="checkbox" id="set-upd"${getSetting('auto_update', '1') === '1' ? ' checked' : ''}></div>
-    <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.</p>
+    <p class="sub">This is version ${APP_VERSION}. Last checked ${when(getSetting('update_checked'))}.${updateInfo ? ' Version ' + esc(updateInfo.version) + ' is ready.' : ''} It looks for a new version at every start and every few hours. ${WIN ? 'It is downloaded and checked by itself, and installed when you press Restart or close the app. Your data stays.' : `Android: the first update asks you to press Update once; after that (Android 12 and newer) updates install quietly when you leave the app. Linux: the update installs by itself and a bar offers to restart.`}</p>
     <div class="btns"><button class="btn light" data-act="check-update">Check for updates now</button>${updateInfo ? '<button class="btn" data-act="install-update">Update</button>' : ''}</div></div>`;
   h += aboutHtml();
   h += sourcesHtml();
@@ -3573,7 +3573,7 @@ async function securityCard() {
     : `<p class="sub">Protect the app with a number passcode. Your data file is then encrypted, and so are your exports. If you forget the passcode, nobody can open the data, so keep an exported backup and remember the passcode.</p>
       <div class="btns"><button class="btn" data-act="pin-on">Turn on passcode</button></div>`}
     ${MAC ? '' : `<div class="switch"><span>Block screenshots and screen recording${on ? ' (always on with a passcode)' : ''}</span><input type="checkbox" id="set-shots"${on || PREFS.noShots ? ' checked' : ''}${on ? ' disabled' : ''}></div>
-    <p class="sub" style="margin:4px 0 0">Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots.</p>`}</div>`;
+    <p class="sub" style="margin:4px 0 0">${WIN ? 'The window is black in screenshots, recordings and shared screens.' : "Also hides the app's content in the list of open apps. Works on Android; Linux cannot stop screenshots."}</p>`}</div>`;
 }
 function bindSecurity() {
   const b = document.getElementById('set-bio'); if (b) b.onchange = () => securityAction(b.checked ? 'bio-on' : 'bio-off');
@@ -7583,7 +7583,7 @@ const SET_GROUPS = [['general', '⚙️', 'General', 'Account for new transactio
   ['look', '🎨', 'Look and feel', 'Colours and themes', ['Look']],
   ['data', '💾', 'Data and backups', 'Export, import, safety copies, backups of accounts, bank files', ['Your data']],
   ['sync', '🔄', 'Sync and databases', 'Your other devices, other databases', ['Databases', 'Sync between your devices']],
-  ['security', '🔒', 'Security', MAC ? 'Passcode' : 'Passcode and fingerprint', ['Security']],
+  ['security', '🔒', 'Security', MAC || WIN ? 'Passcode' : 'Passcode and fingerprint', ['Security']],
   ['prices', '📈', 'Prices', 'Where prices and rates come from, price history', ['Price sources', 'Price history']],
   ['stewards', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M9.5 5h5M6.5 9h11M8.5 15.5l7 2.6"/></svg>', 'Stewards', 'Bible verses and reflections', ['Stewards']],
   ['updates', '⬆️', 'Updates', 'Version and updates', ['Updates']],
@@ -8418,7 +8418,7 @@ function syncCard() {
       <p class="sub">Changes from your other devices come in by themselves while the app is open; changes made at the same time on two devices are combined.</p>
       <div class="btns"><button class="btn" data-act="sync-now">Sync now</button><button class="btn light" data-act="sync-stop">Stop syncing</button></div>`
     : `<p class="sub">Keep the same data on your phone and computer, privately: no account and no cloud.</p>
-      <ol class="steps"><li>Install <b>Syncthing</b> on each device (Android: <b>Syncthing-Fork</b> from F-Droid; Mac: <b>Syncthing for macOS</b> from syncthing.net; Fedora: from Software; postmarketOS: the <i>syncthing</i> package).</li>
+      <ol class="steps"><li>Install <b>Syncthing</b> on each device (Android: <b>Syncthing-Fork</b> from F-Droid; Mac and Windows: from syncthing.net; Fedora: from Software; postmarketOS: the <i>syncthing</i> package).</li>
       <li>In Syncthing, share one folder between your devices, for example <i>KJT Finance</i>.</li>
       <li>Here, choose that folder. Do the same on each device.</li></ol>
       <div class="btns"><button class="btn" data-act="sync-setup">Choose the sync folder</button></div>`) +
@@ -9934,6 +9934,10 @@ async function autoInstall() {
     updateInfo.state = 'downloading'; showUpdateBar();
     const r = await native('installUpdate', { url: updateInfo.url, sha256: updateInfo.sha256 || '', background: true });
     updateInfo.state = r.error ? null : 'waiting'; showUpdateBar();
+  } else if (updateInfo.platform === 'windows') {   /* downloaded and checked now; put in place when you restart or close the app */
+    updateInfo.state = 'downloading'; showUpdateBar();
+    const r = await native('installUpdate', { url: updateInfo.url, sha256: updateInfo.sha256 || '', version: updateInfo.version, sig: updateInfo.sig || '' });
+    updateInfo.state = r.installed ? 'installed' : null; showUpdateBar();
   } else if (updateInfo.platform === 'linux') {
     updateInfo.state = 'downloading'; showUpdateBar();
     const r = await native('installUpdate', linuxUpdateArgs(true));
@@ -9951,7 +9955,7 @@ function showUpdateBar() {
   let msg, btn = '';
   if (st === 'downloading') msg = `Downloading KJT Finance <b>${v}</b>…`;
   else if (st === 'waiting') { msg = `<b>KJT Finance ${v}</b> is ready. It installs by itself when you leave the app.`; btn = 'Install now'; }
-  else if (st === 'installed') { msg = `<b>KJT Finance ${v}</b> is installed. Restart to use it.`; btn = 'Restart'; }
+  else if (st === 'installed') { msg = `<b>KJT Finance ${v}</b> is ${WIN ? 'ready' : 'installed'}. Restart to use it.`; btn = 'Restart'; }
   else if (st === 'opened') msg = `Press <b>Install</b> in Software to finish updating to ${v}.`;
   else if (st === 'manual') { msg = `<b>KJT Finance ${v}</b> is downloaded. To install it, copy this command, paste it in Terminal and press Enter (your data stays):`; btn = 'Copy the command'; }
   else { msg = `<b>KJT Finance ${v}</b> is ready${updateInfo.notes ? ': ' + esc(updateInfo.notes) : ''}`; btn = MAC ? 'Download' : 'Update'; }
@@ -9968,6 +9972,10 @@ async function installUpdate() {
     if (r.error) toast('Update not installed: ' + r.error); else toast(appInfo && appInfo.silentUpdate ? 'Installing… the app closes and is updated' : 'Press Update on the screen that opens');
   } else if (MAC) {   /* 3.34: a Mac does not let an app replace itself: the new version is opened for you */
     const u = MAC ? updateInfo.url : updateInfo.page; if (u) native('openUrl', { url: u }); if (MAC) toast('When it is downloaded: quit KJT Finance, open the file and drag the new app to Applications.');
+  } else if (updateInfo.platform === 'windows') {
+    updateInfo.state = 'downloading'; showUpdateBar();
+    const r = await native('installUpdate', { url: updateInfo.url, sha256: updateInfo.sha256 || '', version: updateInfo.version, sig: updateInfo.sig || '' });
+    updateInfo.state = r.installed ? 'installed' : null; if (r.error) toast('Update not installed: ' + r.error); showUpdateBar();
   } else if (updateInfo.platform === 'linux') {
     updateInfo.state = 'downloading'; showUpdateBar();
     const r = await native('installUpdate', linuxUpdateArgs(true));

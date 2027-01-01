@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2027 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Windows app, on a branch "win-try…": built and tried on Windows, and made into an installer.
+# No key is used here; nothing is published.
+name: Build and try the Windows app
+on: { push: { branches: ['win-try*'] } }
+permissions: { contents: write }   # only to write the branch win-result
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Build
+        run: |
+          set -eo pipefail; V=$(grep -oE "const APP_VERSION = '[0-9.]+'" src/www/app.js | grep -oE "[0-9.]+"); echo "version $V"
+          dotnet build windows/KJTFinance.csproj -c Release -nologo -v q -p:Version=$V -o out/app
+          rm -rf windows/obj; dotnet build windows/KJTFinance.csproj -c Release -nologo -v q -p:Version=$V -p:SelfTest=1 -o out/test
+          ls -la out/app out/app/runtimes/*/native
+          I="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"; [ -f "$I" ] || choco install innosetup -y --no-progress | tail -3
+          mkdir -p out/setup; MSYS2_ARG_CONV_EXCL='*' "$I" /Q "/DV=$V" "/DSRC=$(cygpath -w "$PWD/out/app")" "/DOUT=$(cygpath -w "$PWD/out/setup")" "$(cygpath -w "$PWD/windows/setup.iss")"; sha256sum out/setup/*.exe src/www/app.js out/app/www/app.js
+      - name: Try it
+        run: |
+          python -m pip -q install pillow==11.0.0 cryptography==44.0.0; export PYTHONIOENCODING=utf-8
+          python tests/windows/win.py out/test out/setup/*.exe tests/android-phone/data.sqlite shots/Windows 2>&1 | tee log-Windows.txt; grep -q "RESULT all passed" log-Windows.txt
+      - name: Put the results in a branch of their own
+        if: always()
+        env: { T: '${{ github.token }}' }
+        run: |
+          mkdir r; cp out/setup/*.exe log-*.txt r/ || true; mkdir -p r/shots; cp shots/Windows/*.png shots/Windows/setup.txt r/shots/ || true
+          cd r; git init -q; git add -A; git -c user.name=test -c user.email=test@localhost commit -qm "Results of $GITHUB_REF_NAME $GITHUB_RUN_NUMBER"; git push -qf "https://x-access-token:$T@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/win-result
