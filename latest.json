@@ -1,38 +1,38 @@
 {
   "android": {
-    "version": "3.34",
+    "version": "3.35",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk",
-    "sha256": "93b81090d221ca88e83f711f8c90d39c60feff416723e60e72278ade05959c7d",
-    "notes": "Audit of every calculation. Shared properties and shared accounts follow one rule on every page; a rent marked not paid gives nobody a share; early and late rent counts in its own month; expected amounts and the Breakdown page show your share; a split gift counts as giving; an unknown balance shows a dash, never 0. Your entries are not changed."
+    "sha256": "3c77ee43d467484d1b6f74e1d98bb105033c386d737319a3bf560be3baea004a",
+    "notes": "About shows the licence in two plain sentences, and lists everything the app uses from others with its licence. The app is ready for the new name of its GitHub project. Your entries are not changed."
   },
   "linux": {
-    "version": "3.34",
+    "version": "3.35",
     "page": "https://github.com/BibleCorner-KJT/kjt-invest/tree/releases",
-    "notes": "Audit of every calculation. Shared properties and shared accounts follow one rule on every page; a rent marked not paid gives nobody a share; early and late rent counts in its own month; expected amounts and the Breakdown page show your share; a split gift counts as giving; an unknown balance shows a dash, never 0. Your entries are not changed.",
+    "notes": "About shows the licence in two plain sentences, and lists everything the app uses from others with its licence. The app is ready for the new name of its GitHub project. Your entries are not changed.",
     "x86_64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.flatpak",
-      "sha256": "005c764cf79b8fe2356c117355d3cc8d3876aaeb31344e9dfe0914e3507ac0a4"
+      "sha256": "46df72f69ca08d25b911990c18c26ea07a2bbfcd972dd570cf735cdbf0c287ab"
     },
     "aarch64": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux-arm.flatpak",
-      "sha256": "d14687f8f597ea62a316dd434a94c69bfd893321febcf9442250c6f00cdd937e"
+      "sha256": "d75b6c1ad3798f8353a12b4d032679dbeb5e30c5e1435e10caef958989439415"
     },
     "zip": {
       "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-linux.zip",
-      "sha256": "c14395dd862d23f1516dd825b136f5c9ed753cd2e74671d1471c24e1a41fdd42"
+      "sha256": "6eea8d536ca099380ec7a92faadcf1a6cdf45eb5b19ff6cbe8431e41e544cc08"
     }
   },
   "mac": {
-    "version": "3.34",
+    "version": "3.35",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-mac.dmg",
-    "sha256": "e5270c7dc8253db57e9650f5ff5d9701d8ab19f3ee946b4e93d009ba8ae679f9",
-    "notes": "Audit of every calculation. Shared properties and shared accounts follow one rule on every page; a rent marked not paid gives nobody a share; early and late rent counts in its own month; expected amounts and the Breakdown page show your share; a split gift counts as giving; an unknown balance shows a dash, never 0. Your entries are not changed."
+    "sha256": "e6ed56e80a9177b35df1cb0bb06432f15d6a237d2aa3a79ef3bdb48c2dcbfb8a",
+    "notes": "About shows the licence in two plain sentences, and lists everything the app uses from others with its licence. The app is ready for the new name of its GitHub project. Your entries are not changed."
   },
   "windows": {
-    "version": "3.34",
+    "version": "3.35",
     "url": "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-windows-setup.exe",
-    "sha256": "c200d67eaa72f2fdb538a3f7f57225e619a127084982a80a86355d072c2f73c0",
-    "sig": "Ii5AFEujZBrbDZHTu913FvICcLapKb1d3rFSvJV0zFG4Vrc0dSTVxG40s5am89qBGXB120pyFVtFxeYHMqBWjaHtHqKOn5D7nzjWiIwhTEtwpktF5OKAEXb3/iTzxzRtPGNokS/+t+L3znRlr1iksfNhM2pEUWrBrVqqKqn0Lrt5B8QoR0FefH97MPUaJXyIYeCRbHYqug05EtBmBTEp5g+g36BPjtxtCsKEm+ui2vJZsREtOme2r/xMP/vrcR30VCHEHBz+TUijC7P+Rzjm5HybPPgtRDN7S0odkBYOBuWL6/A+YGdGQipNDGJtaCT0OoWBSRsL8kT7YZFz8vVNTvmj3JCOji6o2dLmxYsOkn1s3pAPt1lgcRfKUrRlQ6L5usMpWwxXfACI1UxRw6tdKYgdu/BQ3H0Pr0jMXZipsIwySG7MpeXTroQqP+sv13xwvAZ9ZW4c6XqxW20IsYnxTHS1xqIlWPHhoAYuOE1C0a/JMg+LDZRoSpcdbFpXOg7GUsJPeei3xbrHTqt3bmv+FdLTlH/Q1YI6NeN1jcc+WT4ce5g7HQHXdc2XiX4bBFrMo/3x7HM/BE+RUB30hvARi9eP1YsE0UA/nM2LkM4WfEZDmudEet0folDWDB8ZwsIfa6AdccCB3TYfdo1kRi8bFKPKFJBke+ZLU2R2DnvUwnI=",
-    "notes": "First version for Windows. The same app, the same sums and the same data file as on Android, Linux and Mac. Needs Windows 10 or 11."
+    "sha256": "a724977a4fefad99e04ed0420ee62fb43cf559f9bf4c543c8ff2f0d15544fc5d",
+    "sig": "t13vQPj2rN3a2Xb0yxD+zA0CFeDXUR2MN2bjPH3wrTWijeSzsLIEOrBSoJx98u4dFgH9gmgbhyHHQ7cJDukigXatw1P2cmM1RkM6sOO2aWQYWUFJh9PZelTDKHIqNJFvNlk3cooye3Xlrl2jdkBHieXiu1dj9Wgk1X+awNMZ74HMrI7jRCxfO3Bc7KLwBRe92kI0IcnLm1OP1o07U/3ma8NKFgaEbAIk+p5PX5sgPR0LK6UFxjFTcRBnde4z3aZlkJY7YJoY4rW/9fLusFLblI0G4P+MwOedRXEDQj7knOWWMCND9rPfPfJkZYW/BCbGjXBOQ9LFTpvAu4l+m9TG9+UKX3n1Vrzpi3yeJNECBW2OfOnyvQkoEzEdZazXTolyAd58St0k11HtBICq1DnqpbHf4ezcfQZDntPl/LXu+asZpMampvzCX49CW4dJ7KPgFTN30aUakOkjTAElbTzmc2pr/GiDrijkvHBzt6xnnoNPRwih2R+SnKB8tqir8W7hNmkRME3vI/VQFZUdb3WJ5+Fv+3Bi2wy83h6feqRx9WQO2yLFIZyvx9/J0WHejrmEvVXRTtlm6OhbTO6TlwUrs8YPw7gaY/u6rHW6Sf9sMr/tp/kWZ4ew+CaEQrAlokyuJjFYWlhyf2JocBWKva7df4F/3h1re50AcWK4kUX/rBU=",
+    "notes": "About shows the licence in two plain sentences, and lists everything the app uses from others with its licence. The app is ready for the new name of its GitHub project. Your entries are not changed."
   }
 }
