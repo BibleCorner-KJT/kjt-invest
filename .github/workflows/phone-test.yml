@@ -21,7 +21,7 @@ jobs:
           I="system-images;android-${{ matrix.api }};google_apis;x86_64"; yes | sdkmanager --licenses >/dev/null || true; sdkmanager emulator platform-tools "$I" >/dev/null
           export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; echo no | avdmanager create avd -n t -k "$I" -d pixel_5 >/dev/null
           boot() { nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 >emu.txt 2>&1 & 
-            timeout 200 adb wait-for-device; timeout 400 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'; sleep 60; }
-          for try in 1 2 3; do boot; python3 tests/android-phone/emulator.py old.apk new.apk fake.apk tests/android-phone/data.sqlite out probe.apk > log.txt 2>&1 || true; cat log.txt
-            grep -q "no devices/emulators found\|device offline" log.txt || break; echo "the simulated phone stopped: again"; tail -5 emu.txt; pkill -f qemu-system || true; sleep 10; adb kill-server; done
+            timeout 200 adb wait-for-device; timeout 400 sh -c 'until [ "$(timeout 20 adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'; sleep 60; }
+          for try in 1 2 3; do boot; timeout -k 10 900 python3 -u tests/android-phone/emulator.py old.apk new.apk fake.apk tests/android-phone/data.sqlite out probe.apk > log.txt 2>&1 || true; cat log.txt
+            grep -q "RESULT" log.txt && break; echo "the simulated phone stopped: again"; tail -5 emu.txt; pkill -f qemu-system || true; sleep 10; adb kill-server; done
           grep -q "RESULT all passed" log.txt
