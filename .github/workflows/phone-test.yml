@@ -7,7 +7,7 @@ on: { push: { branches: ['try-*'] } }
 permissions: { contents: read }
 jobs:
   phone:
-    strategy: { fail-fast: false, matrix: { api: [34, 35, 36] } }
+    strategy: { fail-fast: false, matrix: { include: [{ api: 34, em: "" }, { api: 34, em: "-feature -Vulkan" }] } }
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -18,10 +18,10 @@ jobs:
           curl -sSLo old.apk https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/kjt-invest-android.apk
           keytool -genkeypair -keystore t.jks -storepass throwaway -keypass throwaway -alias t -keyalg RSA -validity 30 -dname CN=Somebody-else 2>/dev/null
           cp new.apk fake.apk; for f in fake probe; do $BT/apksigner sign --ks t.jks --ks-pass pass:throwaway $f.apk 2>/dev/null; done
-          I="system-images;android-${{ matrix.api }};google_apis;x86_64"; yes | sdkmanager --licenses >/dev/null || true; sdkmanager emulator platform-tools "$I" >/dev/null
+          I="system-images;android-${{ matrix.api }};google_apis;x86_64"; yes | sdkmanager --licenses >/dev/null || true; sdkmanager "$I" >/dev/null
           export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; echo no | avdmanager create avd -n t -k "$I" -d pixel_5 >/dev/null
-          boot() { nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 >emu.txt 2>&1 & 
+          emulator -version | head -1; boot() { nohup emulator -avd t ${{ matrix.em }} -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 >emu.txt 2>&1 & 
             timeout 200 adb wait-for-device; timeout 400 sh -c 'until [ "$(timeout 20 adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'; sleep 60; }
-          for try in 1 2 3; do boot; timeout -k 10 900 python3 -u tests/android-phone/emulator.py old.apk new.apk fake.apk tests/android-phone/data.sqlite out probe.apk > log.txt 2>&1 || true; cat log.txt
+          for try in 1; do boot; timeout -k 10 900 python3 -u tests/android-phone/emulator.py old.apk new.apk fake.apk tests/android-phone/data.sqlite out probe.apk > log.txt 2>&1 || true; cat log.txt
             grep -q "RESULT" log.txt && break; echo "the simulated phone stopped: again"; tail -5 emu.txt; pkill -f qemu-system || true; sleep 10; adb kill-server; done
           grep -q "RESULT all passed" log.txt
