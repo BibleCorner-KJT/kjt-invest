@@ -1,0 +1,164 @@
+﻿2027-01-02 05:40:28.734   Log opened. (Time zone: UTC-08:00)
+2027-01-02 05:40:28.734   Setup version: Inno Setup version 6.7.1
+2027-01-02 05:40:28.734   Original Setup EXE: D:\a\kjt-invest\kjt-invest\out\setup\kjt-finance-windows-3.35-setup.exe
+2027-01-02 05:40:28.734   Setup command line: /SL5="$D01E6,2843844,942080,D:\a\kjt-invest\kjt-invest\out\setup\kjt-finance-windows-3.35-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=D:\a\kjt-invest\kjt-invest\shots\Windows\setup.txt
+2027-01-02 05:40:28.734   Windows version: 10.0.26200
+2027-01-02 05:40:28.734   Windows architecture: Arm64 (64-bit)
+2027-01-02 05:40:28.734   Machine types supported by system: x86 x64 Arm64
+2027-01-02 05:40:28.734   User privileges: Administrative
+2027-01-02 05:40:28.750   Administrative install mode: No
+2027-01-02 05:40:28.750   Install mode root key: HKEY_CURRENT_USER
+2027-01-02 05:40:28.750   64-bit install mode: No
+2027-01-02 05:40:28.750   RedirectionGuard status for current process: Enabled in enforcing mode
+2027-01-02 05:40:28.750   Created protected temporary directory: C:\Users\RUNNER~1\AppData\Local\Temp\is-B785GAUD6P.tmp
+2027-01-02 05:40:29.890   Starting the installation process.
+2027-01-02 05:40:29.906   Creating directory: C:\Users\runneradmin\AppData\Local\Programs
+2027-01-02 05:40:29.906   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance
+2027-01-02 05:40:29.906   Directory for uninstall files: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance
+2027-01-02 05:40:29.906   Creating new uninstall log: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\unins000.dat
+2027-01-02 05:40:30.018   -- File entry --
+2027-01-02 05:40:30.018   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\unins000.exe
+2027-01-02 05:40:30.113   Time stamp of our file: 2027-01-02 05:40:28.210
+2027-01-02 05:40:30.113   Installing the file.
+2027-01-02 05:40:30.144   Successfully installed the file.
+2027-01-02 05:40:30.144   -- File entry --
+2027-01-02 05:40:30.144   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\KJT Finance.exe
+2027-01-02 05:40:30.144   Time stamp of our file: 2027-01-02 05:40:16.000
+2027-01-02 05:40:30.144   Installing the file.
+2027-01-02 05:40:30.144   Successfully installed the file.
+2027-01-02 05:40:30.144   -- File entry --
+2027-01-02 05:40:30.144   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\KJT Finance.exe.config
+2027-01-02 05:40:30.144   Time stamp of our file: 2027-01-02 05:40:12.000
+2027-01-02 05:40:30.144   Installing the file.
+2027-01-02 05:40:30.144   Successfully installed the file.
+2027-01-02 05:40:30.144   -- File entry --
+2027-01-02 05:40:30.144   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\LICENSE.txt
+2027-01-02 05:40:30.144   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.144   Installing the file.
+2027-01-02 05:40:30.160   Successfully installed the file.
+2027-01-02 05:40:30.160   -- File entry --
+2027-01-02 05:40:30.160   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\Microsoft.Web.WebView2.Core.dll
+2027-01-02 05:40:30.160   Time stamp of our file: 2024-09-15 01:07:52.000
+2027-01-02 05:40:30.160   Installing the file.
+2027-01-02 05:40:30.176   Successfully installed the file.
+2027-01-02 05:40:30.176   -- File entry --
+2027-01-02 05:40:30.176   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\Microsoft.Web.WebView2.WinForms.dll
+2027-01-02 05:40:30.176   Time stamp of our file: 2024-09-15 01:07:30.000
+2027-01-02 05:40:30.176   Installing the file.
+2027-01-02 05:40:30.176   Successfully installed the file.
+2027-01-02 05:40:30.176   -- File entry --
+2027-01-02 05:40:30.176   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\WebView2-LICENSE.txt
+2027-01-02 05:40:30.176   Time stamp of our file: 2024-09-14 11:31:18.000
+2027-01-02 05:40:30.176   Installing the file.
+2027-01-02 05:40:30.176   Successfully installed the file.
+2027-01-02 05:40:30.176   -- File entry --
+2027-01-02 05:40:30.176   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-arm64\native\WebView2Loader.dll
+2027-01-02 05:40:30.176   Time stamp of our file: 2024-09-15 01:07:52.000
+2027-01-02 05:40:30.176   Installing the file.
+2027-01-02 05:40:30.176   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes
+2027-01-02 05:40:30.176   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-arm64
+2027-01-02 05:40:30.176   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-arm64\native
+2027-01-02 05:40:30.176   Successfully installed the file.
+2027-01-02 05:40:30.176   -- File entry --
+2027-01-02 05:40:30.176   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-x64\native\WebView2Loader.dll
+2027-01-02 05:40:30.176   Time stamp of our file: 2024-09-15 01:07:42.000
+2027-01-02 05:40:30.176   Installing the file.
+2027-01-02 05:40:30.176   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-x64
+2027-01-02 05:40:30.176   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-x64\native
+2027-01-02 05:40:30.192   Successfully installed the file.
+2027-01-02 05:40:30.192   -- File entry --
+2027-01-02 05:40:30.192   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-x86\native\WebView2Loader.dll
+2027-01-02 05:40:30.192   Time stamp of our file: 2024-09-15 01:07:42.000
+2027-01-02 05:40:30.192   Installing the file.
+2027-01-02 05:40:30.192   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-x86
+2027-01-02 05:40:30.192   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\runtimes\win-x86\native
+2027-01-02 05:40:30.192   Successfully installed the file.
+2027-01-02 05:40:30.192   -- File entry --
+2027-01-02 05:40:30.192   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\app-icon.png
+2027-01-02 05:40:30.192   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.192   Installing the file.
+2027-01-02 05:40:30.192   Creating directory: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www
+2027-01-02 05:40:30.192   Successfully installed the file.
+2027-01-02 05:40:30.192   -- File entry --
+2027-01-02 05:40:30.192   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\app.css
+2027-01-02 05:40:30.192   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.192   Installing the file.
+2027-01-02 05:40:30.192   Successfully installed the file.
+2027-01-02 05:40:30.192   -- File entry --
+2027-01-02 05:40:30.192   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\app.js
+2027-01-02 05:40:30.192   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.192   Installing the file.
+2027-01-02 05:40:30.238   Successfully installed the file.
+2027-01-02 05:40:30.238   -- File entry --
+2027-01-02 05:40:30.238   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\index.html
+2027-01-02 05:40:30.238   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.238   Installing the file.
+2027-01-02 05:40:30.240   Successfully installed the file.
+2027-01-02 05:40:30.240   -- File entry --
+2027-01-02 05:40:30.240   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\LICENSE.txt
+2027-01-02 05:40:30.240   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.240   Installing the file.
+2027-01-02 05:40:30.240   Successfully installed the file.
+2027-01-02 05:40:30.240   -- File entry --
+2027-01-02 05:40:30.240   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\NOTICE.txt
+2027-01-02 05:40:30.240   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.240   Installing the file.
+2027-01-02 05:40:30.240   Successfully installed the file.
+2027-01-02 05:40:30.240   -- File entry --
+2027-01-02 05:40:30.240   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\play-busy-s.webp
+2027-01-02 05:40:30.240   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.240   Installing the file.
+2027-01-02 05:40:30.240   Successfully installed the file.
+2027-01-02 05:40:30.240   -- File entry --
+2027-01-02 05:40:30.240   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\play-busy.webp
+2027-01-02 05:40:30.240   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.240   Installing the file.
+2027-01-02 05:40:30.240   Successfully installed the file.
+2027-01-02 05:40:30.240   -- File entry --
+2027-01-02 05:40:30.240   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\play-quiet-s.webp
+2027-01-02 05:40:30.240   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.240   Installing the file.
+2027-01-02 05:40:30.240   Successfully installed the file.
+2027-01-02 05:40:30.240   -- File entry --
+2027-01-02 05:40:30.240   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\play-quiet.webp
+2027-01-02 05:40:30.240   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.240   Installing the file.
+2027-01-02 05:40:30.240   Successfully installed the file.
+2027-01-02 05:40:30.240   -- File entry --
+2027-01-02 05:40:30.240   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\sql-asm.js
+2027-01-02 05:40:30.240   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.240   Installing the file.
+2027-01-02 05:40:30.287   Successfully installed the file.
+2027-01-02 05:40:30.287   -- File entry --
+2027-01-02 05:40:30.287   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\sql-js-LICENSE.txt
+2027-01-02 05:40:30.287   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.287   Installing the file.
+2027-01-02 05:40:30.287   Successfully installed the file.
+2027-01-02 05:40:30.287   -- File entry --
+2027-01-02 05:40:30.287   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\sql-wasm-b64.js
+2027-01-02 05:40:30.287   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.287   Installing the file.
+2027-01-02 05:40:30.304   Successfully installed the file.
+2027-01-02 05:40:30.304   -- File entry --
+2027-01-02 05:40:30.304   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\sql-wasm.js
+2027-01-02 05:40:30.304   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.304   Installing the file.
+2027-01-02 05:40:30.304   Successfully installed the file.
+2027-01-02 05:40:30.304   -- File entry --
+2027-01-02 05:40:30.304   Dest filename: C:\Users\runneradmin\AppData\Local\Programs\KJT Finance\www\TRADEMARK.txt
+2027-01-02 05:40:30.304   Time stamp of our file: 2027-01-02 05:39:50.000
+2027-01-02 05:40:30.304   Installing the file.
+2027-01-02 05:40:30.320   Successfully installed the file.
+2027-01-02 05:40:30.320   -- Icon entry --
+2027-01-02 05:40:30.320   Dest filename: C:\Users\runneradmin\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\KJT Finance.lnk
+2027-01-02 05:40:30.320   Creating the icon.
+2027-01-02 05:40:31.034   Successfully created the icon.
+2027-01-02 05:40:31.049   Saving uninstall information.
+2027-01-02 05:40:31.049   Creating new uninstall key: HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0B0C1E-3D57-4B0B-9C5E-4B4A54494E56}_is1
+2027-01-02 05:40:31.049   Writing uninstall key values.
+2027-01-02 05:40:31.049   Detected previous administrative 32-bit install? No
+2027-01-02 05:40:31.049   Detected previous administrative 64-bit install? No
+2027-01-02 05:40:31.065   Installation process succeeded.
+2027-01-02 05:40:31.065   Need to restart Windows? No
+2027-01-02 05:40:31.065   Deinitializing Setup.
+2027-01-02 05:40:31.081   Log closed.

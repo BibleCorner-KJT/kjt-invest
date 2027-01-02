@@ -1,0 +1,52 @@
+Windows-11-10.0.26200-SP0 ARM64 ARM64 1
+PASS it installs without an administrator 
+PASS only what the app needs is installed ['KJT Finance.exe', 'KJT Finance.exe.config', 'LICENSE.txt', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2-LICENSE.txt', 'runtimes', 'unins000.dat', 'unins000.exe', 'www']
+PASS the licences are there 
+PASS no test code in the real app 
+PASS it is in the Start menu 
+PASS the real app starts and makes its data file 11.3 s
+PASS a second start shows the open window, never a second app [(590282, 'KJT Finance')]
+PASS every record of the older app is there 
+PASS the app opened  "Net worth (CAD)\n$107,489.26\nYou own $107,819.26 · you owe $330.00 on cards and loans\nGain on holdings with known cost: $"
+PASS fast database engine
+PASS the file is read directly  {"app":217.30000000004657,"file":274.20000000006985,"how":"direct","db":387.80000000004657,"page":458.5}
+PASS encryption is there
+PASS it knows where it is
+PASS own files: write, read, list, delete
+PASS a wrong file name is refused  ["bad file name","bad file name","bad file name","bad file name","bad file name","bad file name"]
+PASS damaged data is never written
+PASS only https
+PASS the internet is reached  200
+PASS no answer is said, not guessed
+PASS the page cannot read other files  [false,false,false,false,false,false,false,false,false]
+PASS small settings
+PASS sync folder: none chosen yet
+PASS an unknown wish is refused
+PASS the books add up
+SUMS [820,750,-130,125]
+PASS every page fits the screen  [1028,[]]
+PASS the top bar keeps clear of the notch  6
+PASS Settings speak of this computer
+PASS …and Security too
+PASS …and unchanged after all that []
+PASS 40 MB goes out and comes back the same; names Windows reads otherwise are refused {"w":{"ok":true},"same":true,"odd":["bad file name","bad file name","bad file name","bad file name"]}
+PASS no other user can open the data C:\Users\runneradmin\AppData\Local\kjt-invest NT AUTHORITY\SYSTEM:(OI)(CI)(F)                                               BUILTIN\Administrators:(OI)(CI)(F)                                               runnervm6bgbx\runneradmin:(OI)(CI)(F)  Successfully processed 1 files; Failed processing 0 file
+PASS minimised with a passcode: it is locked when it comes back [[true,false],true,false]
+PASS Window closed at once: the last entry is saved [True]
+PASS Windows shuts down: it waits, and the last entry is saved [1, 1, 0.1]
+PASS Minimised: the last entry is saved 
+PASS the window opens: import {"back":null,"two":{"error":"Another window is still open."}}
+PASS the window opens: receipt {"back":null,"two":{"error":"Another window is still open."}}
+PASS the window opens: export {"back":null,"two":{"error":"Another window is still open."}}
+PASS the window opens: sync-folder {"back":null,"two":{"error":"Another window is still open."}}
+PASS sync folder: write, read and delete work, what is deleted is archived, no other folder is reached ['{"w":{"ok":true},"g":{"b64":"QUJD"},"gone":{"missing":true},"arch":["20270102-054239-x.txt"],"esc":["bad file name","bad file name","bad file name","bad file name","bad file name","bad file name"]}', ['KJT Finance data.kjtf']]
+PASS the folder is remembered, and forgotten when asked [{"set":true,"label":"Sync é"},{"set":false,"label":""}]
+PASS a false, old, changed or unsigned update is refused ['not from the KJT Finance project', 'the signature is not right; nothing was installed', 'not a newer version', 'the downloaded file does not match; nothing was installed', 'the signature is not right; nothing was installed', 'the signature is not right; nothing was installed', 'no update is ready']
+PASS the real KJT key is the one in the app [{"ok":true},{"ok":false}]
+PASS update: downloaded, checked, the entry saved, installed by itself and opened again ['KJT Finance 99.1 is ready. Restart to use it.Restart', True, True]
+PASS the update is tidied up ['kept', 'portfolio.backup.sqlite', 'portfolio.sqlite', 'sync-archive', 'update', 'webview', 'window.json']
+PASS update: closing the app installs it, and it stays closed [True, False]
+PASS a data file that cannot be read is not replaced 
+PASS passcode on: the data and every copy are encrypted {'portfolio.backup.sqlite': b'ITENC1', 'portfolio.sqlite': b'ITENC1'}
+PASS removing the app keeps your data [True, ['kept', 'portfolio.backup.sqlite', 'portfolio.sqlite', 'prefs.json', 'sync-archive', 'window.json']]
+RESULT all passed
