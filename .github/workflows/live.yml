@@ -1,0 +1,18 @@
+name: Look at the live Linux addresses
+on: { push: { branches: ['move-look*'] } }
+permissions: { contents: read }
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://biblecorner-kjt.github.io
+          for u in kjt-invest/repo/summary kjt-invest/repo/config kjt-invest/linux.json kjt-finance/repo/summary pilgrimwings/repo/summary safe-travels/repo/summary kjt-invest/kjt-invest.flatpakref kjt-finance/kjt-invest.flatpakref; do
+            echo "$u $(curl -sL -o f -w '%{http_code} %{size_download}' $B/$u) redirect=[$(grep -a -o 'https://biblecorner[a-z./-]*' f | sort -u | tr '\n' ' ')] $(echo "$u" | grep -q json && cat f)"; done
+          for n in kjt-invest kjt-finance; do echo "raw $n $(curl -sL -o f -w '%{http_code}' https://raw.githubusercontent.com/BibleCorner-KJT/$n/releases/latest.json) $(grep -o '"version": "[0-9.]*"' f | sort | uniq -c | tr '\n' ' ')"; done
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq flatpak ostree >/dev/null; flatpak --version
+          export FLATPAK_USER_DIR=$HOME/f; flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user remote-add kjt-invest https://biblecorner-kjt.github.io/kjt-invest/kjt-invest.flatpakrepo
+          flatpak --user install -y --noninteractive --no-deps kjt-invest today.knowingjesus.Invest 2>&1 | tail -2
+          flatpak --user update -y --noninteractive --no-deps 2>&1 | tail -2; flatpak --user remotes --columns=name,url; grep -m1 "^VERSION" $FLATPAK_USER_DIR/app/today.knowingjesus.Invest/current/active/files/share/kjt-invest/kjt_invest.py
