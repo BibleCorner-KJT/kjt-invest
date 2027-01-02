@@ -9944,7 +9944,7 @@ async function checkUpdate(manual) {
   const plat = appInfo.platform || 'browser';
   let d = null;
   for (const u of UPDATE_URLS) { if (d) break; const r = await native('httpGet', { url: u + '?t=' + Math.floor(Date.now() / 600000) }).catch(() => null);
-    try { const x = r && r.status === 200 ? JSON.parse(r.body || '') : null; if (x && typeof x === 'object' && x.android) d = x; } catch (e) { d = null; } }
+    try { const x = r && r.status === 200 ? JSON.parse(r.body || '') : null; if (x && typeof x === 'object' && (x[plat] || x.android)) d = x; } catch (e) { d = null; } }
   setSetting('update_checked', new Date().toISOString()); save('auto');
   if (!d) { if (manual) toast('Could not check for updates (no connection?)'); return; }
   const it = d[plat];
