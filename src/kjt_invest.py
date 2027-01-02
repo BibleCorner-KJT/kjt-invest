@@ -24,7 +24,7 @@ import urllib.request
 import gi
 
 APP_ID = 'today.knowingjesus.Invest'
-VERSION = '3.34'
+VERSION = '3.35'
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME_URI = pathlib.Path(HERE).as_uri()   # 3.31: also right when the home folder's name has a space or an accent
 DATA_DIR = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'kjt-invest')
@@ -498,7 +498,7 @@ class Tracker:
     # Zip install: the app's own files in ~/.local/share/kjt-invest-app are replaced. Your data is never touched.
     @staticmethod
     def fetch_checked(url, sha):
-        if not url.startswith('https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/'):
+        if not url.startswith(('https://raw.githubusercontent.com/BibleCorner-KJT/kjt-finance/', 'https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/')):   # the project's name, and the one it had before
             raise Exception('not from the KJT Finance project')
         req = urllib.request.Request(url, headers={'User-Agent': 'KJTFinance/' + VERSION})
         with urllib.request.urlopen(req, timeout=180) as r:

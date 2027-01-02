@@ -42,9 +42,30 @@ certificate. Its public SHA-256 fingerprint is
 
 On Android the app checks this itself: Settings › About shows "Genuine: signed by the KJT team", or a warning.
 
-The code is free for everybody under the GPL. The KJT names, the app name and the icon are not: a changed copy needs its own
-name and icon. See [TRADEMARK.md](TRADEMARK.md). Found a weakness? See [SECURITY.md](SECURITY.md).
+A changed copy needs its own name and icon. See [TRADEMARK.md](TRADEMARK.md). Found a weakness? See [SECURITY.md](SECURITY.md).
 
 ## Licence
-Copyright (C) 2026 The KJT team, Knowing Jesus Today (knowingjesus.today). GPL-2.0-or-later, see [LICENSE](LICENSE).
-Work by others is listed in [NOTICE](NOTICE).
+**The code is free to use. The KJT names and logos are not.**
+
+Texts, translations, icons, music, pictures and data from others keep their own licences.
+
+| From others | Licence |
+|---|---|
+| sql.js, made with Emscripten (the database engine) | MIT licence, `src/www/sql-js-LICENSE.txt` |
+| SQLite, inside sql.js | public domain |
+| DejaVu Serif Bold (the shape of the letters KJT in the icon) | Bitstream Vera and DejaVu font licence |
+| Microsoft Edge WebView2 SDK (Windows app only) | BSD licence (3-clause); its text is installed with the app |
+| Inno Setup (the Windows installer only) | Inno Setup licence |
+| The Holy Bible, King James Version | public domain (in the United Kingdom, printing is reserved to the Crown) |
+| St. Clement of Alexandria (Ante-Nicene Fathers) and St. John Chrysostom (translation of 1869) | public domain; St. Basil was translated from the Greek for this app |
+| Exchange rates of the European Central Bank, also through Frankfurter | free to reuse when the source is named |
+| Exchange rates of the Bank of Canada | free to use when the source is named |
+| Exchange rates of ExchangeRate-API | free with the link "Rates By Exchange Rate API"; not to be passed on as data |
+| Currency API by Fawaz Ahmed | CC0 1.0 (public domain) |
+| Metal prices of gold-api.com | free to use, also commercially (its own terms) |
+| Past metal prices of DataHub | ODC-PDDL 1.0 (public domain) |
+| Company logos of Parqet | free with a link to parqet.com; each logo belongs to its company |
+| Prices and logos of Yahoo Finance, Stooq, Umicore and Financial Modeling Prep | their own terms; they belong to their owners. They are read by the app on your device for your own use, and are not part of this project |
+
+The code: GPL-2.0-or-later, see [LICENSE](LICENSE). The full notices: [NOTICE](NOTICE).
+Copyright (C) 2026-2027 The KJT team, Knowing Jesus Today (knowingjesus.today).

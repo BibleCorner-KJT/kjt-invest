@@ -1361,3 +1361,4 @@ h2.sect { margin: 14px 4px 6px; }
 .aboutcard a { color: inherit; }
 .genuine { margin: 4px 0; }
 .byline { text-align: center; margin: 18px 0 6px; }
+.aboutcard .lic { margin: 4px 0; } .credits { font-size: 16px; margin: 14px 0 4px; text-align: center; color: var(--muted); } .credits a { color: inherit; }

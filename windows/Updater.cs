@@ -14,7 +14,7 @@ namespace KJTFinance {
     /// <summary>Updates by itself. A new version is taken only when it comes from the project's own address, is newer, is complete,
     /// and carries the KJT signature (the same key as the Android app; the private part is never on GitHub).</summary>
     static class Updater {
-        const string From = "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/";
+        static readonly string[] From = { "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-finance/releases/", "https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/" };   // the project's name, and the one it had before
         const string Key = "3FRkqsvY6d+6AYfwqZPWs8I9lQKGGlOTuF+Rqq48HHDLvu0wUkLkuQ7aQ/xkxGpo6RSZfEz5ApmDSC8s4TbMVDy7M2/WG2+yXOyKdk7XqCSlIqpkTvN/q62w7FMYzBrXvOezN8yQBv/J3BJJA9Ylu7Pd9rVleuUHJZo6n1uYKnx7eW1hts3Tnb+Rcbgw8mNcEexUAtzHSBZSGlxTFMy+DlBzq1SNTnVwv6OSsihRz5kAI7eakeD2h7mg8TFB0E45XwxxHGHiQ18phei0sC6VBcYSAg5FezzbUSjwzhmgkxxyui1g/dYiOkMRlatXFvB7P21QDkPpDtPwYHsbuQ2tanTQsRIv20SMfx7xbY8AiPw3I/buaueWjeA2EFwQ/BOsW+oat5HspOuRc3RH9goV4U76Q8Kox81j+sLdh7L2jW3nEOTw7x2uKwc+S3eaWYHC8sj4nZh2ak6zjCz2xxXvqew+/6QeNjHFmEWD9VkkIfzqfHefxJP1nrsYC5aQHkR3kWc7vCFaAgieZlVEadSn5BXUroTKyHguZl/qdpWjxbdE0B/VMWoIdugj3C6S4e4YC/An1NqC+SrlHIyNBAPlAeoN3sg+APNWjUesADPOm0D2T/lJjglS8dVZrYtvQx0fKXKZ0Jn0HdgoROXp68VmlZgcNlmY0fIkCJNcmQzz3u0=";
         static string Dir => Path.Combine(Store.Dir, "update");
         static string ready, readySha;
@@ -41,7 +41,7 @@ namespace KJTFinance {
 #if SELFTEST
             key = Environment.GetEnvironmentVariable("KJT_TEST_KEY") ?? Key; local = Environment.GetEnvironmentVariable("KJT_TEST_SETUP") ?? "";
 #endif
-            if (!url.StartsWith(From, StringComparison.Ordinal)) throw new AppError("not from the KJT Finance project");
+            if (!Array.Exists(From, f => url.StartsWith(f, StringComparison.Ordinal))) throw new AppError("not from the KJT Finance project");
             if (!Version.TryParse(version, out var v1) || v1 <= Version.Parse(Program.VersionText)) throw new AppError("not a newer version");
             if (!Signed(version, sha, S("sig"), key)) throw new AppError("the signature is not right; nothing was installed");
             var d = local != "" ? File.ReadAllBytes(local) : (await Net.Fetch(url, "KJTFinance/" + Program.VersionText, 150_000_000, 600)).Body;

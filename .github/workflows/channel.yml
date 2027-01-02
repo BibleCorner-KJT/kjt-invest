@@ -3,7 +3,7 @@
 # KJT Finance for Linux. Every change on main:
 #  1. builds the app for PCs (x86_64) and for Linux phones / ARM devices (aarch64);
 #  2. when the secret FLATPAK_GPG_KEY is set: signs both and publishes the app's own update channel at
-#     https://biblecorner-kjt.github.io/kjt-invest/ (GNOME Software then updates installed copies by itself);
+#     https://biblecorner-kjt.github.io/<name of this project>/ (GNOME Software then updates installed copies by itself);
 #  3. keeps the newest one-file installers (.flatpak) in the branch "bundle".
 # The signing keys live only in the repository secrets (FLATPAK_GPG_KEY, FLATPAK_GPG_KEY2); they never appear in the files or the logs.
 name: Build and publish the Linux app
@@ -56,7 +56,7 @@ jobs:
           retention-days: 2
   publish:
     needs: build
-    if: always() && github.repository == 'BibleCorner-KJT/kjt-invest' && github.ref == 'refs/heads/main'
+    if: always() && (github.repository == 'BibleCorner-KJT/kjt-invest' || github.repository == 'BibleCorner-KJT/kjt-finance') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write   # the branch "bundle"
@@ -80,7 +80,7 @@ jobs:
           set -e
           git config --global --add safe.directory '*'
           APP=today.knowingjesus.Invest
-          URL=https://biblecorner-kjt.github.io/kjt-invest
+          URL=https://biblecorner-kjt.github.io/${GITHUB_REPOSITORY#*/}
           RT=https://dl.flathub.org/repo/flathub.flatpakrepo
           VER=$(sed -n "s/^VERSION = '\(.*\)'/\1/p" src/kjt_invest.py)
           mkdir -p src-repos out
@@ -119,6 +119,16 @@ jobs:
             done
             printf '{"version":"%s"}\n' "$VER" > site/linux.json
             touch site/.nojekyll
+            # The project was called kjt-invest. Installed apps look there for updates: a small signed copy of the channel, which
+            # sends them on to the new address, goes into the branch "old-address" (from there, by hand, into the folder
+            # kjt-invest of the project BibleCorner-KJT.github.io, the same as for KJT PilgrimWings).
+            ostree init --repo=old --mode=archive-z2
+            for R in $(ostree refs --repo=repo | grep "^app/$APP/"); do
+              flatpak build-commit-from --src-repo=repo $SIGN --gpg-homedir="$GNUPGHOME" --no-update-summary old "$R"
+            done
+            flatpak build-update-repo --generate-static-deltas --prune --title="KJT Finance" --default-branch=stable \
+              --redirect-url=https://biblecorner-kjt.github.io/kjt-finance/repo/ --gpg-import=channel-key.gpg $SIGN --gpg-homedir="$GNUPGHOME" old
+            mkdir -p oldsite && cp -r old oldsite/repo && sed "s|^Url=.*|Url=https://biblecorner-kjt.github.io/kjt-finance/repo/|" site/kjt-invest.flatpakref > oldsite/kjt-invest.flatpakref
             echo "signed=1" >> "$GITHUB_OUTPUT"
           else
             echo "No FLATPAK_GPG_KEY secret yet: one-file installers only (no update channel)."
@@ -128,6 +138,8 @@ jobs:
             echo "signed=0" >> "$GITHUB_OUTPUT"
           fi
           ls -la out
+          if [ -d oldsite ]; then (cd oldsite && git init -q -b old-address && git add -A -f && git -c user.email=ci@local -c user.name=CI commit -qm "KJT Finance $VER: the old address of the Linux channel" \
+            && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" old-address); fi
           cd out && git init -q -b bundle && git add -A && git -c user.email=ci@local -c user.name=CI commit -qm "KJT Finance $VER Linux installers" \
             && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" bundle
       # the same as actions/upload-pages-artifact, written out because that one calls an action that is not pinned

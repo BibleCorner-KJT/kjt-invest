@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The KJT team, Knowing Jesus Today
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* KJT Finance 3.34 (Knowing Jesus Today) - one screen code for the Android, Linux, Mac and Windows apps.
+/* KJT Finance 3.35 (Knowing Jesus Today) - one screen code for the Android, Linux, Mac and Windows apps.
    All data stays in one SQLite file on the device. The only network calls are the
    price updates (metal prices from gold-api.com, exchange rates from the European Central Bank). */
 'use strict';
 
-const APP_VERSION = '3.34';
+const APP_VERSION = '3.35';
 const SCHEMA = 11;
 const MAC = !!window.KJT_MAC, WIN = !!window.KJT_WIN, BIO_NAME = MAC ? 'Touch ID' : 'Fingerprint';
 const OZT_G = 31.1034768;
@@ -1234,6 +1234,32 @@ function signerHtml(s) {
     : '<p class="sub">The signature could not be read just now. This says nothing about the app; open this page again to check.</p>';
 }
 function showSigner() { const el = document.getElementById('signer'); if (!el || !appInfo || appInfo.platform !== 'android') return; native('signer', {}).catch(() => null).then(r => { const e = document.getElementById('signer'); if (e) e.innerHTML = signerHtml(signerState(r)); }); }
+/* 3.35: what the app uses from others, each with its licence. The same list is in NOTICE and README.md */
+const OTHERS = [
+  ['sql.js (the database engine; made with Emscripten)', 'MIT licence'],
+  ['SQLite (inside sql.js)', 'Public domain'],
+  ['DejaVu Serif Bold (the shape of the letters in the icon)', 'Bitstream Vera and DejaVu font licence'],
+  ['Microsoft Edge WebView2 (the part that connects to Windows)', 'BSD licence (3-clause), Microsoft', 'win'],
+  ['Inno Setup (the Windows installer)', 'Inno Setup licence', 'win'],
+  ['The Holy Bible, King James Version', 'Public domain (in the United Kingdom, printing is reserved to the Crown)'],
+  ['St. Clement of Alexandria (Ante-Nicene Fathers) and St. John Chrysostom (translation of 1869)', 'Public domain'],
+  ['Exchange rates: European Central Bank, also through Frankfurter', 'Free to reuse when the source is named'],
+  ['Exchange rates: Bank of Canada', 'Free to use when the source is named'],
+  ['Exchange rates: ExchangeRate-API', 'Free with the link “Rates By Exchange Rate API”; not to be passed on as data'],
+  ['Exchange rates and metals: Currency API (Fawaz Ahmed)', 'CC0 1.0 (public domain)'],
+  ['Metal prices: gold-api.com', 'Free to use, also commercially (its own terms)'],
+  ['Past metal prices: DataHub', 'Public domain (ODC-PDDL 1.0)'],
+  ['Company logos: Parqet', 'Free with a link to parqet.com; each logo belongs to its company'],
+  ['Prices and logos: Yahoo Finance, Stooq, Umicore, Financial Modeling Prep', 'Their own terms; they stay the property of their owners. For your own personal use'],
+];
+/* 3.35: two services ask for a link on the pages that show what they give */
+function creditsHtml() {
+  if (['stewardship', 'more', 'tidy', 'check', 'recon'].includes(state.tab)) return '';
+  const L = [], a = (u, t) => `<a href="#" data-act="open-url" data-url="${u}">${t}</a>`;
+  if (!srcOff().has('fx:erapi') && q("SELECT 1 FROM source_quotes WHERE kind='fx' AND source='erapi' LIMIT 1").length) L.push(a('https://www.exchangerate-api.com', 'Rates By Exchange Rate API'));
+  if (view().querySelector('.ilogo img')) L.push(a('https://parqet.com', 'Logos by Parqet'));
+  return L.length ? `<p class="credits">${L.join(' · ')}</p>` : '';
+}
 function aboutHtml() {
   const link = (u, t) => `<a href="#" data-act="open-url" data-url="${u}">${t}</a>`, gh = 'https://github.com/BibleCorner-KJT/kjt-invest';
   return `<h2 class="sect">About</h2><div class="card aboutcard"><div class="abouthead"><img src="app-icon.png" alt="" width="72" height="72"><sup class="tm" aria-hidden="true">™</sup><div><h2>${NAME_TM}</h2><div class="sub">by Knowing Jesus Today</div><div class="sub">Version ${APP_VERSION}</div></div></div>
@@ -1241,8 +1267,10 @@ function aboutHtml() {
     <p class="sub">No accounts, no analytics, no tracking. The app only goes online to update prices and to look for app updates; every place it asks is listed under Sources. Nothing about you or your holdings is sent.</p>
     <h3 class="ieh">The real app</h3><div id="signer"></div>
     <p class="sub">The real ${NAME_TM} comes only from ${link('https://knowingjesus.today', 'knowingjesus.today')} and our official GitHub page, ${link(gh, 'github.com/BibleCorner-KJT')}.</p>
-    <p class="sub">The code is free software (${link(gh + '/blob/main/LICENSE', 'GPL-2.0-or-later')}). The KJT names, the app name and the icon are not free to use: a changed copy needs its own name and icon (${link(gh + '/blob/main/TRADEMARK.md', 'the rules')}).</p>
-    <p class="sub">© 2026 The KJT team, Knowing Jesus Today. It comes without any warranty. ${link(gh + '/blob/main/NOTICE', 'Notices, and work by others')}</p>
+    <h3 class="ieh">Licence</h3><p class="lic"><b>The code is free to use. The KJT names and logos are not.</b></p>
+    <p class="lic">Texts, translations, icons, music, pictures and data from others keep their own licences.</p>
+    ${OTHERS.filter(([, , on]) => on !== 'win' || WIN).map(([n, l]) => `<div class="rrow srcrow"><span>${esc(n)}<small class="sub" style="display:block">${esc(l)}</small></span></div>`).join('')}
+    <p class="sub">The code: ${link(gh + '/blob/main/LICENSE', 'GPL-2.0-or-later')}. A changed copy needs its own name and icon: ${link(gh + '/blob/main/TRADEMARK.md', 'the rules')}. © 2026-2027 The KJT team, Knowing Jesus Today. It comes without any warranty. ${link(gh + '/blob/main/NOTICE', 'The full notices')}</p>
     ${STARTT.page ? `<p class="sub">Opening took ${((STARTT.page) / 1000).toFixed(1)} s: the app ${(STARTT.app / 1000).toFixed(1)} s · your data file ${((STARTT.file - STARTT.app) / 1000).toFixed(1)} s (${STARTT.how === 'direct' ? 'read directly' : 'read as text'}) · getting it ready ${((STARTT.db - STARTT.file) / 1000).toFixed(1)} s · the first page ${((STARTT.page - STARTT.db) / 1000).toFixed(1)} s</p>` : ''}</div>`;
 }
 function setTitle(t, back, badge) {   /* 3.4: badge: a small bubble after the name (a vacant property) */
@@ -1310,6 +1338,7 @@ function render() {
     view().insertAdjacentHTML('afterbegin', `<div class="subnav">${ASECS.map(([k, l]) => subBtn(k, l, k === state.tab, 'data-asec')).join('')}</div>`);
   }
   { const pv = pageVerse(); if (pv) view().insertAdjacentHTML('beforeend', pv); }   /* 1.31 */
+  view().insertAdjacentHTML('beforeend', creditsHtml());
   document.body.classList.toggle('playmode', state.tab === 'play'); if (state.tab === 'play') musicStart(); else musicStop();   /* 1.45: the practice world looks different */
   view().dataset.page = state.tab; searchSelects(view()); { const pc = secColors()['page:' + state.tab]; if (pc) view().style.setProperty('--tc', pc); else view().style.removeProperty('--tc'); }   /* 1.22: each section of Assets has its own colour */
   enhanceView();
@@ -4206,10 +4235,10 @@ const SOURCES = [
   ['Stocks', [
     ['Yahoo Finance', 'https://finance.yahoo.com', 'Stock and fund prices, and their charts'],
     ['Stooq', 'https://stooq.com', 'Stock prices (second source)'],
-    ['Financial Modeling Prep', 'https://financialmodelingprep.com', 'Company logos'],
-    ['Parqet', 'https://parqet.com', 'Company logos (second source)']]],
+    ['Parqet', 'https://parqet.com', 'Company logos'],
+    ['Financial Modeling Prep', 'https://financialmodelingprep.com', 'Company logos (second source)']]],
   ['App updates', [
-    ['GitHub: BibleCorner-KJT/kjt-invest', 'https://github.com/BibleCorner-KJT/kjt-invest', 'The app’s source code, and the files of each new version']]],
+    ['GitHub: BibleCorner-KJT (KJT Finance)', 'https://github.com/BibleCorner-KJT/kjt-invest', 'The app’s source code, and the files of each new version']]],
   ['Texts quoted in the app', [
     ['The Holy Bible, King James Version (1611; public domain)', 'https://www.kingjamesbibleonline.org', 'The verses around the app and in Stewards'],
     ['St. Basil the Great', null, 'Homily “I will pull down my barns” (Homily on Luke 12:18)'],
@@ -9905,7 +9934,7 @@ function monthCard() {
    The app looks at one small public file (latest.json on the project's GitHub) to see whether a newer version exists.
    Android downloads the new app file, checks it, and the phone asks you to confirm the update.
    Linux updates come through GNOME Software (the app's own channel). Nothing about you is sent. */
-const UPDATE_URL = 'https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/releases/latest.json';
+const UPDATE_URLS = ['kjt-finance', 'kjt-invest'].map(n => 'https://raw.githubusercontent.com/BibleCorner-KJT/' + n + '/releases/latest.json');   /* 3.35: the project's name, and the name it had before: whichever answers */
 let updateInfo = null, appInfo = null;
 function newerThan(a, b) { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; }
@@ -9913,8 +9942,9 @@ async function checkUpdate(manual) {
   appInfo = appInfo || await native('appInfo', {});
   if (appInfo.flathub) { if (manual) toast('This copy comes from Flathub: Software keeps it up to date.'); return; }   /* 1.60: Flathub updates its apps itself */
   const plat = appInfo.platform || 'browser';
-  const r = await native('httpGet', { url: UPDATE_URL + '?t=' + Math.floor(Date.now() / 600000) });
-  let d = null; try { d = JSON.parse(r.body || ''); } catch (e) { d = null; }
+  let d = null;
+  for (const u of UPDATE_URLS) { if (d) break; const r = await native('httpGet', { url: u + '?t=' + Math.floor(Date.now() / 600000) }).catch(() => null);
+    try { const x = r && r.status === 200 ? JSON.parse(r.body || '') : null; if (x && typeof x === 'object' && x.android) d = x; } catch (e) { d = null; } }
   setSetting('update_checked', new Date().toISOString()); save('auto');
   if (!d) { if (manual) toast('Could not check for updates (no connection?)'); return; }
   const it = d[plat];
@@ -10655,7 +10685,7 @@ function picType(b) {
 async function fetchLogo(sym, force) {
   const rows = q('SELECT id, logo FROM investments WHERE symbol=?', [sym]); if (!rows.length || (!force && rows.every(r => r.logo))) return false;
   const tried = getSetting('logo_try:' + sym, ''); if (!force && tried && dnum(today()) - dnum(tried) < 30) return false;   /* not found: ask again in a month */
-  const base = sym.replace(/\.[A-Z]{1,3}$/, ''), urls = [`https://financialmodelingprep.com/image-stock/${encodeURIComponent(sym)}.png`, `https://assets.parqet.com/logos/symbol/${encodeURIComponent(sym)}?format=png`];
+  const base = sym.replace(/\.[A-Z]{1,3}$/, ''), urls = [`https://assets.parqet.com/logos/symbol/${encodeURIComponent(sym)}?format=png`, `https://financialmodelingprep.com/image-stock/${encodeURIComponent(sym)}.png`];   /* 3.35: first the one that is free to show */
   if (base !== sym) urls.push(`https://financialmodelingprep.com/image-stock/${encodeURIComponent(base)}.png`);
   for (const u of urls) { const r = await native('httpGetB64', { url: u }); if (!r || r.status !== 200 || !r.b64) continue;
     const b = b64ToBytes(r.b64), t = picType(b); if (!t || b.length < 120) continue;

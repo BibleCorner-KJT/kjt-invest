@@ -38,6 +38,7 @@
   <branding><color type="primary" scheme_preference="light">#f3e2b8</color><color type="primary" scheme_preference="dark">#3e093f</color></branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.35" date="2027-01-02"><description><p>About shows the licence in two plain sentences, and lists everything the app uses from others with its licence. Small links name the services that ask for it. The app is ready for the new name of its GitHub project.</p></description></release>
     <release version="3.34" date="2027-01-01">
       <description>
         <p>Second audit of every calculation. Property money through a shared account follows one rule on every page: the property's share for its rent and costs, the account's share for the cash. Expected rent and costs show your share. The Breakdown page counts your share, and each part of a split payment in its own category. A gift inside a split payment counts as giving. An account whose balance is not known shows a dash, never 0. On a Mac the app tells you when a new version is ready. Your entries are not changed.</p>

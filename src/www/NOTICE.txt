@@ -1,5 +1,5 @@
 KJT Finance
-Copyright (C) 2026 The KJT team, Knowing Jesus Today (knowingjesus.today)
+Copyright (C) 2026-2027 The KJT team, Knowing Jesus Today (knowingjesus.today)
 
 This program is free software; you can redistribute it and/or modify it under the terms of the
 GNU General Public License as published by the Free Software Foundation; either version 2 of the
@@ -8,13 +8,25 @@ License, or (at your option) any later version. It is distributed WITHOUT ANY WA
 If you share this program or a changed version, keep this notice, say what you changed and when,
 and give everybody who receives it the complete source code under the same licence.
 
-The names and the icon are not covered by that licence. See TRADEMARK.md.
+The code is free to use. The KJT names and logos are not.
+See TRADEMARK.md.
 
-Work by others, under its own terms:
-- sql.js (MIT licence, src/www/sql-js-LICENSE.txt), which contains SQLite (public domain)
-- the letters KJT in the icon are drawn from DejaVu Serif Bold (Bitstream Vera and DejaVu licence)
-- The Holy Bible, King James Version (public domain)
-- St. Clement of Alexandria from the Ante-Nicene Fathers, St. John Chrysostom from the translation of
-  1869 (both public domain); St. Basil translated from the Greek for this app
-- prices, exchange rates and company logos come from the services listed in the app under
-  Settings, About, Sources. They, and all company names and logos, belong to their owners.
+Texts, translations, icons, music, pictures and data from others keep their own licences.
+- sql.js, made with Emscripten (the database engine): MIT licence, src/www/sql-js-LICENSE.txt
+- SQLite, inside sql.js: public domain
+- DejaVu Serif Bold (the shape of the letters KJT in the icon): Bitstream Vera and DejaVu font licence
+- Microsoft Edge WebView2 SDK (Windows app only): BSD licence (3-clause); its text is installed with the app
+- Inno Setup (the Windows installer only): Inno Setup licence
+- The Holy Bible, King James Version: public domain (in the United Kingdom, printing is reserved to the Crown)
+- St. Clement of Alexandria (Ante-Nicene Fathers) and St. John Chrysostom (translation of 1869): public domain; St. Basil was translated from the Greek for this app
+- Exchange rates of the European Central Bank, also through Frankfurter: free to reuse when the source is named
+- Exchange rates of the Bank of Canada: free to use when the source is named
+- Exchange rates of ExchangeRate-API: free with the link "Rates By Exchange Rate API"; not to be passed on as data
+- Currency API by Fawaz Ahmed: CC0 1.0 (public domain)
+- Metal prices of gold-api.com: free to use, also commercially (its own terms)
+- Past metal prices of DataHub: ODC-PDDL 1.0 (public domain)
+- Company logos of Parqet: free with a link to parqet.com; each logo belongs to its company
+- Prices and logos of Yahoo Finance, Stooq, Umicore and Financial Modeling Prep: their own terms; they belong to their owners. They are read by the app on your device for your own use, and are not part of this project
+
+The DejaVu fonts are (c) Bitstream (Bitstream Vera is a trademark of Bitstream, Inc.); DejaVu changes are in the public domain.
+All company names and logos belong to their owners.

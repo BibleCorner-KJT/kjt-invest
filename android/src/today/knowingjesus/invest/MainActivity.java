@@ -323,7 +323,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.34"));
+            c.setRequestProperty("User-Agent", a.optString("ua", "KJTFinance/3.35"));
             c.setRequestProperty("Accept", "application/json, application/xml, text/xml, text/csv, */*;q=0.5");
             int status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
@@ -406,7 +406,7 @@ public class MainActivity extends Activity {
             /* the new app file comes only from the project's GitHub, is checked against its published fingerprint,
                and Android itself refuses it unless it is signed with the same key as this app; the phone asks to confirm */
             String url = a.getString("url"), sha = a.optString("sha256", "");
-            if (!url.startsWith("https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/") && !url.startsWith("https://github.com/BibleCorner-KJT/kjt-invest/"))
+            if (!url.startsWith("https://raw.githubusercontent.com/BibleCorner-KJT/kjt-finance/") && !url.startsWith("https://raw.githubusercontent.com/BibleCorner-KJT/kjt-invest/"))   /* the project's name, and the one it had before */
                 throw new Exception("not from the KJT Finance project");
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(20000);

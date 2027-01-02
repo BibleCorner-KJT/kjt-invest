@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2027 The KJT team, Knowing Jesus Today
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Rehearses a move of the Linux update address, on a branch "move-try…". No key of ours is used; nothing is published.
+name: Rehearse moving the Linux update address
+on: { push: { branches: ['move-try*'] } }
+permissions: { contents: read }
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: { image: 'ghcr.io/flathub-infra/flatpak-github-actions@sha256:054452fe719c80961f921376e429917d9134e5068c3e011a0204a7a6f153cc3c', options: --privileged }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: |
+          python3 -c "import gi; gi.require_version('Flatpak','1.0')" || dnf install -y python3-gobject flatpak-libs >/dev/null
+          flatpak --version; dbus-run-session -- bash tests/linux-move/move.sh
