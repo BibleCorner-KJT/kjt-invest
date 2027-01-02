@@ -1,0 +1,36 @@
+PASS the real app starts and makes its data file 
+PASS every record of the older app is there 
+PASS the app opened  "Net worth (CAD)\n$107,489.26\nYou own $107,819.26 · you owe $330.00 on cards and loans\nGain on holdings with known cost: $"
+PASS fast database engine
+PASS the file is read directly  {"app":338,"file":371,"how":"direct","db":606,"page":709}
+PASS encryption is there
+PASS it knows where it is
+PASS own files: write, read, list, delete
+PASS a wrong file name is refused  ["bad file name","bad file name","bad file name","bad file name","bad file name","bad file name"]
+PASS damaged data is never written
+PASS only https
+PASS the internet is reached  200
+PASS no answer is said, not guessed
+PASS the page cannot read other files  [false,false,false,false]
+PASS small settings
+PASS sync folder: none chosen yet
+PASS an unknown wish is refused
+PASS the books add up
+SUMS [820,750,-130,125]
+PASS every page fits the screen  [1024,[]]
+PASS the top bar keeps clear of the notch  38
+PASS Settings speak of this computer
+PASS …and Security too
+PASS …and unchanged after all that []
+PASS only your own user can read the files ['0o700', '0o600', '0o600']
+PASS Quit at once: the app closes and the last entry is saved ['', True, 1]
+PASS Window closed at once: the app closes and the last entry is saved ['button 1 of window KJT Finance of application process KJT Finance', True, 1]
+PASS the window opens: import {"back":null}
+PASS the window opens: export {"back":null}
+PASS the window opens: print {"back":null}
+PASS sync folder {"w":{"ok":true},"g":{"b64":"QUJD"},"gone":{"missing":true}}
+PASS the folder is remembered {"label":"Sync","set":true}
+PASS Touch ID and the camera are not offered by an unsigned app [{"available":false,"kind":"Touch ID"},{"error":"Could not open the camera. Use Add a photo or PDF instead."}]
+PASS a data file that cannot be read is not replaced 
+PASS passcode on: the data and every copy are encrypted {'portfolio.backup.sqlite': b'ITENC1', 'portfolio.sqlite': b'ITENC1'}
+RESULT all passed
